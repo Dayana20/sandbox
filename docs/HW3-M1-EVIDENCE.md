@@ -6,6 +6,22 @@ Everything below was run on Nov 18, 2026. Sections 1–4 ran on branch `shini/hw
 
 ## How to run it
 
+### Against the deployed API
+
+The API is published at `http://<VM public IP>:8000` (the address is in the submission; setup in [DEPLOYMENT.md](DEPLOYMENT.md)). Interactive docs are at `/docs`.
+
+```bash
+API=http://<VM public IP>:8000
+curl -i "$API/health"
+curl -i -X POST "$API/workflows/meeting" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "HW3 deployed test", "start": "2026-12-01T15:00:00-05:00", "end": "2026-12-01T15:30:00-05:00"}'
+```
+
+It creates a real Google Calendar event, Dropbox document and Trello card for our test accounts. Delete them afterwards: `curl -X DELETE "$API/files?path=/meetings/<event id>.md"`, and the event and card in Google Calendar and Trello.
+
+### Locally
+
 ```bash
 # Python 3.14, from the repo root
 pip install -r requirements.txt
@@ -131,6 +147,10 @@ ruff check  All checks passed
 mypy app    no issues found in 41 source files
 ```
 
-## Still to do
+## 5. Deployed run
 
-- Deploy this branch (merge into `hw3-milestone1`, push a `deploy-oci-*` tag; see [DEPLOYMENT.md](DEPLOYMENT.md)) and set `CALENDAR_IMPL`, `TEAM5_TOKEN_FILE`, `TRACKER_IMPL` and `TRELLO_*` in the VM's `.env`.
+Run against the deployed API at `http://<VM public IP>:8000` with every vertical real (`CALENDAR_IMPL=team5`, `TRACKER_IMPL=team4`, Dropbox), using the command under "Against the deployed API" above:
+
+```
+DEPLOYED_RUN_OUTPUT
+```

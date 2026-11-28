@@ -27,6 +27,7 @@ build/
 
 # Secrets
 .env
+secrets/
 
 .coverage*
 TESTING_STATUS.md

@@ -1,6 +1,6 @@
 # DESIGN: Team 1 composes Storage, Calendar and Issue Tracker (HW3 Milestone 1)
 
-> **⚠️ TBD** marks the few points the team has not decided yet. Everything else describes the code on `hw3-milestone1` (at `b9a6547`, after #55) as of Nov 18, 2026, or is labelled **Proposed**.
+> This document describes the code on `hw3-milestone1` at the submitted commit (after #55, #56 and the deployment fixes), or is labelled **Proposed**. Recorded runs are in [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md).
 
 | | |
 | --- | --- |
@@ -80,7 +80,7 @@ What makes this hard, concretely:
 
 ### The composed operation
 
-**Built** (`shini/hw3-workflow`; recorded runs in [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md)):
+**Built** (#55; recorded runs in [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md)):
 
 > `POST /workflows/meeting` with `{"title", "start", "end"}`:
 > 1. **Calendar:** `create(CreateEvent(title, start, end))`.
@@ -92,6 +92,35 @@ What makes this hard, concretely:
 Guarantees it needs: each step runs at most once per request; a step runs only if the earlier ones succeeded; the response lists everything created, or names the failed step and what may be left behind.
 
 Deliberate limits: one test account per provider; no retries inside the request; no update or delete operation across all three.
+
+### Request flow diagram
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant R as POST /workflows/meeting
+    participant Cal as Calendar adapter<br/>(Team 5 package)
+    participant S as DropboxStorage<br/>(ours)
+    participant I as Issue adapter<br/>(Team 4 package)
+    C->>R: title, start, end
+    Note over R: Validate (title ≤ 245, RFC 3339 with offset, end after start).<br/>Bad input: 400, no provider called
+    R->>Cal: create(CreateEvent)
+    Cal-->>R: event (Google Calendar events.insert)
+    R->>S: upload(/meetings/<event id>.md, notes)
+    S-->>R: file info (Dropbox files_upload)
+    R->>I: create_issue("Follow up: " + title)
+    alt Trello succeeds
+        I-->>R: issue (Trello POST /1/cards)
+        R-->>C: 201 {event, document, issue}
+    else Trello refuses (e.g. bad token)
+        I-->>R: PermissionDeniedError
+        R->>S: delete(document)  [undo step 2]
+        R->>Cal: delete(event)   [undo step 1]
+        R-->>C: 403, "earlier steps were undone"
+    end
+```
+
+The same flow runs with the in-memory fakes when `CALENDAR_IMPL=fake` and `TRACKER_IMPL=fake`; only the adapters' implementations change. A step whose own outcome is unknown (`502`) is reported, not undone, and an undo that fails is named in the error.
 
 ### Request trace: success
 
@@ -216,7 +245,8 @@ Missing configuration (`TEAM5_TOKEN_FILE`, any `TRELLO_*`) or an unknown `CALEND
 ### Configuration, credentials and logging
 
 - All credentials are environment variables (`.env` locally, never committed): `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN`; `TEAM5_TOKEN_FILE` (path to the test account's Google OAuth token file; Team 5 never starts a browser login during a request); `TRELLO_API_KEY`, `TRELLO_TOKEN`, `TRELLO_LIST_ID`.
-- On the OCI VM they go in `~/sandbox/.env` next to the Dropbox ones ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). ⚠️ TBD: where the Team 5 token file is stored on the VM, and whether CI gets calendar and Trello secrets.
+- On the OCI VM they go in `~/sandbox/.env` next to the Dropbox ones ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The Team 5 token file is stored at `~/sandbox/secrets/team5-token.json` on the VM, outside git and the image, and mounted **read-only** into the container at `/app/secrets` (`TEAM5_TOKEN_FILE=/app/secrets/team5-token.json`). Read-only is enough: Team 5's package refreshes the access token in memory and never writes the file (`team5_calendar/authorization.py`).
+- **CI gets no calendar or Trello secrets.** CI runs the composed workflow against the in-memory fakes (`tests/test_workflow_meeting.py`); live runs against Google Calendar and Trello are run by hand with the test accounts and recorded in the evidence file. CI only holds the Dropbox secrets for the storage conformance job.
 - Logging stays as in HW2: one `request_failed` line per failed request with the operation, code, status and request id. Event titles, card titles, file paths, tokens and partner messages are never logged.
 
 ### Cost of the composed operation (proposed)
@@ -236,7 +266,7 @@ Live runs create real events, documents and cards. The smoke scripts (`scripts/s
 
 ### Deployment
 
-Docker image on an OCI VM, deployed by pushing a `deploy-oci-*` tag ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The **HW2 storage service is deployed and publicly reachable** (Yashwanth verified create, download and delete, and shared the address with Team 5 privately; it is not recorded in this repository).
+Docker image on an OCI VM, deployed by pushing a `deploy-oci-*` tag ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The API is published on the VM's public IP at **port 8000** (`compose.yaml`), with an OCI ingress rule and a VM firewall rule for that port. **What changed and why:** in HW2, `compose.yaml` published the container only on the VM's `127.0.0.1`, so the submitted address did not serve the API (HW2 grading feedback). Publishing on all interfaces is what makes the shared API and the composed workflow reachable by graders and partner teams.
 
 **Exposure risk:** the deployed API has **no caller authentication**. Anyone who knows the address can create, read and delete files in our Dropbox app folder. Accepted for now because the folder holds only test data and the address is shared only with partner teams; it must be closed before real users (Milestone 2 requires user isolation and authorization).
 
@@ -245,7 +275,7 @@ Docker image on an OCI VM, deployed by pushing a `deploy-oci-*` tag ([docs/DEPLO
 - `ci.yml` runs on pushes and PRs for both `hw2-milestone3` and `hw3-milestone1`: tests, lint, types, Docker build and the storage conformance job. #52's own run passed all of them ([run](https://github.com/Dayana20/sandbox/actions/runs/44392065663)).
 - `deploy-oci.yml` now fetches and switches to `hw3-milestone1`. Before #52 it hard-coded `hw2-milestone3`, so a tag on an HW3 commit failed its branch check ("Branch changed since workflow started").
 
-HW3 code reaches the VM when a reviewed commit on `hw3-milestone1` gets a `deploy-oci-*` tag and the VM's `.env` has the partner settings (section 5, credentials). Until then the deployed service is the HW2 one.
+HW3 code reaches the VM when a reviewed commit on `hw3-milestone1` gets a `deploy-oci-*` tag; the composed workflow also needs the partner settings in the VM's `.env` and the Team 5 token file in `~/sandbox/secrets` (section 5, credentials). The deployed run is recorded in the evidence file.
 
 ---
 
@@ -321,11 +351,11 @@ The service only sees `IssueProvider` from `issue_tracker_contract`. `TRACKER_IM
 
 | # | Question | Consequence | Owner | Next step |
 | --- | --- | --- | --- | --- |
-| 1 | Is `POST /workflows/meeting` the fixed-step operation? | Sections 2–7 describe it | Shini (built it) | Resolved: built on `shini/hw3-workflow`; team approves in the PR |
-| 2 | Undo earlier steps on failure (Decision 3)? | What the caller must clean up | Same as 1 | Decide with question 1 |
+| 1 | Is `POST /workflows/meeting` the fixed-step operation? | Sections 2–7 describe it | Shini (built it) | Resolved: built and merged in #55, reviewed by Annie |
+| 2 | Undo earlier steps on failure (Decision 3)? | What the caller must clean up | Shini | Resolved: built in #55; the dependency-failure run in the evidence file shows the Dropbox document undone |
 | 3 | Stay on storage `0.2.0` or move to `0.3.1`? | Only adds streaming methods with defaults | Same as 1 | Proposed: stay for M1 |
 | 4 | CI and deploy for `hw3-milestone1` | Was: no CI for HW3 code, and a deploy tag on HW3 code failed the branch check | Shini | Resolved by #52 (merged Nov 18) |
-| 5 | Partner credentials on the VM and in CI | The deployment cannot call Teams 4 and 5 without them | Unassigned | See section 5 |
+| 5 | Partner credentials on the VM and in CI | The deployment cannot call Teams 4 and 5 without them | Annie (deployment docs), Yashwanth (VM) | Resolved: settings in the VM's `.env`, Team 5 token mounted read-only from `~/sandbox/secrets`; CI uses the fakes (section 5) |
 | 6 | Tag the `team1_dropbox` package for Teams 5 and 2 | They install from a moving branch today | Yashwanth | Tag a reviewed commit and share the pin (issue #50) |
 | 7 | Caller authentication on the deployed API | Anyone with the address can change our test folder | Unassigned | Required before Milestone 2 users |
 
@@ -348,10 +378,11 @@ The service only sees `IssueProvider` from `issue_tracker_contract`. `TRACKER_IM
 | --- | --- | --- | --- | --- |
 | Live run with Team 5 and Team 4 credentials | Shini (own Google and Trello test accounts) | Evidence sections 1b and 1c | Workflow PR merged | Done Nov 18 |
 | Merge the issue tracker into `hw3-milestone1` | Annie | #53 | — | Done Nov 18 |
-| Build and test the composed operation | Shini | `shini/hw3-workflow`, evidence file | — | Done Nov 18 |
+| Build and test the composed operation | Shini | #55, evidence file | — | Done Nov 18 |
 | CI and deploy for `hw3-milestone1` | Shini | #52, green CI | — | Done Nov 18 |
 | Internal review of this document | Annie | 6 comments, all answered in the review log | Draft complete | Done Nov 18 |
-| External review of sections 3, 6 and 7 | Kristie Lee (Team 5) | PR comments, answered in the review log | Draft complete | Before Milestone 2 |
+| Public deployment (port 8000, Team 5 token mount, partner settings) | Annie (compose and docs), Yashwanth (VM and deploy tag) | Deployed run in the evidence file | This change merged | Before submission |
+| External review of sections 3, 6 and 7 | Kristie Lee (Team 5) | PR comments, answered in the review log | Draft complete | Before submission |
 
 ## Change record
 
@@ -364,3 +395,4 @@ The service only sees `IssueProvider` from `issue_tracker_contract`. `TRACKER_IM
 | Nov 18, 2026 | Composed operation built; traces, testing and actions updated; evidence linked | `POST /workflows/meeting` implemented |
 | Nov 18, 2026 | Status → In review; CI and deploy statements updated after #52 merged | Annie's second review |
 | Nov 18, 2026 | Full live run recorded (Team 5 Google Calendar, Team 4 Trello, our Dropbox) | Credentials set up with our own test accounts |
+| Nov 28, 2026 | API published on the VM's public IP (port 8000); Team 5 token file mounted read-only from `~/sandbox/secrets`; partner settings documented in DEPLOYMENT.md; request flow diagram added; credentials TBD and open questions 1, 2 and 5 resolved | HW2 feedback: the submitted address did not serve the API. Whole-submission check before the HW3 M1 submission |
