@@ -22,4 +22,8 @@ USER appuser
 
 EXPOSE 8000
 
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+# --no-access-log: uvicorn's own line prints the raw URL, query string
+# included. app.main writes a separate line with the method, route template,
+# status, duration and request id, and also disables uvicorn's logger, so a
+# start command that forgets this flag still does not log document paths.
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]

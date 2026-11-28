@@ -36,7 +36,19 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest ruff mypy
 
+      # The gateway tests start the real infra/nginx config in a real Nginx on
+      # random loopback ports. Nginx is installed only for that and not left
+      # running as a service. Without it those tests would skip silently, so
+      # REQUIRE_GATEWAY_TESTS makes a missing Nginx fail the run instead.
+      - name: Install Nginx and htpasswd for the gateway tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx apache2-utils
+          sudo systemctl disable --now nginx
+
       - name: Run tests
+        env:
+          REQUIRE_GATEWAY_TESTS: "1"
         run: python -m pytest -q
 
       - name: Check linting
