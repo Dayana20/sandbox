@@ -10,7 +10,7 @@ A FastAPI service for storing documents. Callers upload, read, move and delete f
 
 - `app/main.py` - creates the FastAPI app, maps our errors to JSON responses (`ERRORS`), adds `X-Request-ID` and logs every failed request
 - `app/api/router.py` - includes every route module
-- `app/api/routes/` - one file per feature: `upload.py`, `replace.py`, `read.py`, `update.py`, `delete.py`, `health.py`
+- `app/api/routes/` - one file per feature: `upload.py`, `replace.py`, `read.py`, `update.py`, `delete.py`, `health.py`, `root.py` (`GET /`, a static answer that calls no provider)
 - `app/providers/base.py` - `DocumentStorage`, the interface routes depend on
 - `app/providers/dropbox/` - the Dropbox implementation:
   - `client.py` creates the Dropbox SDK client from `.env`, preferring the refresh token over a short-lived access token
@@ -22,7 +22,10 @@ A FastAPI service for storing documents. Callers upload, read, move and delete f
 - `app/validation.py` - `validate_path()`, the path check every route uses
 - `app/errors.py` - our errors (`FileNotFoundError`, `FileConflictError`, `InvalidRequestError`, `PermissionDeniedError`, `ProviderError`) and the `Idempotency*` errors for upload keys, which are not storage errors and have their own handler in `app/main.py`
 - `app/models/file.py` - `FileResource`, the response returned by file endpoints
+- `infra/nginx/document-storage.conf` - the Nginx gateway on the VM: TLS, the Basic login for everything except four public GETs, and the proxy to `127.0.0.1:8000`. `infra/certbot/` has the certificate renewal cron file and reload hook. Operators install these by hand ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)); the deploy workflow never touches them
 - `tests/fakes.py` - `FakeDocumentStorage`, an in-memory stand-in for Dropbox
+- `tests/gateway_routes.py` - which routes the gateway leaves open. `tests/test_gateway_routes.py` fails when the app has a route that is not listed here
+- `tests/test_nginx_gateway.py` - runs the real `infra/nginx` config in a real Nginx with a throwaway certificate (needs `nginx` and `openssl`; skipped without them, but CI requires them)
 - `tests/integration/` - tests that call real Dropbox
 
 ## Rules
@@ -33,7 +36,9 @@ A FastAPI service for storing documents. Callers upload, read, move and delete f
 - Only code in `app/providers/dropbox/` calls the Dropbox SDK.
 - Dropbox errors must be turned into `app/errors.py` errors before they leave `DropboxStorage`, raised `from` the Dropbox exception. Put `@logs_dropbox_errors` on every `DropboxStorage` method.
 - Idempotency lives in `app/idempotency/`, never in `DropboxStorage` or the `DocumentStorage` interface. It fails closed: with an `Idempotency-Key` and no usable Redis, the upload must not run.
-- Never log file paths, tokens, file contents, Dropbox's free-text messages or raw idempotency keys.
+- Keep the API's port private. `compose.yaml` publishes it on `127.0.0.1:8000` only; public traffic comes through Nginx on 443, which holds the login. Never publish it as `8000:8000` and never open port 8000 in OCI or the VM firewall. The API has no caller authentication of its own.
+- A new route is protected by the gateway by default. If it must be public, add it to `PUBLIC_ROUTES` in `tests/gateway_routes.py` and to the `map` in `infra/nginx/document-storage.conf`, and say why in the PR; otherwise add it to `PROTECTED_ROUTES`.
+- Never log file paths, tokens, file contents, Dropbox's free-text messages or raw idempotency keys. The access line (`app.access`) records the method, route template, status, duration and request id, not the query string. Uvicorn's access log stays disabled (`uvicorn.access`, and `--no-access-log` in the image) because it prints the raw URL. Nginx's `log_format docstore` follows the same rule. Do not log `$request` or `$request_uri`.
 - File endpoints return `FileResource`, never raw Dropbox objects.
 - Don't overwrite or auto-rename files. Uploads and moves onto an existing path return `409`.
 - Never commit `.env`, tokens or keys.

@@ -4,10 +4,14 @@ FastAPI service for storing and retrieving documents. Dropbox is the first provi
 
 **Team 1:** Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni
 
-**Docs:** [TUTORIAL.md](TUTORIAL.md) (demo: one file through upload, read, rename and delete) · [DESIGN.md](DESIGN.md) (HW2: adopting the shared Document Storage API) · [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (deploy to OCI: setup and teardown) · [docs/DECISIONS.md](docs/DECISIONS.md) (engineering decisions) · [docs/COST.md](docs/COST.md) (cost of one operation: upload) · [docs/EXTENSION.md](docs/EXTENSION.md) (extending a teammate's feature) · [TESTING.md](TESTING.md) · [docs/WORKFLOW.md](docs/WORKFLOW.md) · [AGENTS.md](AGENTS.md)
+**Docs:** [TUTORIAL.md](TUTORIAL.md) (demo: one file through upload, read, rename and delete) · [DESIGN.md](DESIGN.md) (HW3: composing storage, calendar and issue tracker) · [docs/DESIGN-HW2.md](docs/DESIGN-HW2.md) (HW2: adopting the shared Document Storage API) · [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (deploy to OCI: setup and teardown) · [docs/DECISIONS.md](docs/DECISIONS.md) (engineering decisions) · [docs/COST.md](docs/COST.md) (cost of one operation: upload) · [docs/EXTENSION.md](docs/EXTENSION.md) (extending a teammate's feature) · [TESTING.md](TESTING.md) · [docs/WORKFLOW.md](docs/WORKFLOW.md) · [AGENTS.md](AGENTS.md)
 
 Routes depend on the `DocumentStorage` contract, not on Dropbox directly. `get_document_storage()` supplies a `DropboxStorage` in production. Tests can substitute `FakeDocumentStorage`. `POST /files` (upload), `GET /files` (List), `PUT /files` (replace), `PATCH /files` (rename/move), `DELETE /files`, `GET /files/metadata`, and `GET /files/download` (download) are built. `GET /health/provider` checks whether the Dropbox connection is up using the lightweight `users_get_current_account()` call; `/health/storage` remains as an alias.
 
+
+## Composed workflow (HW3)
+
+`POST /workflows/meeting` with `{"title", "start", "end"}` creates a calendar event, saves a notes document for it at `/meetings/<event-id>.md`, and opens the issue `Follow up: <title>`. It returns `201` with all three. If a step fails, earlier steps are undone and the error says which step failed. The calendar and issue tracker implementations are chosen with `CALENDAR_IMPL=fake|team5` and `TRACKER_IMPL=fake|team4`. How to run it and recorded runs: [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md). Design: [DESIGN.md](DESIGN.md).
 
 ## Base
 
@@ -673,6 +677,12 @@ Without a token they are skipped. They use unique test-owned paths and delete wh
 | File | What it checks |
 | --- | --- |
 | `test_health.py` | `GET /health` returns 200 and `{"status": "ok"}` |
+| `test_root.py` | `GET /` returns 200 and `{"service", "status", "docs", "health"}`, is in the OpenAPI contract, and never touches a provider or shows a setting |
+| `test_nginx_gateway.py` | The Nginx gateway in `infra/nginx/` (real Nginx, throwaway certificate, made-up logins): public URLs open, everything else needs a login, no spelling of a URL gets around it, the login is not forwarded, HTTP redirects, the certificate challenge works. Skipped without `nginx` and `openssl` |
+| `test_gateway_routes.py` | Every route the app has is listed as open or protected in `tests/gateway_routes.py` |
+| `test_infra_files.py` | Compose, ignore files, Nginx, Certbot cron and hook, and the deployment guides, checked as files |
+| `test_deploy_workflow.py` | `deploy-oci.yml` reports success only after its checks, keeps strict SSH host checking and does not touch Nginx, the firewall or certificates |
+| `test_secret_mount.py` | Team 5's token loader reads a made-up token file from a read-only mount and fails cleanly when it cannot |
 | `test_dependencies.py` | `get_document_storage()` returns a `DropboxStorage` holding the client it was given, creates the client only once, and retries if credentials were missing. Dropbox is not called. |
 | `test_dropbox_client.py` | `create_dropbox_client()` uses the refresh token when set, falls back to an access token, and errors clearly when credentials are missing |
 | `test_cached_storage.py` | `CachedDocumentStorage` with `fakeredis`: miss then hit with the provider called once, errors and downloads not cached, TTL, invalidation on upload, replace, move and delete (including uncertain provider failures, invalidation of the stale source entry on `not_found`, and no invalidation on other clean refusals), bad cached values treated as a miss, letter-case-insensitive keys, Redis down still works, and the dependency wiring |
@@ -713,7 +723,7 @@ mypy app
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes and pull requests to `main`, `yashwanth` and `milestone-3`. It installs `requirements.txt` (direct dependencies pinned to the tested versions) on Python 3.12, then runs `pytest`, `ruff check .`, and `mypy app`. It uses no Dropbox token, so live Dropbox tests are not part of it.
+`.github/workflows/ci.yml` runs on pushes and pull requests to `main`, `yashwanth` and `milestone-3`. It installs `requirements.txt` (direct dependencies pinned to the tested versions) on Python 3.14, then runs `pytest`, `ruff check .`, and `mypy app`. It uses no Dropbox token, so live Dropbox tests are not part of it.
 
 ## Layout
 
@@ -740,7 +750,7 @@ requirements.txt
 
 ## Setup
 
-Python 3.12 (pinned in `.python-version`; CI uses the same version). Copy `.env.example` to `.env` and fill it in. `.env` stays local.
+Python 3.14 or newer (`.python-version` pins local setup to 3.14; CI uses Python 3.14). Copy `.env.example` to `.env` and fill it in. `.env` stays local.
 
 Windows (PowerShell):
 
@@ -819,7 +829,9 @@ uvicorn app.main:app --reload
 
 The app starts without Dropbox credentials. They are only read when a file route needs Dropbox.
 
-Health check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
+Health check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health). `GET /` ([http://127.0.0.1:8000/](http://127.0.0.1:8000/)) returns a small JSON answer with links to the docs and the health check.
+
+**Locally there is no login.** The deployed API sits behind an Nginx gateway on HTTPS that asks for a login on everything except `GET /`, `GET /health`, `HEAD` of those two, `GET /docs` and `GET /openapi.json`, and its port 8000 is private. The curl examples in this README use `http://127.0.0.1:8000` and need no login. Against the deployed address, set `DOCSTORE_BASIC_USER` and `DOCSTORE_BASIC_PASSWORD` in the environment (never in the URL or the command) and see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). `scripts/gateway_auth.py` reads those two variables and returns nothing when they are unset, so the same client works locally. The login is a stopgap, not per-user authentication. Swagger's **Gateway login** box sends it for Try it out; the OpenAPI document does not mention it.
 
 Check the Dropbox credentials with:
 

@@ -5,10 +5,12 @@ on:
   pull_request:
     branches:
       - hw2-milestone3
+      - hw3-milestone1
 
   push:
     branches:
       - hw2-milestone3
+      - hw3-milestone1
 
 permissions:
   contents: read
@@ -25,7 +27,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           cache: pip
 
       - name: Install dependencies
@@ -34,7 +36,19 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest ruff mypy
 
+      # The gateway tests start the real infra/nginx config in a real Nginx on
+      # random loopback ports. Nginx is installed only for that and not left
+      # running as a service. Without it those tests would skip silently, so
+      # REQUIRE_GATEWAY_TESTS makes a missing Nginx fail the run instead.
+      - name: Install Nginx and htpasswd for the gateway tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx apache2-utils
+          sudo systemctl disable --now nginx
+
       - name: Run tests
+        env:
+          REQUIRE_GATEWAY_TESTS: "1"
         run: python -m pytest -q
 
       - name: Check linting
@@ -51,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: test
     # Secrets are not available to pull requests from forks, so the live
-    # suite runs on pushes to hw2-milestone3 and on PRs from this repo.
+    # suite runs on pushes to hw2-milestone3 and hw3-milestone1, and on PRs from this repo.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     env:
       DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
@@ -74,7 +88,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           cache: pip
 
       - name: Install dependencies

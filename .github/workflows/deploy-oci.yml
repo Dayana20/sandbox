@@ -75,9 +75,9 @@ jobs:
           fi
 
           # Fetch the approved deployment branch.
-          git fetch origin hw2-milestone3
+          git fetch origin hw3-milestone1
 
-          REMOTE_SHA="$(git rev-parse origin/hw2-milestone3)"
+          REMOTE_SHA="$(git rev-parse origin/hw3-milestone1)"
 
           # Prevent deploying a different commit than the
           # one selected in GitHub Actions.
@@ -86,7 +86,7 @@ jobs:
             exit 1
           fi
 
-          git switch hw2-milestone3
+          git switch hw3-milestone1
           git merge --ff-only "$DEPLOY_SHA"
 
           echo "Deploying commit: $DEPLOY_SHA"
@@ -100,24 +100,167 @@ jobs:
           # Restart only the API service.
           sudo -n docker compose up -d --no-deps api
 
-          # Wait for FastAPI to become healthy.
+          # Wait for FastAPI to become healthy. Do not report success
+          # here: the checks below must pass first.
+          healthy=false
           for attempt in $(seq 1 30); do
             if curl --fail --silent --show-error \
               --max-time 3 \
               http://127.0.0.1:8000/health \
               > /dev/null 2>&1; then
-
-              echo "Deployment successful."
-              echo "FastAPI health check passed."
-              exit 0
+              healthy=true
+              break
             fi
 
             echo "Waiting for API ($attempt/30)"
             sleep 3
           done
 
-          echo "ERROR: API did not become healthy."
-          sudo -n docker compose ps
-          exit 1
+          if [ "$healthy" != true ]; then
+            echo "ERROR: API did not become healthy."
+            sudo -n docker compose ps
+            exit 1
+          fi
+          echo "OK: local health check passed."
+
+          # Port 8000 must be private. Public traffic must come through
+          # Nginx on 443, never straight to the container.
+          PUBLISHED="$(sudo -n docker compose port api 8000)"
+          if [ "$PUBLISHED" != "127.0.0.1:8000" ]; then
+            echo "ERROR: Docker publishes port 8000 on '$PUBLISHED', expected 127.0.0.1:8000."
+            exit 1
+          fi
+
+          LISTENERS="$(ss -ltnH 'sport = :8000' | awk '{print $4}')"
+          if [ -z "$LISTENERS" ]; then
+            echo "ERROR: Nothing is listening on port 8000."
+            exit 1
+          fi
+          if [ -n "$(printf '%s\n' "$LISTENERS" | grep -v '^127\.0\.0\.1:8000$' || true)" ]; then
+            echo "ERROR: Port 8000 is listening on a non-loopback address:"
+            printf '%s\n' "$LISTENERS"
+            exit 1
+          fi
+          echo "OK: port 8000 is bound to 127.0.0.1 only."
+
+          # The root endpoint makes no provider calls.
+          ROOT_BODY="$(curl --fail --silent --show-error --max-time 5 \
+            http://127.0.0.1:8000/)"
+          case "$ROOT_BODY" in
+            *'"status":"ok"'*) ;;
+            *)
+              echo "ERROR: GET / did not return the expected JSON."
+              exit 1
+              ;;
+          esac
+          echo "OK: local root endpoint responds."
+
+          # The container was built from the checkout. Success is for this
+          # commit only: the tag's SHA, not whatever the branch moved to.
+          RUNNING="$(git rev-parse HEAD)"
+          if [ "$RUNNING" != "$DEPLOY_SHA" ]; then
+            echo "ERROR: the VM is at $RUNNING, not the selected commit $DEPLOY_SHA."
+            exit 1
+          fi
+          echo "OK: the running checkout is $DEPLOY_SHA."
+
+          echo "VM checks passed. Public checks run next."
 
           REMOTE
+
+      # Everything here goes through the public address, the same way a
+      # consumer would. No credentials are used and nothing is written to
+      # Dropbox, Google Calendar or Trello: protected requests are
+      # rejected by Nginx before they reach the API.
+      #
+      # Nginx, the firewall and the certificate are set up by an operator
+      # beforehand (docs/DEPLOYMENT.md). This workflow does not touch them.
+      - name: Verify public HTTPS endpoint
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+        run: |
+          set -euo pipefail
+
+          : "${OCI_HOST:?Missing OCI_HOST secret}"
+          BASE="https://$OCI_HOST"
+
+          # Plain curl: certificate verification stays on. Never use -k.
+          fetch() {
+            curl --silent --show-error --max-time 10 \
+              --proto '=https' --tlsv1.2 "$@"
+          }
+
+          # Nginx may need a moment after a restart on the VM.
+          ok=false
+          for attempt in $(seq 1 10); do
+            if fetch --fail --output /dev/null "$BASE/health"; then
+              ok=true
+              break
+            fi
+            echo "Waiting for public HTTPS ($attempt/10)"
+            sleep 3
+          done
+          if [ "$ok" != true ]; then
+            echo "ERROR: GET /health over HTTPS failed."
+            exit 1
+          fi
+          echo "OK: GET /health over HTTPS."
+
+          ROOT_BODY="$(fetch --fail "$BASE/")"
+          case "$ROOT_BODY" in
+            *'"status":"ok"'*) ;;
+            *)
+              echo "ERROR: public GET / did not return the expected JSON."
+              exit 1
+              ;;
+          esac
+          echo "OK: GET / over HTTPS."
+
+          # A protected endpoint must refuse a caller without credentials.
+          CODE="$(fetch --output /dev/null --write-out '%{http_code}' "$BASE/health/provider" || true)"
+          if [ "$CODE" != "401" ]; then
+            echo "ERROR: GET /health/provider without credentials returned '$CODE', expected 401."
+            exit 1
+          fi
+          echo "OK: protected endpoint returns 401 without credentials."
+
+          # Plain HTTP must redirect to HTTPS (and must not serve the API).
+          CODE="$(curl --silent --max-time 10 --max-redirs 0 \
+            --output /dev/null --write-out '%{http_code}' \
+            "http://$OCI_HOST/health" || true)"
+          if [ "$CODE" != "301" ]; then
+            echo "ERROR: http://.../health returned '$CODE', expected a 301 redirect."
+            exit 1
+          fi
+          echo "OK: HTTP redirects to HTTPS."
+
+          # Port 8000 must not answer from the internet. An HTTP status,
+          # including a 4xx or 5xx, means something is listening: that is a
+          # failure, not proof the port is closed. Only "connection refused"
+          # (curl exit 7) or a timeout (curl exit 28) counts as closed.
+          # Anything else fails the deploy instead of being waved through.
+          probe="$(mktemp)"
+          set +e
+          http_code="$(curl --silent --show-error --max-time 5 \
+            --output /dev/null --write-out '%{http_code}' \
+            "http://$OCI_HOST:8000/health" 2>"$probe")"
+          curl_status=$?
+          set -e
+          if [ -n "$http_code" ] && [ "$http_code" != "000" ]; then
+            echo "ERROR: port 8000 returned HTTP $http_code from the public internet."
+            rm -f "$probe"
+            exit 1
+          fi
+          if [ "$curl_status" -ne 7 ] && [ "$curl_status" -ne 28 ]; then
+            echo "ERROR: probing port 8000 failed unexpectedly (curl exit $curl_status), not treating it as closed."
+            rm -f "$probe"
+            exit 1
+          fi
+          rm -f "$probe"
+          echo "OK: public port 8000 does not answer."
+
+      - name: Summary
+        run: |
+          echo "Deployment verified: commit $GITHUB_SHA is running, port 8000 is private, and HTTPS enforces the gateway."
+          echo "Authenticated checks are still manual. See docs/HW3-M1-EVIDENCE.md."

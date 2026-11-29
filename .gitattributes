@@ -1,0 +1,4 @@
+# Files installed on the Linux VM keep LF line endings on every OS. A CRLF in
+# the Certbot hook, for example, makes the shell look for "sh\r" and fail.
+infra/** text eol=lf
+*.sh text eol=lf

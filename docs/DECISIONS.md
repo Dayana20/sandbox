@@ -91,5 +91,5 @@ Why the service behaves the way it does, for reviewers and future maintainers. E
   - `request_failed`: the operation, error code, HTTP status, whether Dropbox was involved, and our request id, which is the same `X-Request-ID` the caller receives.
   - `dropbox_error` (only when Dropbox failed): Dropbox's typed error and Dropbox's own request id, for asking Dropbox support.
 
-  Together these are enough to trace any failure without knowing which file it was. One exception sits outside our code: uvicorn's access log prints each request's URL, query string included. Production should run with `--no-access-log` (or a log filter) so paths don't reach the logs that way.
+  Together these are enough to trace any failure without knowing which file it was. Uvicorn's access log used to print each request's URL, query string included. The application now disables that logger and writes one line with the method, route template, status, duration and request id. The image is also started with `--no-access-log`.
 - **Control characters are rejected in paths.** Newlines or null bytes are never valid in a file name and could corrupt log lines.

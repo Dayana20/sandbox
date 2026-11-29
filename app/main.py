@@ -1,5 +1,8 @@
 import logging
+import re
+import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -28,8 +31,43 @@ from cloud_storage_api import ConflictError
 
 logger = logging.getLogger(__name__)
 request_logger = logging.getLogger("app.requests")
+access_logger = logging.getLogger("app.access")
+# Uvicorn leaves the root logger at WARNING and gives it no INFO handler, so
+# this line would never show up in the container. The handler below prints it.
+# It still propagates, which is how the tests see it; the root logger does
+# not print INFO, so the container does not get a second copy.
+if not access_logger.handlers:
+    _access_handler = logging.StreamHandler()
+    _access_handler.setFormatter(logging.Formatter("%(message)s"))
+    access_logger.addHandler(_access_handler)
+access_logger.setLevel(logging.INFO)
 
 REQUEST_ID_HEADER = "X-Request-ID"
+
+# A caller may send its own id, and we echo it back. Only this shape is
+# written to a log: anything else (a path, a token, a newline) is dropped
+# and we generate our own, so a header cannot smuggle data into the logs.
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def request_id_for(request: Request) -> str:
+    supplied = request.headers.get(REQUEST_ID_HEADER, "")
+    if _SAFE_REQUEST_ID.fullmatch(supplied):
+        return supplied
+    return uuid.uuid4().hex
+
+
+def silence_uvicorn_access_log() -> None:
+    """Stop uvicorn printing the raw URL, query string included.
+
+    `app.access` replaces that line. Uvicorn configures its loggers before it
+    imports the app, so disabling the logger here (at import) sticks. The
+    lifespan hook does it again in case a reload reconfigures logging.
+    """
+    logging.getLogger("uvicorn.access").disabled = True
+
+
+silence_uvicorn_access_log()
 
 # Every error the API returns: exception -> (HTTP status, error code)
 ERRORS: dict[type[StorageError], tuple[int, str]] = {
@@ -103,10 +141,20 @@ def provider_involved(exc: StorageError) -> bool:
     return exc.__cause__ is not None
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    silence_uvicorn_access_log()
+    yield
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
+        # Served by app.api.routes.docs_page, which adds the gateway login
+        # the default page cannot send. The OpenAPI document is unchanged.
+        docs_url=None,
+        lifespan=lifespan,
     )
 
     app.include_router(api_router)
@@ -115,12 +163,34 @@ def create_app() -> FastAPI:
     # the response the caller got. A caller can send its own X-Request-ID.
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):
-        request_id = request.headers.get(REQUEST_ID_HEADER) or uuid.uuid4().hex
+        request_id = request_id_for(request)
         request.state.request_id = request_id
 
         response = await call_next(request)
         response.headers[REQUEST_ID_HEADER] = request_id
         return response
+
+    # Registered after add_request_id, so this runs first: it times the whole
+    # request and logs once the id has been set. The route is the matched
+    # template (`/files/download`), never the query string, so a document
+    # path, a token or a request body cannot appear here.
+    @app.middleware("http")
+    async def log_request(request: Request, call_next):
+        started = time.perf_counter()
+        response = None
+        try:
+            response = await call_next(request)
+            return response
+        finally:
+            route = request.scope.get("route")
+            access_logger.info(
+                "request method=%s route=%s status=%s duration_ms=%.0f request_id=%s",
+                request.method,
+                getattr(route, "path", None) or "unmatched",
+                response.status_code if response is not None else 500,
+                (time.perf_counter() - started) * 1000,
+                getattr(request.state, "request_id", None) or "-",
+            )
 
     @app.exception_handler(StorageError)
     async def handle_storage_error(
