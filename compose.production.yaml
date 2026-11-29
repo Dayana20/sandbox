@@ -1,0 +1,20 @@
+services:
+  api:
+    # This must be repository@sha256:... . The deployment validator rejects
+    # tags and Compose itself rejects a missing value before touching a service.
+    image: ${DOCSTORE_IMAGE:?DOCSTORE_IMAGE must be an immutable digest reference}
+    pull_policy: never
+    container_name: ${DOCSTORE_CONTAINER_NAME:-document-storage-api}
+    restart: unless-stopped
+    user: "10001:10001"
+    env_file:
+      - ${DOCSTORE_ENV_FILE:?DOCSTORE_ENV_FILE must name the host runtime environment file}
+    ports:
+      - "127.0.0.1:${DOCSTORE_HOST_PORT:-8000}:8000"
+    volumes:
+      - type: bind
+        source: ${DOCSTORE_SECRETS_DIR:?DOCSTORE_SECRETS_DIR must name the host secrets directory}
+        target: /app/secrets
+        read_only: true
+    mem_limit: 650m
+    pids_limit: 128

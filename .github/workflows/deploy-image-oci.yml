@@ -1,0 +1,451 @@
+name: Deploy verified image digest to OCI (Milestone 2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full SHA at the current hw3-milestone2 branch tip
+        required: true
+        type: string
+      publication_run_id:
+        description: Successful Publish immutable API image workflow run ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# Share the lock with the operational Milestone 1 workflow. A manually approved
+# digest deployment can never overlap a tag-based production deployment.
+concurrency:
+  group: document-storage-oci-production
+  cancel-in-progress: false
+
+env:
+  AUTHORIZED_BRANCH: hw3-milestone2
+  PUBLISH_WORKFLOW: .github/workflows/publish-image.yml
+
+jobs:
+  deploy:
+    name: Authorize manifest and deploy exact digest
+    if: github.ref == 'refs/heads/hw3-milestone2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: oci-m2-digest-deployment
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Authorize dispatch and publishing run after environment approval
+        id: authorize
+        shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.release_sha }}
+          PUBLISH_RUN_ID: ${{ inputs.publication_run_id }}
+          DISPATCH_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_sha must be a full lowercase Git commit SHA"
+            exit 1
+          fi
+          if [[ ! "$PUBLISH_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::publication_run_id must be a positive decimal run ID"
+            exit 1
+          fi
+          if [[ ! "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || [ "$REQUESTED_SHA" != "$DISPATCH_SHA" ]; then
+            echo "::error::Requested release does not match the workflow dispatch commit"
+            exit 1
+          fi
+          branch_sha="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/${AUTHORIZED_BRANCH}" \
+            --jq '.object.sha')"
+          if [[ ! "$branch_sha" =~ ^[0-9a-f]{40}$ ]] || [ "$branch_sha" != "$REQUESTED_SHA" ]; then
+            echo "::error::Requested release is not the current authorized branch tip"
+            exit 1
+          fi
+
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${PUBLISH_RUN_ID}" \
+            > publishing-run.json
+          export REQUESTED_SHA PUBLISH_RUN_ID
+          python - <<'PY'
+          import json, os
+          run = json.load(open("publishing-run.json", encoding="utf-8"))
+          expected = {
+              "path": os.environ["PUBLISH_WORKFLOW"],
+              "event": "workflow_dispatch",
+              "conclusion": "success",
+              "head_branch": os.environ["AUTHORIZED_BRANCH"],
+              "head_sha": os.environ["REQUESTED_SHA"],
+          }
+          for field, value in expected.items():
+              if run.get(field) != value:
+                  raise SystemExit(f"publishing run has unauthorized {field}")
+          if str(run.get("id")) != os.environ["PUBLISH_RUN_ID"]:
+              raise SystemExit("GitHub returned the wrong publishing run")
+          repository = run.get("repository", {}).get("full_name", "").lower()
+          if repository != os.environ["GITHUB_REPOSITORY"].lower():
+              raise SystemExit("publishing run belongs to another repository")
+          attempt = run.get("run_attempt")
+          if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+              raise SystemExit("publishing run attempt is invalid")
+          run_id = os.environ["PUBLISH_RUN_ID"]
+          sha = os.environ["REQUESTED_SHA"]
+          artifact = f"release-manifest-{sha}-{run_id}-{attempt}"
+          origin = {
+              "schema_version": 1,
+              "github_repository": repository,
+              "workflow_path": run["path"],
+              "event": run["event"],
+              "conclusion": run["conclusion"],
+              "head_branch": run["head_branch"],
+              "head_sha": run["head_sha"],
+              "github_actions_run_id": run_id,
+              "github_actions_run_attempt": attempt,
+              "artifact_name": artifact,
+          }
+          origin_path = os.path.join(os.environ["RUNNER_TEMP"], "trusted-origin.json")
+          with open(origin_path, "w", encoding="utf-8") as handle:
+              json.dump(origin, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"publication_attempt={attempt}\n")
+              handle.write(f"artifact_name={artifact}\n")
+          PY
+
+      - name: Checkout the authorized deployment tooling without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download manifest from the authorized publishing run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_RUN_ID: ${{ inputs.publication_run_id }}
+          ARTIFACT_NAME: ${{ steps.authorize.outputs.artifact_name }}
+        run: |
+          set -euo pipefail
+          mkdir release-artifact
+          gh run download "$PUBLISH_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "$ARTIFACT_NAME" \
+            --dir release-artifact
+          cp "$RUNNER_TEMP/trusted-origin.json" trusted-origin.json
+          [ -f release-artifact/release-manifest.json ]
+          [ "$(find release-artifact -type f | wc -l)" -eq 1 ]
+
+      - name: Validate manifest and bind it to trusted run metadata
+        id: manifest
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          PUBLISH_RUN_ID: ${{ inputs.publication_run_id }}
+          PUBLISH_RUN_ATTEMPT: ${{ steps.authorize.outputs.publication_attempt }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$RELEASE_SHA" ]
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          python scripts/validate_release_manifest.py \
+            --manifest release-artifact/release-manifest.json \
+            --trusted-origin trusted-origin.json \
+            --authorized-image-repository "$repository"
+
+          branch_sha="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/${AUTHORIZED_BRANCH}" \
+            --jq '.object.sha')"
+          [ "$branch_sha" = "$RELEASE_SHA" ] || {
+            echo "::error::Authorized branch changed before deployment"
+            exit 1
+          }
+          {
+            echo "repository=$repository"
+            echo "deployment_id=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configure strict SSH client
+        id: ssh
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
+          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${OCI_HOST:?Missing OCI_HOST secret}"
+          : "${OCI_USER:?Missing OCI_USER secret}"
+          : "${OCI_SSH_PRIVATE_KEY:?Missing OCI_SSH_PRIVATE_KEY secret}"
+          : "${OCI_KNOWN_HOSTS:?Missing OCI_KNOWN_HOSTS secret}"
+          ssh_dir="$RUNNER_TEMP/m2-digest-ssh"
+          mkdir -m 700 "$ssh_dir"
+          printf '%s\n' "$OCI_SSH_PRIVATE_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$OCI_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+          echo "directory=$ssh_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Transfer non-secret deployment bundle
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          SSH_DIR: ${{ steps.ssh.outputs.directory }}
+          DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+        run: |
+          set -euo pipefail
+          remote_dir=".document-storage-m2/releases/$DEPLOYMENT_ID"
+          ssh_args=(
+            -i "$SSH_DIR/id_ed25519"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          # shellcheck disable=SC2029
+          ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+            "umask 077 && mkdir -p '$remote_dir/scripts'"
+          scp "${ssh_args[@]}" \
+            compose.production.yaml \
+            release-artifact/release-manifest.json \
+            trusted-origin.json \
+            "$OCI_USER@$OCI_HOST:$remote_dir/"
+          scp "${ssh_args[@]}" \
+            scripts/deploy_release.py scripts/release_manifest.py \
+            scripts/run_digest_deployment.sh \
+            "$OCI_USER@$OCI_HOST:$remote_dir/scripts/"
+
+      - name: Deploy exact digest without building
+        id: deploy
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          SSH_DIR: ${{ steps.ssh.outputs.directory }}
+          DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+          IMAGE_REPOSITORY: ${{ steps.manifest.outputs.repository }}
+          GHCR_READ_USERNAME: ${{ secrets.GHCR_READ_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          : "${GHCR_READ_USERNAME:?Missing GHCR_READ_USERNAME secret}"
+          : "${GHCR_READ_TOKEN:?Missing GHCR_READ_TOKEN secret}"
+          branch_sha="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/${AUTHORIZED_BRANCH}" \
+            --jq '.object.sha')"
+          [ "$branch_sha" = "$RELEASE_SHA" ] || {
+            echo "::error::Authorized branch changed immediately before deployment"
+            exit 1
+          }
+          remote_dir=".document-storage-m2/releases/$DEPLOYMENT_ID"
+          ssh_args=(
+            -i "$SSH_DIR/id_ed25519"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          auth_file="$(mktemp)"
+          trap 'rm -f "$auth_file"' EXIT
+          chmod 600 "$auth_file"
+          python - <<'PY' > "$auth_file"
+          import json, os
+          print(json.dumps({
+              "username": os.environ["GHCR_READ_USERNAME"],
+              "token": os.environ["GHCR_READ_TOKEN"],
+          }))
+          PY
+          # shellcheck disable=SC2029
+          ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+            "sh '$remote_dir/scripts/run_digest_deployment.sh' deploy \
+              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID'" < "$auth_file"
+          rm -f "$auth_file"
+          trap - EXIT
+
+      - name: Verify public HTTPS and gateway enforcement
+        id: external
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+        run: |
+          set -euo pipefail
+          fail_external() {
+            echo "failure_kind=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2"
+            exit 1
+          }
+          base="https://$OCI_HOST"
+          fetch() {
+            curl --silent --show-error --max-time 10 \
+              --proto '=https' --tlsv1.2 "$@"
+          }
+          ready=false
+          for attempt in $(seq 1 10); do
+            if fetch --fail --output /dev/null "$base/health"; then
+              ready=true
+              break
+            fi
+            echo "Waiting for public HTTPS ($attempt/10)"
+            sleep 3
+          done
+          [ "$ready" = true ] || fail_external public_https "Public health check failed"
+          root_body="$(fetch --fail "$base/")" || \
+            fail_external public_https "Public root check failed"
+          [[ "$root_body" == *'"status":"ok"'* ]] || \
+            fail_external public_https "Public root response was unexpected"
+          code="$(fetch --output /dev/null --write-out '%{http_code}' \
+            "$base/health/provider" || true)"
+          [ "$code" = 401 ] || \
+            fail_external gateway_enforcement "Gateway did not protect provider health"
+          code="$(curl --silent --max-time 10 --max-redirs 0 \
+            --output /dev/null --write-out '%{http_code}' \
+            "http://$OCI_HOST/health" || true)"
+          [ "$code" = 301 ] || \
+            fail_external gateway_enforcement "HTTP did not redirect to HTTPS"
+          set +e
+          code="$(curl --silent --max-time 5 --output /dev/null \
+            --write-out '%{http_code}' "http://$OCI_HOST:8000/health")"
+          curl_status=$?
+          set -e
+          if [ "$code" != 000 ] || { [ "$curl_status" -ne 7 ] && [ "$curl_status" -ne 28 ]; }; then
+            fail_external public_port_exposure "Private application port answered publicly"
+          fi
+
+      - name: Finalize verified release state
+        id: finalize
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          SSH_DIR: ${{ steps.ssh.outputs.directory }}
+          DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+          IMAGE_REPOSITORY: ${{ steps.manifest.outputs.repository }}
+        run: |
+          set -euo pipefail
+          remote_dir=".document-storage-m2/releases/$DEPLOYMENT_ID"
+          ssh_args=(
+            -i "$SSH_DIR/id_ed25519"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          # shellcheck disable=SC2029
+          ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+            "sh '$remote_dir/scripts/run_digest_deployment.sh' finalize \
+              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID'"
+
+      - name: Record external or finalization failure on the host
+        if: always() && steps.deploy.outcome == 'success' && steps.finalize.outcome != 'success'
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          SSH_DIR: ${{ steps.ssh.outputs.directory }}
+          DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+          IMAGE_REPOSITORY: ${{ steps.manifest.outputs.repository }}
+          EXTERNAL_FAILURE_KIND: ${{ steps.external.outputs.failure_kind }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          failure_kind="$EXTERNAL_FAILURE_KIND"
+          if [ -z "$failure_kind" ]; then
+            if [ "$JOB_STATUS" = cancelled ]; then
+              failure_kind=cancelled
+            else
+              failure_kind=finalization
+            fi
+          fi
+          remote_dir=".document-storage-m2/releases/$DEPLOYMENT_ID"
+          ssh_args=(
+            -i "$SSH_DIR/id_ed25519"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          # This best-effort handler may itself be skipped by abrupt cancellation.
+          # The durable host reservation then blocks another replacement.
+          # shellcheck disable=SC2029
+          ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+            "sh '$remote_dir/scripts/run_digest_deployment.sh' fail \
+              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID' '$failure_kind'"
+
+      - name: Collect deployment evidence
+        if: always() && steps.ssh.outcome == 'success'
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          SSH_DIR: ${{ steps.ssh.outputs.directory }}
+          DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+        run: |
+          set -euo pipefail
+          mkdir deployment-evidence
+          scp_args=(
+            -i "$SSH_DIR/id_ed25519"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          for name in candidate current known-good observed previous reservation last-outcome; do
+            scp "${scp_args[@]}" \
+              "$OCI_USER@$OCI_HOST:~/sandbox/.release-state/$name.json" \
+              "deployment-evidence/$name.json" || true
+          done
+          scp -r "${scp_args[@]}" \
+            "$OCI_USER@$OCI_HOST:~/sandbox/.release-state/history/$DEPLOYMENT_ID" \
+            "deployment-evidence/history-$DEPLOYMENT_ID" || true
+
+      - name: Upload deployment evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: digest-deployment-${{ steps.manifest.outputs.deployment_id }}
+          path: deployment-evidence/
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Write workflow summary
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          PUBLISH_RUN_ID: ${{ inputs.publication_run_id }}
+          PUBLISH_RUN_ATTEMPT: ${{ steps.authorize.outputs.publication_attempt }}
+          DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+        run: |
+          reference="$(python -c 'import json; print(json.load(open("release-artifact/release-manifest.json"))["image_reference"])')"
+          {
+            echo "## Digest deployment verified"
+            echo
+            echo "- Commit: \`$RELEASE_SHA\`"
+            echo "- Immutable image: \`$reference\`"
+            echo "- Publishing run/attempt: \`$PUBLISH_RUN_ID/$PUBLISH_RUN_ATTEMPT\`"
+            echo "- Deployment run/attempt: \`$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT\`"
+            echo "- Host identity/readiness: \`passed\`"
+            echo "- Public HTTPS/gateway checks: \`passed\`"
+            echo "- Evidence artifact: \`digest-deployment-$DEPLOYMENT_ID\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove SSH material
+        if: always()
+        shell: bash
+        env:
+          SSH_DIR: ${{ steps.ssh.outputs.directory }}
+        run: |
+          if [ -n "$SSH_DIR" ] && [ -d "$SSH_DIR" ]; then
+            rm -rf -- "$SSH_DIR"
+          fi
