@@ -5,12 +5,13 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-    # Published on every interface so the API is reachable at the VM's public
-    # IP on port 8000 (the OCI ingress rule must allow it, see
-    # docs/DEPLOYMENT.md). The API has no caller authentication, so it is
-    # only pointed at test accounts.
+    # Private: bound to the VM's loopback only, so port 8000 is not reachable
+    # from the network and needs no OCI or firewall rule. Public HTTPS
+    # traffic arrives at Nginx on port 443, which checks the caller's login
+    # and forwards to http://127.0.0.1:8000 (infra/nginx/document-storage.conf,
+    # docs/DEPLOYMENT.md). The API itself has no caller authentication.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     # Team 5's Google Calendar token file. It lives in ~/sandbox/secrets on the
     # VM, outside git and the image, and is mounted read-only: Team 5's package
     # refreshes the access token in memory and never writes the file.

@@ -303,7 +303,7 @@ request_failed operation=read_metadata error=not_found status=404 provider=yes r
 - `request_failed` has the same id as the response header, so a caller who reports a problem can quote the id and we can find their request.
 - `provider=yes` means Dropbox was called and refused. A bad path (step 7) logs `provider=no`, because it was rejected before Dropbox.
 - `dropbox_error` keeps Dropbox's own error and Dropbox's request id, for asking Dropbox support. The caller never sees it.
-- Our two log lines (`request_failed`, `dropbox_error`) contain no file paths, tokens or file contents. The last line in the screenshot is different: it's uvicorn's own access log, which prints every request's URL, including `?path=...`. To turn that off, for example in production, start the server with `uvicorn app.main:app --no-access-log`.
+- Our failure lines (`request_failed`, `dropbox_error`) contain no file paths, tokens or file contents. The screenshot also shows uvicorn's old access log, which printed the URL including `?path=...`. The application now disables that logger and writes its own line instead: method, route template, status, duration and request id, with no query string. The image is started with `--no-access-log` as well.
 
 ## 9. Try it in the browser
 

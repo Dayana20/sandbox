@@ -2,23 +2,34 @@
 
 The composed operation is `POST /workflows/meeting`: it creates a calendar event (calendar vertical), saves a notes document for it (storage vertical, ours), and opens a follow-up issue (issue tracker vertical). Design: [DESIGN.md](../DESIGN.md).
 
-Everything below was run on Nov 18, 2026. Sections 1–4 ran on branch `shini/hw3-workflow` (on top of `hw3-milestone1` at `8af9112`); sections 1b and 1c on `hw3-milestone1` at `b9a6547` after it merged. Storage was **real Dropbox** in every run; section 1c uses the real calendar and issue tracker too. Ids are from test data that was deleted afterwards; no credentials appear here.
+## What kind of evidence is where
+
+Four kinds of result are in this file, and they prove different things. Do not read one as another.
+
+1. **Sections 1–4: development runs on Nov 18, 2026.** Run directly against the application (not through Nginx) from a development machine, with real Dropbox and, in 1b and 1c, the real Calendar and Trello.
+2. **Section 5a: what was observed from outside the VM on Nov 28, 2026**, on the *older* deployment, before the changes in this revision. It shows that HTTPS access worked. It does not show that this revision works or is deployed.
+3. **Section 5b: local tests of this revision.** Automated tests on a development machine, including a real Nginx with a throwaway certificate and made-up logins. They show that the committed configuration behaves as intended. They say nothing about the live VM, and no live provider was called.
+4. **Sections 5c and 5d: verification of the deployed revision.** The procedure and the fields to fill in. **Nothing in 5c or 5d has happened yet.** Every field is `PENDING` until someone runs the procedure on the live service and writes down what they saw.
+
+Sections 1–4 ran on Nov 18, 2026: sections 1–4 on branch `shini/hw3-workflow` (on top of `hw3-milestone1` at `8af9112`); sections 1b and 1c on `hw3-milestone1` at `b9a6547` after it merged. Storage was **real Dropbox** in every run; section 1c uses the real calendar and issue tracker too. Ids are from test data that was deleted afterwards; no credentials appear here.
 
 ## How to run it
 
 ### Against the deployed API
 
-The API is published at `http://<VM public IP>:8000` (the address is in the submission; setup in [DEPLOYMENT.md](DEPLOYMENT.md)). Interactive docs are at `/docs`.
+The API is at `https://129.80.227.209` (setup and operation in [DEPLOYMENT.md](DEPLOYMENT.md)). Use HTTPS with certificate checking on, never `curl -k`. `/`, `/health`, `/docs` and `/openapi.json` are open; **everything else needs a login** (HTTP Basic, from the team; see "Granting access" in DEPLOYMENT.md). `-u <your login name>` makes curl ask for the password, so it stays out of your shell history and out of this file.
 
 ```bash
-API=http://<VM public IP>:8000
+API=https://129.80.227.209
+curl -i "$API/"
 curl -i "$API/health"
-curl -i -X POST "$API/workflows/meeting" \
+curl -i -u <your login name> "$API/health/provider"
+curl -i -u <your login name> -X POST "$API/workflows/meeting" \
   -H "Content-Type: application/json" \
   -d '{"title": "HW3 deployed test", "start": "2026-12-01T15:00:00-05:00", "end": "2026-12-01T15:30:00-05:00"}'
 ```
 
-It creates a real Google Calendar event, Dropbox document and Trello card for our test accounts. Delete them afterwards: `curl -X DELETE "$API/files?path=/meetings/<event id>.md"`, and the event and card in Google Calendar and Trello.
+The workflow creates a real Google Calendar event, Dropbox document and Trello card for our test accounts. Delete them afterwards: `curl -u <your login name> -X DELETE "$API/files?path=/meetings/<event id>.md"`, and the event and card in Google Calendar and Trello. The full procedure with expected results is section 5c.
 
 ### Locally
 
@@ -149,8 +160,109 @@ mypy app    no issues found in 41 source files
 
 ## 5. Deployed run
 
-Run against the deployed API at `http://<VM public IP>:8000` with every vertical real (`CALENDAR_IMPL=team5`, `TRACKER_IMPL=team4`, Dropbox), using the command under "Against the deployed API" above:
+### 5a. Observed from outside on Nov 28, 2026 (older deployment, not this revision)
+
+These four requests were made from a Windows laptop outside the VM, with TLS certificate verification on. They were made against the deployment that was running before this revision (commit `1067a2f`), so they show that Nginx and the certificate worked, and nothing about PR #57 or the changes after it:
+
+| Request | Result |
+| --- | --- |
+| `GET https://129.80.227.209/health` | 200, `{"status":"ok"}` |
+| `GET https://129.80.227.209/health/provider` | 200, `{"status":"ok"}` |
+| `GET https://129.80.227.209/docs` | 200 |
+| `GET https://129.80.227.209/` | 404, a structured API error |
+
+On the same day the VM was also checked directly: Nginx listens on 80 and 443 and forwards to `127.0.0.1:8000`, the container was bound to `127.0.0.1:8000`, and the Let's Encrypt certificate `docstore-ip` for the IP address expires on Dec 5, 2026 (see [DESIGN.md](../DESIGN.md), Deployment). Note what changes once this revision is deployed: `/health/provider` stops being open (it will answer 401 without a login) and `/` answers 200.
+
+### 5b. Local tests of this revision (no live service, no provider)
+
+Run on a development machine on Nov 28, 2026, on branch `yashwanth-hw3-secure-deployment`. They need no Dropbox, Calendar or Trello credentials.
 
 ```
-DEPLOYED_RUN_OUTPUT
+Windows, Python 3.14 virtualenv (no Nginx on this machine, so the gateway tests skip here):
+  python -m pytest -q          686 passed, 196 skipped in 11.63s
+                               skips: 193 need nginx/openssl, 1 needs a POSIX sh,
+                               1 runs only when REQUIRE_GATEWAY_TESTS=1,
+                               1 needs a non-root POSIX user
+  ruff check .                 All checks passed
+  mypy app                     Success: no issues found in 43 source files
+  mypy .   (what CI runs)      Success: no issues found in 105 source files
+
+Ubuntu 24.04 (WSL), Nginx 1.24.0, REQUIRE_GATEWAY_TESTS=1 as the CI job sets it:
+  pytest tests/test_nginx_gateway.py tests/test_infra_files.py tests/test_deploy_workflow.py
+    run as root              268 passed, 1 skipped in 16.38s
+                             (git, as root, will not read this Windows-owned repo, so the
+                             executable-bit check skips)
+    run as an ordinary user  269 passed in 9.50s
+                             (what a CI runner is; the executable-bit check ran)
+
+Other checks, same day, still with no provider credentials:
+  docker compose config   exit 0, using a temporary copy of .env.example that was deleted
+                          afterwards. Port 8000 published on host_ip 127.0.0.1, /app/secrets
+                          mounted read-only, mem_limit 681574400 (650 MiB), pids_limit 128.
+                          The service is not read-only.
+  docker build            document-storage-api:smoke
+                          sha256:9d2379064df9be46d70824b713c16908b03687f7f75eb925abb1b83f24a51a32
+                          built 2026-11-28T22:33:11Z. Engine 29.7.2.
+  container smoke         one offline container, then removed. It is not a deploy.
+                          GET / 200 with the four root fields; GET /health 200 {"status":"ok"};
+                          HEAD /health 200 with an empty body; a download of a named document
+                          returned 503 and the access line recorded route=/files/download,
+                          method, status, duration_ms and request_id, with no document name
+                          and no token. Process uid 10001 (appuser). Port publish
+                          127.0.0.1:18080 only. The synthetic token file was readable.
+                          Calendar and tracker were the fakes. No Dropbox call.
+  shellcheck + dash -n    clean on infra/certbot/reload-nginx.sh (no CR bytes)
+  shellcheck + bash -n    clean on all three deploy-oci.yml steps and the remote script
+  Secret permissions      tried on Linux in a throwaway directory with real user ids: a root-owned 0711
+                          directory with a 10001-owned 0400 file is readable by 10001 and by no other
+                          user; a mode-700 directory owned by the deploy user is refused to 10001
 ```
+
+What they cover, and what they do not:
+
+- **Gateway** (`tests/test_nginx_gateway.py`): the committed `infra/nginx/document-storage.conf` started in a real Nginx on loopback with a temporary certificate, a stub in place of the API, and made-up logins. Public URLs open; `HEAD` is open only for `/` and `/health`; every protected route refused without a login (401) and allowed with one; spelling variants of the public URLs (`//health`, `/health/`, `/%68ealth`, `/health/../files`, upper case) still need a login; the `Authorization` header never reaches the API; the access log records the path and not the query string or the password; the certificate challenge is served on port 80; HTTP redirects to HTTPS; TLS 1.2 and 1.3; a body over 151 MiB is refused and a body over the old 50 MiB is not; a missing password file refuses every protected request; adding and removing a login works without a reload.
+- **Routes** (`tests/test_gateway_routes.py`): every route the application has is classified as open or protected on purpose.
+- **Root endpoint** (`tests/test_root.py`): 200, the four fields, listed in OpenAPI, and no provider is touched.
+- **Files** (`tests/test_infra_files.py`, `tests/test_secret_mount.py`, `tests/test_deploy_workflow.py`): Compose publishes 8000 on `127.0.0.1` only; the ignore files exclude `.env` and `secrets`; the cron line and hook are exactly as verified; the hook is LF, executable and valid shell; the secret directory is mounted read-only; Team 5's loader reads a made-up token file; the deploy workflow reports success only after its checks and does not weaken SSH host checking or touch Nginx, the firewall or certificates.
+- **Not covered here:** Nginx or Certbot on the actual VM, the real certificate, real logins, the real firewall rules, any provider, and the deploy workflow running on GitHub. The local container smoke used a throwaway image and fake providers. These are what 5c is for. A one-time check that eight broken copies of an earlier gateway config were caught was not repeated after the logging and body-limit edits.
+
+### 5c. Verifying the deployed revision (procedure)
+
+Run it from a machine **outside** the VM, after the deploy. Record what you saw in 5d. Use `API=https://129.80.227.209`, and `-u <your login name>` where a login is needed.
+
+1. **Root endpoint.** `curl -i "$API/"`. Expect 200 and `{"service":...,"status":"ok","docs":"/docs","health":"/health"}`. `curl -I "$API/"` expects 200 and an empty body.
+2. **Public health.** `curl -i "$API/health"`. Expect 200 and `{"status":"ok"}`. `curl -I "$API/health"` expects 200 and an empty body.
+3. **Swagger.** Open `$API/docs` in a browser. The page loads without a login; `$API/openapi.json` returns 200 and lists `/` and `/workflows/meeting`.
+4. **Protected routes refuse an unauthenticated caller.**
+   ```bash
+   curl -i "$API/health/provider"
+   curl -I "$API/health/provider"
+   curl -i "$API/files?path=/"
+   curl -i -X POST "$API/workflows/meeting" -H "Content-Type: application/json" -d '{}'
+   ```
+   Expect `401` each time, with `WWW-Authenticate: Basic realm="Document Storage API"`. None of these reaches the providers.
+5. **Authenticated provider health.** `curl -i -u <your login name> "$API/health/provider"`. Expect 200 and `{"status":"ok"}`.
+6. **Authenticated composed workflow.** The `POST /workflows/meeting` command above. Expect `201` with an `event`, a `document` and an `issue`. Write down the three ids (ids only).
+7. **The Dropbox document exists.** `curl -u <your login name> "$API/files/download?path=/meetings/<event id>.md"` prints the notes (title, times, event id).
+8. **The Google Calendar event exists.** In the Calendar test account, find the event titled `HW3 deployed test` on 2026-12-01 at the given time.
+9. **The Trello card exists.** On the test board's list, find the card `Follow up: HW3 deployed test`.
+10. **Network exposure.** `curl -m 5 http://129.80.227.209:8000/health` fails (refused or timed out), and `curl -i http://129.80.227.209/health` returns a 301 to `https://`.
+11. **Clean up everything the run created, and check.**
+    ```bash
+    curl -i -u <your login name> -X DELETE "$API/files?path=/meetings/<event id>.md"     # 204
+    curl -i -u <your login name> "$API/files/metadata?path=/meetings/<event id>.md"       # 404
+    ```
+    Delete the event in Google Calendar and the card in Trello, and look again to confirm both are gone.
+
+### 5d. Results for the deployed revision
+
+**Pending: nothing below has been done.** Each field stays `PENDING` until the person who did it fills it in with what they actually saw. Do not copy results from sections 1–4 or 5a here.
+
+- Final deployment tag: `PENDING`
+- Deployed commit SHA: `PENDING`
+- GitHub Actions workflow run (URL and result): `PENDING`
+- Deployment timestamp: `PENDING`
+- Procedure results, steps 1–11 (status and the ids): `PENDING`
+- Consumer test results (which consumer, which calls, what came back): `PENDING`
+- Independent teammate verification (who, when, which steps, what they saw): `PENDING`
+- Test artifact cleanup confirmation (Dropbox document, Calendar event, Trello card, each checked gone): `PENDING`

@@ -10,7 +10,7 @@
 | **Internal reviewer** | Annie Jain (comments answered in the review log, section 8) |
 | **External reviewer** (contract-facing parts: sections 3, 6 and 7) | Kristie Lee (Team 5, consumer of our storage package). Review requested Nov 18; comments go in the review log, section 8 |
 | **Status** | In review |
-| **Last updated** | Nov 18, 2026 |
+| **Last updated** | Nov 28, 2026 (deployment section) |
 | **Shared contracts** | Storage: [ospsd26-cloud-storage](https://github.com/Dayana20/ospsd26-cloud-storage) `0.2.0` (service) and `0.3.1` (standalone package). Calendar: [OSPSD-Calendar](https://github.com/Airbus-A330/OSPSD-Calendar) `calendar-contract v0.1.0`. Issue Tracker: [OSPSD-Team-4](https://github.com/Tyler-Arciniaga/OSPSD-Team-4) `issue-tracker-contract-v1.1.0` |
 | **Implementations used** | Storage: ours (Dropbox). Calendar: Team 5 [`team5-calendar-v0.1.0`](https://github.com/juno-junhyuk-lee/OSPSD-Team-5) (Google Calendar). Issue Tracker: Team 4 [`team-4-issue-tracker-trello-v1.0.0`](https://github.com/Tyler-Arciniaga/OSPSD-Team-4) (Trello) |
 | **Decision memo** | HW2 storage memo, linked from [docs/DESIGN-HW2.md](docs/DESIGN-HW2.md) |
@@ -68,6 +68,8 @@ What makes this hard, concretely:
 | Composed operation | `app/api/routes/workflows.py` (route), `app/workflows/meeting.py` (steps and undo) | Runs the fixed steps, undoes earlier steps on failure, returns all ids | Built (`shini/hw3-workflow`), 17 tests |
 | Error handling | `app/main.py`, `app/errors.py` | Domain errors to the HTTP error body | Done |
 | Startup configuration | `app/core/config.py`, `.env` | `CALENDAR_IMPL`, `TEAM5_TOKEN_FILE`, `TRACKER_IMPL`, `TRELLO_*`, `DROPBOX_*` | Done |
+| Gateway and renewal files | `infra/nginx/document-storage.conf`, `infra/certbot/` | TLS, login check and reverse proxy in front of the container; certificate renewal cron and reload hook | Written and tested offline; awaiting install on the VM (see Deployment, section 5) |
+| Root endpoint | `app/api/routes/root.py` | `GET /`: static JSON, no provider call | Done, awaiting deployment |
 
 **Dependency direction.** Routes depend only on our interfaces (`DocumentStorage` and the two `get_*` factories). Only the adapters import partner packages, and partner exceptions are translated inside them, so no partner type reaches a route.
 
@@ -247,7 +249,7 @@ Missing configuration (`TEAM5_TOKEN_FILE`, any `TRELLO_*`) or an unknown `CALEND
 - All credentials are environment variables (`.env` locally, never committed): `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN`; `TEAM5_TOKEN_FILE` (path to the test account's Google OAuth token file; Team 5 never starts a browser login during a request); `TRELLO_API_KEY`, `TRELLO_TOKEN`, `TRELLO_LIST_ID`.
 - On the OCI VM they go in `~/sandbox/.env` next to the Dropbox ones ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The Team 5 token file is stored at `~/sandbox/secrets/team5-token.json` on the VM, outside git and the image, and mounted **read-only** into the container at `/app/secrets` (`TEAM5_TOKEN_FILE=/app/secrets/team5-token.json`). Read-only is enough: Team 5's package refreshes the access token in memory and never writes the file (`team5_calendar/authorization.py`).
 - **CI gets no calendar or Trello secrets.** CI runs the composed workflow against the in-memory fakes (`tests/test_workflow_meeting.py`); live runs against Google Calendar and Trello are run by hand with the test accounts and recorded in the evidence file. CI only holds the Dropbox secrets for the storage conformance job.
-- Logging stays as in HW2: one `request_failed` line per failed request with the operation, code, status and request id. Event titles, card titles, file paths, tokens and partner messages are never logged.
+- Logging stays as in HW2 for failures: the application writes one `request_failed` line per failed request with the operation, code, status and request id. Event titles, card titles, file paths, tokens and partner messages are never in those lines. Each request also writes one `app.access` line with the method, the route template, the status, the duration and the request id, and not the query string. Uvicorn's access log is disabled. Nginx's access log records the path without the query string. Nginx's error log can still quote the raw request (see Deployment, limitations).
 
 ### Cost of the composed operation (proposed)
 
@@ -266,16 +268,79 @@ Live runs create real events, documents and cards. The smoke scripts (`scripts/s
 
 ### Deployment
 
-Docker image on an OCI VM, deployed by pushing a `deploy-oci-*` tag ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The API is published on the VM's public IP at **port 8000** (`compose.yaml`), with an OCI ingress rule and a VM firewall rule for that port. **What changed and why:** in HW2, `compose.yaml` published the container only on the VM's `127.0.0.1`, so the submitted address did not serve the API (HW2 grading feedback). Publishing on all interfaces is what makes the shared API and the composed workflow reachable by graders and partner teams.
+Docker image on an OCI VM, deployed by pushing a `deploy-oci-*` tag. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) has the setup, the logs and the steps an operator must do by hand. This section keeps four things apart: what was **verified** on Nov 28, what this change **implements**, what still **waits for an operator and a deploy**, and what is **future work**. This change has not been deployed.
 
-**Exposure risk:** the deployed API has **no caller authentication**. Anyone who knows the address can create, read and delete files in our Dropbox app folder. Accepted for now because the folder holds only test data and the address is shared only with partner teams; it must be closed before real users (Milestone 2 requires user isolation and authorization).
+**Request flow.**
+
+```text
+External Consumer
+       |
+       | HTTPS :443
+       v
+OCI Network Security
+       |
+       v
+VM Firewall
+       |
+       v
+Nginx Reverse Proxy
+  - TLS termination
+  - Gateway authentication
+       |
+       | HTTP over localhost
+       v
+FastAPI Docker Container
+  - Non-root UID 10001
+  - Private port 8000
+       |
+       +--> Dropbox
+       +--> Google Calendar (Team 5)
+       +--> Trello (Team 4)
+```
+
+**Previously verified infrastructure (Nov 28, 2026).** Checked on the VM and from a laptop outside it, with certificate verification on. Nginx listens on ports 80 and 443 and forwards HTTPS traffic to `http://127.0.0.1:8000`, where the running container was bound to the loopback address only. The OCI rules and the VM firewall allowed only ports 22, 80 and 443. The certificate is a Let's Encrypt certificate for the VM's IP address, obtained with Certbot (`/opt/certbot/bin/certbot`, version 5.10.0) by webroot validation and renewed from cron, with a deploy hook that checks and reloads Nginx. From outside, `/health`, `/health/provider` and `/docs` returned 200 and `/` returned 404 with an API error. That was the older deployment (commit `1067a2f`). It shows that HTTPS access works; it does not show that PR #57 was ever deployed.
+
+**Implemented by this change, awaiting deployment.**
+
+- `compose.yaml` publishes the API only on `127.0.0.1:8000` again. PR #57 had published it on every interface so the submitted address would serve the API (the HW2 grading feedback was that the submitted address did not). With HTTPS already working through Nginx that exposure is unnecessary, and it was risky because the API has no login of its own.
+- The Nginx configuration is in the repository (`infra/nginx/document-storage.conf`), starting from the configuration verified on the VM, with a login added: HTTP Basic authentication at the gateway for everything except `GET /`, `GET /health`, `GET /docs` and `GET /openapi.json`. The certificate renewal cron file and deploy hook are in the repository too (`infra/certbot/`).
+- `GET /` now returns a small JSON answer (200) so the submitted base address no longer looks broken. It calls no provider.
+- The partner credential permissions are worked out and documented, since the container's user (10001) must be able to read the Google token.
+- The deploy workflow checks, after it restarts the container, that port 8000 is loopback-only, that the root and health endpoints answer, and, through the public HTTPS address, that a protected URL refuses a caller with no login. It reports success only when all of those pass.
+- The deployment document and the evidence file are rewritten for HTTPS and the login.
+
+**Still waiting for an operator and a deploy.** Nginx, the password file and the renewal files are installed on the VM by hand, before the deploy; the workflow does not touch them on purpose. Until that is done the live service is the Nov 28 one. The Google Calendar and Trello credentials are still to be handed over by teammates. The evidence file has empty, labelled fields for the deployed tag, commit and results.
+
+**Why a reverse proxy.** The VM already had one working, with a certificate. It gives us TLS without adding certificate handling to the application, a single place to decide who gets in, and a way to keep the application's port off the network. It also lets us add the login without changing a line of the API or the shared contract: the endpoints behave the same, and a caller without a login gets Nginx's 401 before the request reaches Python.
+
+**Why port 8000 stays private.** The API has no authentication. If the container were published on every interface, the login in Nginx could be skipped by calling the VM's address on port 8000, so the login would mean nothing. Binding to `127.0.0.1` makes Nginx the only way in from the network, and it needs no OCI or firewall rule for 8000, which also removes a place where a wrong rule could undo it.
+
+**How the gateway login protects the service.** Nginx checks the login for every request unless the request is one of four plain public GETs (and the certificate challenge on port 80). The public list is judged on the request exactly as the caller wrote it, so spellings like `//health`, `/health/` or `/%68ealth` do not count as public. The default is "login required", so a route added to the API later is protected without anyone remembering to do it, and `tests/test_gateway_routes.py` fails when the app has a route that has not been classified on purpose. If the password file is missing, protected requests are refused rather than let through. Nginx removes the `Authorization` header before forwarding, so the API never sees the login. The behavior is tested against a real Nginx with a temporary certificate and made-up logins, including the spelling variants and the missing-file case.
+
+**How certificates are renewed.** Cron runs `certbot renew` for the `docstore-ip` certificate three times a day. Certbot renews only when the certificate is near its end and, after a real renewal, runs the hook that validates the Nginx configuration and reloads Nginx. The certificate seen on Nov 28 had a week left, so there is little slack; the checks and troubleshooting steps are in the deployment document. This change records the renewal setup and does not issue, renew or replace any certificate. How to issue a certificate for an IP address has not been validated against the installed Certbot from this repository, so no command is given for it.
+
+**Where credentials live.** Never in git, the image or the Docker build context. Dropbox, Trello and the partner settings are in `~/sandbox/.env` on the VM. The Google token is a file in `~/sandbox/secrets/`, in a root-owned `0711` directory with the file owned by user 10001 in mode `0400`, mounted read-only. That lets the container read it, and nothing else on the host, and it avoids a directory owned by the Ubuntu user in mode 700, which the container could not enter. The gateway passwords are bcrypt hashes in `/etc/nginx/.htpasswd`, and the TLS key is under `/etc/letsencrypt/`.
+
+**Why we keep the existing VM.** It already runs a verified HTTPS setup with a certificate, the address is the one the graders and partner teams were given, and the load is a few test requests. A new VM would bring a new IP address, and with it a new certificate for an IP address, a step we have not validated, a new address to hand out, and another round of setup for no gain. The shape (1 GB of memory) is tight for large uploads, which is noted below, but it is not a reason to move now. Reprovisioning the infrastructure as code is out of scope for this change.
+
+**Limitations.**
+
+- The gateway login is a stopgap. It tells Nginx that someone has a login, and the API still has no idea who is calling. Everyone with a login can read, replace and delete every file and run the composed workflow with the team's Calendar and Trello accounts. It is **not** the per-user authentication, authorization, provider OAuth or tenant isolation the final milestone needs, and it should not be described as that. Deploy it with test accounts only.
+- There is no rate limit or lockout, and the strength of each password is up to its owner.
+- One VM and one container: an update means a short outage, and there is no failover.
+- Nginx allows a request body of 151 MiB: the API's 150 MiB file plus 1 MiB for the multipart framing. The body is buffered to disk (`client_body_buffer_size 16k`, `proxy_request_buffering on`), and the container reads one file into memory (about 157 MB) inside its 650 MB limit, on a VM with 1 GB and a single worker. The verified configuration said 50 MiB, which was below the contract; installing the new Nginx file is what raises it. A body over 151 MiB gets Nginx's HTML 413 and never reaches the API.
+- Nginx's error log is pinned to the `error` level. Failed logins are info and quote the raw request, so they are not recorded. An error line (a timeout, a body over the limit) still quotes the request, and Nginx does not let that text be changed. The access log and the application's own lines do not include the query string.
+- The VM, its network rules, the Nginx file, the password file and the renewal files are set up by hand. There is no Terraform and no automatic rollback; a deploy that fails its checks leaves the new container running.
+- There are no metrics, tracing or alerts; the health endpoints, the logs and the workflow's checks are what we have.
+
+**When to revisit.** Move the login into the application, with per-user identity and the provider's own OAuth, when Milestone 2 brings real users. Move to a domain name and a managed certificate and load balancer, or a second instance, if we need uptime that one VM cannot give or if the IP certificate's renewal keeps being a problem. Raise or lower the upload limit and the memory limits together if larger files are needed. Build the VM, network and Nginx configuration with Terraform or an immutable image, and deploy by artifact rather than by building on the VM, when infrastructure changes often enough that doing it by hand has caused a mistake. Revisit the error log if a document path there becomes a problem: the access logs are already free of query strings.
 
 **CI and deploy for `hw3-milestone1` (fixed in #52, merged Nov 18):**
 
 - `ci.yml` runs on pushes and PRs for both `hw2-milestone3` and `hw3-milestone1`: tests, lint, types, Docker build and the storage conformance job. #52's own run passed all of them ([run](https://github.com/Dayana20/sandbox/actions/runs/44392065663)).
 - `deploy-oci.yml` now fetches and switches to `hw3-milestone1`. Before #52 it hard-coded `hw2-milestone3`, so a tag on an HW3 commit failed its branch check ("Branch changed since workflow started").
 
-HW3 code reaches the VM when a reviewed commit on `hw3-milestone1` gets a `deploy-oci-*` tag; the composed workflow also needs the partner settings in the VM's `.env` and the Team 5 token file in `~/sandbox/secrets` (section 5, credentials). The deployed run is recorded in the evidence file.
+HW3 code reaches the VM when a reviewed commit on `hw3-milestone1` gets a `deploy-oci-*` tag; the composed workflow also needs the partner settings in the VM's `.env` and the Team 5 token file in `~/sandbox/secrets` (section 5, credentials). Before the first deploy of the gateway change, an operator installs the Nginx configuration and password file ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), "Operator checklist"). The deployed run is recorded in the evidence file.
 
 ---
 
@@ -357,7 +422,7 @@ The service only sees `IssueProvider` from `issue_tracker_contract`. `TRACKER_IM
 | 4 | CI and deploy for `hw3-milestone1` | Was: no CI for HW3 code, and a deploy tag on HW3 code failed the branch check | Shini | Resolved by #52 (merged Nov 18) |
 | 5 | Partner credentials on the VM and in CI | The deployment cannot call Teams 4 and 5 without them | Annie (deployment docs), Yashwanth (VM) | Resolved: settings in the VM's `.env`, Team 5 token mounted read-only from `~/sandbox/secrets`; CI uses the fakes (section 5) |
 | 6 | Tag the `team1_dropbox` package for Teams 5 and 2 | They install from a moving branch today | Yashwanth | Tag a reviewed commit and share the pin (issue #50) |
-| 7 | Caller authentication on the deployed API | Anyone with the address can change our test folder | Unassigned | Required before Milestone 2 users |
+| 7 | Caller authentication on the deployed API | The API itself has none. Once the Nginx login is installed, only people with a login can change our test folder, but they all have the same power and the API cannot tell them apart | Unassigned | Install the gateway login (operator checklist). Per-user authentication and authorization, and provider OAuth, are required before Milestone 2 users |
 
 ### Review log
 
@@ -381,7 +446,7 @@ The service only sees `IssueProvider` from `issue_tracker_contract`. `TRACKER_IM
 | Build and test the composed operation | Shini | #55, evidence file | — | Done Nov 18 |
 | CI and deploy for `hw3-milestone1` | Shini | #52, green CI | — | Done Nov 18 |
 | Internal review of this document | Annie | 6 comments, all answered in the review log | Draft complete | Done Nov 18 |
-| Public deployment (port 8000, Team 5 token mount, partner settings) | Annie (compose and docs), Yashwanth (VM and deploy tag) | Deployed run in the evidence file | This change merged | Before submission |
+| Public deployment (HTTPS through Nginx, private port 8000, gateway login, Team 5 token mount, partner settings) | Annie (compose and docs), Yashwanth (VM and deploy tag) | Deployed run in the evidence file | This change merged, Nginx configuration and password file installed on the VM, partner credentials handed over | Before submission |
 | External review of sections 3, 6 and 7 | Kristie Lee (Team 5) | PR comments, answered in the review log | Draft complete | Before submission |
 
 ## Change record
@@ -396,3 +461,5 @@ The service only sees `IssueProvider` from `issue_tracker_contract`. `TRACKER_IM
 | Nov 18, 2026 | Status → In review; CI and deploy statements updated after #52 merged | Annie's second review |
 | Nov 18, 2026 | Full live run recorded (Team 5 Google Calendar, Team 4 Trello, our Dropbox) | Credentials set up with our own test accounts |
 | Nov 28, 2026 | API published on the VM's public IP (port 8000); Team 5 token file mounted read-only from `~/sandbox/secrets`; partner settings documented in DEPLOYMENT.md; request flow diagram added; credentials TBD and open questions 1, 2 and 5 resolved | HW2 feedback: the submitted address did not serve the API. Whole-submission check before the HW3 M1 submission |
+| Nov 28, 2026 | Deployment section rewritten: port 8000 private again, HTTPS through the existing Nginx, gateway login, `GET /`, Nginx and renewal files in `infra/`; verified, implemented, awaiting-deployment and future items kept apart; open question 7 and the logging note corrected. **Not deployed yet** | Verified on the VM that Nginx already serves HTTPS, which made the public port 8000 unnecessary and risky |
+| Nov 28, 2026 | Access logs no longer include the query string (app line plus Nginx `log_format`); gateway body limit 151 MiB; `HEAD` on `/` and `/health` stays public; Swagger page can send the gateway login without adding it to the OpenAPI document. **Not deployed yet** | Hardening pass after the gateway change |
