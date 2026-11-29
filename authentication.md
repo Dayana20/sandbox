@@ -92,9 +92,8 @@ Before connecting, the corresponding status endpoint returns
 Trello requests a one-day token; its status becomes `reauth_required` after
 the locally recorded expiry.
 
-Dropbox and Trello have been tested successfully with real accounts. Google
-Calendar has automated coverage but a successful live connection has not been
-confirmed. If Trello reports `App not found`, check that the API key and OAuth
+Dropbox, Google Calendar, and Trello have been tested successfully with real
+accounts. If Trello reports `App not found`, check that the API key and OAuth
 app secret belong to the same Trello app.
 
 ## 4. Run automated checks
