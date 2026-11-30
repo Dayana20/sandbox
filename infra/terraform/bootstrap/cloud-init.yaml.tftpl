@@ -1,0 +1,62 @@
+#cloud-config
+# Prepares an Ubuntu 24.04 amd64 host for the Document Storage release tooling.
+# It installs packages and directories only. It obtains no certificate, logs in
+# to no registry, clones nothing and deploys nothing, and it carries no secret.
+#
+# Docker comes from Docker's own repository, pinned to the versions production
+# runs. Ubuntu's docker-compose-v2 2.40.3 accepts `config --no-env-resolution`
+# but still writes env_file values into the output.
+
+apt:
+  sources:
+    docker.list:
+      source: "deb [arch=amd64 signed-by=$KEY_FILE] https://download.docker.com/linux/ubuntu noble stable"
+      key: |
+        ${indent(8, docker_key)}
+
+package_update: true
+packages:
+  - [docker-ce, "5:29.9.3-1~ubuntu.24.04~noble"]
+  - [docker-ce-cli, "5:29.9.3-1~ubuntu.24.04~noble"]
+  - containerd.io
+  - [docker-compose-plugin, "5.7.1-1~ubuntu.24.04~noble"]
+  - nginx
+  - apache2-utils
+  - git
+  - python3
+  - python3-venv
+  - cron
+  - curl
+  - openssl
+  - logrotate
+  - iptables-persistent
+
+write_files:
+  # Without this, a container's log grows until the disk is full.
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}}
+  - path: /usr/local/sbin/docstore-bootstrap
+    permissions: "0755"
+    encoding: b64
+    content: ${bootstrap_script}
+  - path: /usr/local/sbin/docstore-enable-gateway
+    permissions: "0755"
+    encoding: b64
+    content: ${gateway_script}
+  - path: /usr/local/share/docstore/document-storage.conf
+    permissions: "0644"
+    encoding: b64
+    content: ${nginx_conf}
+  - path: /usr/local/share/docstore/reload-nginx.sh
+    permissions: "0755"
+    encoding: b64
+    content: ${reload_hook}
+  - path: /usr/local/share/docstore/docstore-certbot
+    permissions: "0644"
+    encoding: b64
+    content: ${certbot_cron}
+
+runcmd:
+  - [/usr/local/sbin/docstore-bootstrap, "${deploy_user}", "${swap_size_gbs}"]
