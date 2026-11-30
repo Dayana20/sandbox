@@ -94,3 +94,11 @@ def test_delta_treats_a_drop_as_a_restart():
 
     assert promtext.total(window, "a_total") == 5
     assert promtext.total(window, "b_total") == 2
+
+
+def test_large_values_keep_their_precision():
+    registry = Registry()
+    started = registry.gauge("t_start_time_seconds", "x")
+    started.set(1796073615.25)
+
+    assert promtext.total(promtext.parse(registry.render()), "t_start_time_seconds") == 1796073615.25

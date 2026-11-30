@@ -147,7 +147,8 @@ class Histogram(_Metric):
 def _num(value: float) -> str:
     if math.isinf(value):
         return "+Inf"
-    return str(int(value)) if float(value).is_integer() else f"{value:.6g}"
+    # Full precision: a Unix timestamp rounded to 6 digits is off by hours.
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
 
 
 class Registry:
