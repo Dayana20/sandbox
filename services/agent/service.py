@@ -7,8 +7,12 @@
 """
 
 import hashlib
+import os
+import time
 import uuid
 from typing import Any
+
+from app.observability import catalog, events
 
 from services.agent.api_client import ApiError, ExecutionApi
 from services.agent.loop import AWAITING_CLARIFICATION, AgentResult, RunLimits, run_agent
@@ -70,6 +74,39 @@ def _save(store: RunStore, run: StoredRun, result: AgentResult, calls_before: in
     return run
 
 
+def prices() -> tuple[float, float] | None:
+    """
+        USD per million input and output tokens, from AGENT_PRICE_INPUT_PER_MTOK
+        and AGENT_PRICE_OUTPUT_PER_MTOK (copied from the provider's price page;
+        note the date in docs/OBSERVABILITY.md). None when not set: the cost is
+        then unknown, not zero.
+    """
+    try:
+        price_in = os.getenv("AGENT_PRICE_INPUT_PER_MTOK")
+        price_out = os.getenv("AGENT_PRICE_OUTPUT_PER_MTOK")
+        if price_in and price_out:
+            return float(price_in), float(price_out)
+    except ValueError:
+        pass
+    return None
+
+
+def _record(run_id: str, entrypoint: str, result: AgentResult, started: float) -> None:
+    """One terminal outcome per message handled, with its time and estimated cost."""
+    seconds = time.monotonic() - started
+    catalog.AGENT_RUNS_FINISHED.inc(outcome=result.status, stop_reason=result.stop_reason or "none")
+    catalog.AGENT_RUN_DURATION.observe(seconds, outcome=result.status)
+    price = prices()
+    catalog.LLM_PRICE_KNOWN.set(1 if price else 0, model=result.model or "none")
+    if price:
+        cost = result.input_tokens / 1e6 * price[0] + result.output_tokens / 1e6 * price[1]
+        catalog.LLM_COST.inc(cost, model=result.model or "none")
+    events.emit("agent", "run_finished", run_id=run_id, entrypoint=entrypoint, outcome=result.status,
+                error_code=result.stop_reason, proposal_id=result.proposal_id, steps=result.steps,
+                tool_calls=len(result.trace), input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens, duration_ms=int(seconds * 1000))
+
+
 def run_id_for(user_id: str, client_request_id: str | None) -> str:
     """
         A client that retries the same request (a CLI retry, a Slack event
@@ -91,14 +128,21 @@ def start_run(
     run_id = run_id_for(user_id, client_request_id)
     existing = store.get(run_id, user_id)
     if existing is not None:
+        # A retry: the run is not counted or run again.
+        catalog.AGENT_DUPLICATES.inc(entrypoint="new")
+        events.emit("agent", "run_retry_returned_existing", run_id=run_id)
         return view(existing), False
     run = StoredRun(
         id=run_id, user_id=user_id, status="running", stop_reason="", messages=[], trace=[],
         proposal_id=None, workflow_ids=[], tool_calls=0, model=model.name,
         prompt_version="", tool_version="", input_tokens=0, output_tokens=0,
     )
+    started = time.monotonic()
+    catalog.AGENT_RUNS_STARTED.inc(entrypoint="new")
+    events.emit("agent", "run_started", run_id=run.id, entrypoint="new", model=model.name)
     result = run_agent(model, api, message, run.id, limits=limits)
     _save(store, run, result, 0)
+    _record(run.id, "new", result, started)
     return view(run, result.answer), True
 
 
@@ -113,9 +157,13 @@ def continue_run(
     # run is not silently reopened; the client starts a new one.
     if run.status != AWAITING_CLARIFICATION:
         raise RunNotOpen(run_id)
+    started = time.monotonic()
+    catalog.AGENT_RUNS_STARTED.inc(entrypoint="follow_up")
+    events.emit("agent", "run_started", run_id=run.id, entrypoint="follow_up", model=model.name)
     result = run_agent(model, api, message, run.id, history=run.messages, limits=limits,
                        first_call_number=run.tool_calls)
     _save(store, run, result, run.tool_calls)
+    _record(run.id, "follow_up", result, started)
     return view(run, result.answer)
 
 

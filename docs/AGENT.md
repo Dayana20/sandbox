@@ -44,6 +44,9 @@ Without a model key, `AGENT_MODEL_PROVIDER=fake` (the default) starts the servic
 | `POST /v1/agent/runs/{id}/messages` | `{"message"}`. Answers the agent's clarifying question. Only for a run in `awaiting_clarification`; otherwise `409` |
 | `GET /health` | Liveness; calls nothing |
 | `GET /health/ready` | `503` if the execution API is unreachable |
+| `GET /metrics` | Counts and timings for operators; keep port 8001 private |
+
+Run requests can also get `429 overloaded` (over the concurrency limit; retry with the same `client_request_id`) and `503 agent_paused` (the operator's stop switch).
 
 Every run route needs `Authorization`. The agent forwards it to the execution API and asks `GET /v1/whoami` who the caller is; it never takes a user id from the body or from the model. Another user's run id is `404`. Errors use the usual body `{"error": {"code", "message"}}`.
 
@@ -110,6 +113,10 @@ All of these run in CI with the scripted `FakeModel`: no model key, no network.
 ## State
 
 Runs are stored in the `agent_runs` table (`app/db/models.py`, migration `0002`), keyed by run id and user id, after every message. Nothing lives only in process memory, so a restart or a second agent process continues a run. The agent reads and writes only `agent_runs`; it never touches the credential or approval tables.
+
+## Operations
+
+The agent serves `GET /metrics` (runs started and finished, outcomes, completion time, model calls, tokens, estimated cost, tool calls) and writes one JSON event per run step with the `run_id` and the request id it forwards to the API. At most `AGENT_MAX_CONCURRENT_RUNS` runs (default 4) work at once; more get `429 overloaded` with `Retry-After`. The operator can pause new runs without a restart (`AGENT_PAUSED` or the pause file); reading runs still works. Details, alerts and SLOs: [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ## Deployment notes (for Yashwanth)
 

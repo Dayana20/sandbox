@@ -36,6 +36,8 @@ class AgentSettings:
     max_total_tokens: int
     # Timeout for one call to the execution API or the model.
     request_timeout_seconds: int
+    # Most runs worked on at once; more are refused with 429 (services/agent/admission.py).
+    max_concurrent_runs: int = 4
 
 
 def load_settings() -> AgentSettings:
@@ -49,4 +51,5 @@ def load_settings() -> AgentSettings:
         max_seconds=_int("AGENT_MAX_SECONDS", 60),
         max_total_tokens=_int("AGENT_MAX_TOTAL_TOKENS", 30000),
         request_timeout_seconds=_int("AGENT_REQUEST_TIMEOUT_SECONDS", 30),
+        max_concurrent_runs=_int("AGENT_MAX_CONCURRENT_RUNS", 4),
     )

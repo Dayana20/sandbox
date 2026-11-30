@@ -45,6 +45,8 @@ from app.errors import (
     ProviderError,
     StorageError,
 )
+from app.observability import providers as provider_metrics
+from app.observability.events import Stopwatch
 from app.providers.base import DocumentStorage
 from app.workflows import review
 
@@ -177,6 +179,7 @@ def run_reads(
     for step in steps_of(db, workflow):
         step.status = "running"
         db.commit()
+        watch = Stopwatch()
         try:
             step.result = readers[step.name]()
             step.status = "completed"
@@ -184,6 +187,7 @@ def run_reads(
             logger.warning("workflow_step_failed step=%s error=%s", step.name, type(exc).__name__)
             step.error = error_body(exc)
             step.status = "failed"
+        provider_metrics.record_read(step.name, step.status == "completed", watch)
         db.commit()
 
 
@@ -349,6 +353,7 @@ def execute(
         if any(r["status"] != "verified" for r in results):
             results.append({"type": action["type"], "status": "not_attempted"})
             continue
+        watch = Stopwatch()
         if action["type"] == "storage.create":
             results.append(save_document(storage(), action["path"], action["content"]))
         elif action["type"] == "calendar.create":
@@ -356,6 +361,9 @@ def execute(
             if result["status"] == "verified":
                 db.add(TrackedEvent(user_id=proposal.user_id, project_key=proposal.payload["project_key"], event_id=result["id"]))
             results.append(result)
+        else:
+            continue
+        provider_metrics.record_write(results[-1], watch)
 
     statuses = {r["status"] for r in results}
     if statuses == {"verified"}:

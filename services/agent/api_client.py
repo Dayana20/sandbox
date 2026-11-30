@@ -2,6 +2,8 @@ from typing import Any, Protocol
 
 import requests
 
+from app.observability.events import current_request_id
+
 
 class ApiError(Exception):
     """
@@ -63,8 +65,13 @@ class HttpExecutionApi:
         return self._call("GET", f"/v1/proposals/{proposal_id}")
 
     def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        # The agent's request id goes along, so the API's access line for this
+        # call carries the same id as the agent's events for the run.
+        request_id = current_request_id.get()
+        headers = {"X-Request-ID": request_id} if request_id else {}
         try:
-            response = self.session.request(method, self.base_url + path, timeout=self.timeout, **kwargs)
+            response = self.session.request(method, self.base_url + path, timeout=self.timeout,
+                                            headers=headers, **kwargs)
         except requests.RequestException as exc:
             # Exception type only: the message can contain the URL.
             raise ApiError(None, "api_unreachable", f"Execution API unreachable ({type(exc).__name__})") from None

@@ -23,7 +23,8 @@ ERROR_DESCRIPTIONS = {
     502: "`provider_error`: Dropbox failed or is unreachable",
     503: (
         "`provider_unavailable`: Dropbox is temporarily unavailable; "
-        "`provider_not_configured`: Dropbox credentials are missing"
+        "`provider_not_configured`: Dropbox credentials are missing; "
+        "`writes_paused`: an operator has paused approvals that save"
     ),
 }
 

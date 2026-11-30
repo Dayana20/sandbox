@@ -28,7 +28,11 @@ from app.errors import (
     ProviderUnavailableError,
     StorageError,
     StorageNotConfiguredError,
+    WritesPausedError,
 )
+from app.observability import catalog
+from app.observability.events import release
+from app.observability.http import record_request
 
 from cloud_storage_api import ConflictError
 
@@ -85,6 +89,7 @@ ERRORS: dict[type[StorageError], tuple[int, str]] = {
     ProviderError: (502, "provider_error"),
     ProviderUnavailableError: (503, "provider_unavailable"),
     StorageNotConfiguredError: (503, "provider_not_configured"),
+    WritesPausedError: (503, "writes_paused"),
 }
 
 
@@ -111,12 +116,13 @@ def error_response(
     level = logging.ERROR if status >= 500 else logging.WARNING
     request_logger.log(
         level,
-        "request_failed operation=%s error=%s status=%s provider=%s request_id=%s",
+        "request_failed operation=%s error=%s status=%s provider=%s request_id=%s release=%s",
         operation,
         code,
         status,
         "yes" if provider else "no",
         request_id,
+        release(),
         extra={
             "operation": operation,
             "error_code": code,
@@ -377,19 +383,27 @@ def create_app() -> FastAPI:
     async def log_request(request: Request, call_next):
         started = time.perf_counter()
         response = None
+        catalog.API_IN_FLIGHT.add(1, service="api")
         try:
             response = await call_next(request)
             return response
         finally:
+            catalog.API_IN_FLIGHT.add(-1, service="api")
+            elapsed = time.perf_counter() - started
             route = request.scope.get("route")
+            route_path = getattr(route, "path", None) or "unmatched"
+            status = response.status_code if response is not None else 500
             access_logger.info(
-                "request method=%s route=%s status=%s duration_ms=%.0f request_id=%s",
+                "request method=%s route=%s status=%s duration_ms=%.0f request_id=%s release=%s",
                 request.method,
-                getattr(route, "path", None) or "unmatched",
-                response.status_code if response is not None else 500,
-                (time.perf_counter() - started) * 1000,
+                route_path,
+                status,
+                elapsed * 1000,
                 getattr(request.state, "request_id", None) or "-",
+                release(),
             )
+            # Same values as the access line: the route template, never the URL.
+            record_request(request.method, route_path, status, elapsed)
 
     @app.exception_handler(StorageError)
     async def handle_storage_error(
@@ -464,11 +478,12 @@ def create_app() -> FastAPI:
         # Method, path and exception type only. No query string, headers,
         # body or exception message, which may hold paths or secrets.
         logger.error(
-            "internal_error method=%s path=%s status=500 error=%s request_id=%s",
+            "internal_error method=%s path=%s status=500 error=%s request_id=%s release=%s",
             request.method,
             request.url.path,
             type(exc).__name__,
             getattr(request.state, "request_id", None),
+            release(),
         )
 
         return JSONResponse(

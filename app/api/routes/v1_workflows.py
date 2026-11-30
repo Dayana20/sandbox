@@ -19,6 +19,8 @@ from app.api.responses import error_responses
 from app.auth.deps import CurrentUser, get_current_user
 from app.db.models import Proposal, Workflow
 from app.db.session import get_db
+from app.errors import WritesPausedError
+from app.observability import catalog, controls
 from app.dependencies import get_document_storage
 from app.integrations.calendar import get_calendar_service
 from app.integrations.issue_tracker import get_issue_provider
@@ -169,7 +171,7 @@ def get_proposal(
     return proposal_out(engine.get_proposal(db, user.id, proposal_id))
 
 
-@router.post("/proposals/{proposal_id}/decision", responses=error_responses(400, 401, 404, 409))
+@router.post("/proposals/{proposal_id}/decision", responses=error_responses(400, 401, 404, 409, 503))
 def decide(
     proposal_id: str,
     body: DecisionRequest,
@@ -184,8 +186,18 @@ def decide(
     once, verifies it by reading it back, and records the outcome. Repeating
     the same decision returns the recorded result.
     '''
+    # The operator's stop switch for risky writes. Checked here, where the
+    # write starts, so no client or model can get around it. The proposal is
+    # left as it is: the user can approve it after writes resume. Rejecting
+    # writes nothing, so it still works.
+    if body.decision == "approve" and controls.writes_paused():
+        catalog.DECISIONS.inc(decision="approve", outcome="paused")
+        raise WritesPausedError(
+            "Saving is paused by the operator. Nothing was changed; approve again once it resumes."
+        )
     proposal = engine.decide(
         db, user.id, proposal_id, body.decision, body.proposal_version, body.proposal_hash,
         storage, calendar, request_id(request),
     )
+    catalog.DECISIONS.inc(decision=body.decision, outcome=proposal.status)
     return proposal_out(proposal)
