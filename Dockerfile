@@ -16,6 +16,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 COPY main.py ./main.py
+# Database migrations, run with: docker compose exec api alembic upgrade head
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
 
 RUN useradd --system --uid 10001 appuser
 USER appuser

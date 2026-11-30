@@ -31,3 +31,4 @@ secrets/
 
 .coverage*
 TESTING_STATUS.md
+local.db

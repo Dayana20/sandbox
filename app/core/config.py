@@ -47,6 +47,14 @@ class Settings:
     slack_redirect_uri: str | None = os.getenv("SLACK_REDIRECT_URI")
     slack_session_secret: str | None = os.getenv("SLACK_SESSION_SECRET")
 
+    # Durable workflow, proposal and approval state (HW3-05). PostgreSQL in
+    # deployment (postgresql+psycopg://user:pass@host/db); the SQLite default
+    # is for local runs only.
+    database_url: str = os.getenv("DATABASE_URL", "sqlite:///./local.db")
+
+    # How long a proposal can wait for a decision before it expires.
+    proposal_ttl_seconds: int = int(os.getenv("PROPOSAL_TTL_SECONDS", "86400"))
+
     app_name: str = os.getenv(
         "APP_NAME",
         "Document Storage Service",
