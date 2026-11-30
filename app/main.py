@@ -2,15 +2,20 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.router import api_router
+from app.auth.errors import AuthError
 from app.core.config import settings
+from app.dependencies import get_document_storage
 from app.errors import (
     FileConflictError,
     FileNotFoundError,
@@ -141,13 +146,117 @@ def provider_involved(exc: StorageError) -> bool:
     return exc.__cause__ is not None
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    silence_uvicorn_access_log()
-    yield
-
-
 def create_app() -> FastAPI:
+    if settings.auth_mode == "dev" and settings.env == "production":
+        raise RuntimeError("Dev authentication is not allowed in production")
+
+    if settings.local_dropbox_oauth and (
+        settings.env != "development" or settings.redis_url
+    ):
+        raise RuntimeError("Local Dropbox OAuth requires development and no Redis")
+
+    if settings.local_slack_sign_in:
+        redirect = urlsplit(settings.slack_redirect_uri or "")
+        if (
+            settings.env != "development"
+            or not settings.slack_client_id
+            or not settings.slack_client_secret
+            or not settings.slack_session_secret
+            or len(settings.slack_session_secret) < 32
+            or redirect.scheme not in ("http", "https")
+            or redirect.hostname not in ("localhost", "127.0.0.1", "::1")
+            or redirect.path != "/v1/auth/slack/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Local Slack sign-in requires development, Slack credentials, "
+                "a session secret of at least 32 characters, and a loopback callback URL."
+            )
+
+    if settings.local_user_dropbox_oauth:
+        redirect = urlsplit(settings.dropbox_user_redirect_uri or "")
+        slack_redirect = urlsplit(settings.slack_redirect_uri or "")
+        if (
+            not settings.local_slack_sign_in
+            or settings.env != "development"
+            or settings.local_dropbox_oauth
+            or not settings.dropbox_app_key
+            or redirect.scheme != "https"
+            or redirect.hostname not in ("localhost", "127.0.0.1", "::1")
+            or (redirect.scheme, redirect.hostname, redirect.port)
+            != (slack_redirect.scheme, slack_redirect.hostname, slack_redirect.port)
+            or redirect.path != "/v1/auth/dropbox/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Local user Dropbox OAuth requires Slack sign-in, a Dropbox app key, "
+                "an HTTPS callback on the Slack origin, and the shared Dropbox mode disabled."
+            )
+
+    if settings.local_user_calendar_oauth:
+        redirect = urlsplit(settings.google_calendar_redirect_uri or "")
+        slack_redirect = urlsplit(settings.slack_redirect_uri or "")
+        if (
+            not settings.local_slack_sign_in
+            or settings.env != "development"
+            or settings.local_dropbox_oauth
+            or not settings.google_client_id
+            or not settings.google_client_secret
+            or redirect.scheme != "https"
+            or redirect.hostname not in ("localhost", "127.0.0.1", "::1")
+            or (redirect.scheme, redirect.hostname, redirect.port)
+            != (slack_redirect.scheme, slack_redirect.hostname, slack_redirect.port)
+            or redirect.path != "/v1/auth/calendar/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Local user calendar OAuth requires Slack sign-in, Google client credentials, "
+                "an HTTPS callback on the Slack origin, and the shared Dropbox mode disabled."
+            )
+
+    if settings.local_user_trello_oauth:
+        redirect = urlsplit(settings.trello_user_redirect_uri or "")
+        slack_redirect = urlsplit(settings.slack_redirect_uri or "")
+        if (
+            not settings.local_slack_sign_in
+            or settings.env != "development"
+            or settings.local_dropbox_oauth
+            or not settings.trello_api_key
+            or not settings.trello_app_secret
+            or redirect.scheme != "https"
+            or redirect.hostname not in ("localhost", "127.0.0.1", "::1")
+            or (redirect.scheme, redirect.hostname, redirect.port)
+            != (slack_redirect.scheme, slack_redirect.hostname, slack_redirect.port)
+            or redirect.path != "/v1/auth/trello/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Local Trello OAuth requires Slack sign-in, a Trello key and app secret, "
+                "an HTTPS callback on the Slack origin, and the shared Dropbox mode disabled."
+            )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        silence_uvicorn_access_log()
+        try:
+            yield
+        finally:
+            connection = getattr(app.state, "local_dropbox_connection", None)
+            if connection is not None:
+                connection.close()
+
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
@@ -158,6 +267,96 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(api_router)
+
+    if settings.local_slack_sign_in:
+        from app.auth.slack import LocalSlackStore, create_slack_oauth, router as slack_router
+
+        assert settings.slack_client_id is not None
+        assert settings.slack_client_secret is not None
+        assert settings.slack_session_secret is not None
+        app.add_middleware(
+            SessionMiddleware,
+            secret_key=settings.slack_session_secret,
+            session_cookie="local_slack_oauth",
+            same_site="lax",
+            max_age=300,
+            https_only=urlsplit(settings.slack_redirect_uri or "").scheme == "https",
+        )
+        app.state.local_slack_store = LocalSlackStore()
+        app.state.slack_oauth = create_slack_oauth(
+            settings.slack_client_id, settings.slack_client_secret
+        )
+        app.state.slack_redirect_uri = settings.slack_redirect_uri
+        app.include_router(slack_router)
+
+    if (
+        settings.local_user_dropbox_oauth
+        or settings.local_user_calendar_oauth
+        or settings.local_user_trello_oauth
+    ):
+        from app.auth.connection_store import LocalConnectionStore
+
+        app.state.user_connection_store = LocalConnectionStore()
+
+    if settings.local_user_dropbox_oauth:
+        from app.providers.dropbox.user_oauth import router as user_dropbox_router
+
+        app.state.dropbox_user_app_key = settings.dropbox_app_key
+        app.state.dropbox_user_redirect_uri = settings.dropbox_user_redirect_uri
+        app.include_router(user_dropbox_router)
+
+    if settings.local_user_calendar_oauth:
+        from app.integrations.google_calendar_oauth import router as calendar_oauth_router
+
+        app.state.google_calendar_client_id = settings.google_client_id
+        app.state.google_calendar_client_secret = settings.google_client_secret
+        app.state.google_calendar_redirect_uri = settings.google_calendar_redirect_uri
+        app.include_router(calendar_oauth_router)
+
+    if settings.local_user_trello_oauth:
+        from app.integrations.trello_oauth import router as trello_oauth_router
+        from app.integrations.trello_oauth import suppress_sensitive_oauth_debug_logs
+
+        suppress_sensitive_oauth_debug_logs()
+        app.state.trello_user_app_key = settings.trello_api_key
+        app.state.trello_user_app_secret = settings.trello_app_secret
+        app.state.trello_user_redirect_uri = settings.trello_user_redirect_uri
+        app.include_router(trello_oauth_router)
+
+    if settings.local_dropbox_oauth:
+        from app.providers.dropbox.local_oauth import LocalDropboxConnection, local_router
+
+        connection = LocalDropboxConnection(settings.dropbox_app_key)
+        app.state.local_dropbox_connection = connection
+        app.dependency_overrides[get_document_storage] = connection.get_storage
+        app.include_router(local_router)
+
+    if settings.local_dropbox_oauth or settings.local_slack_sign_in:
+        @app.middleware("http")
+        async def restrict_local_server(request: Request, call_next):
+            from app.providers.dropbox.local_oauth import is_local_request
+
+            if not is_local_request(request):
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"code": "forbidden", "message": "Local access only."}},
+                )
+            if (
+                settings.local_slack_sign_in
+                and urlsplit(settings.slack_redirect_uri or "").scheme == "https"
+                and request.url.scheme != "https"
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"code": "forbidden", "message": "HTTPS required."}},
+                )
+            return await call_next(request)
+
+    @app.exception_handler(AuthError)
+    async def handle_auth_error(request: Request, exc: AuthError):
+        return error_response(
+            request, exc.status_code, exc.code, exc.message, provider=False
+        )
 
     # Give every request an id so a failure in the logs can be matched to
     # the response the caller got. A caller can send its own X-Request-ID.

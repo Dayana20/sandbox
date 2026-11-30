@@ -18,5 +18,5 @@ files = ["app"]
 
 # The Dropbox SDK ships without type information.
 [[tool.mypy.overrides]]
-module = ["dropbox", "dropbox.*"]
+module = ["dropbox", "dropbox.*", "authlib", "authlib.*", "requests_oauthlib", "requests_oauthlib.*", "oauthlib", "oauthlib.*"]
 ignore_missing_imports = true
