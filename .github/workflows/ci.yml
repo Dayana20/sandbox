@@ -6,11 +6,13 @@ on:
     branches:
       - hw2-milestone3
       - hw3-milestone1
+      - hw3-milestone2
 
   push:
     branches:
       - hw2-milestone3
       - hw3-milestone1
+      - hw3-milestone2
 
 permissions:
   contents: read
@@ -19,6 +21,23 @@ jobs:
   test:
     name: Test and Validate
     runs-on: ubuntu-latest
+
+    # A throwaway PostgreSQL, so the migration test runs against the database
+    # we deploy, not only SQLite.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: migrations
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout repository
@@ -49,6 +68,7 @@ jobs:
       - name: Run tests
         env:
           REQUIRE_GATEWAY_TESTS: "1"
+          MIGRATION_TEST_DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/migrations
         run: python -m pytest -q
 
       - name: Check linting
