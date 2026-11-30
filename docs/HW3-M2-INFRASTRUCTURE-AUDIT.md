@@ -79,9 +79,13 @@ Discrepancies found:
   part, by local tests and demonstrations (see
   [section 12](#12-stage-1-status)).
 - This branch has no remote counterpart, so the Milestone 2 release tooling on it
-  is not pushed. The remote's `hw3-milestone2` is at `cf35e09`, while the local
-  copy `origin/hw3-milestone2` is still `483e58c`. The newer commit has not been
-  fetched or inspected. (Checked with `git ls-remote` on 2026-11-30.)
+  is not pushed.
+- **Upstream has been inspected.** `cf35e09` on `hw3-milestone2` adds local
+  authentication (PR #59) and the workflow API and database models (PR #61). The
+  branch has since moved to `da834a0`, which adds the agent service (PR #62) and
+  observability (PR #63); that was inspected too. The repository table above
+  predates these merges. Results are in
+  [HW3-M2-INTEGRATION.md](HW3-M2-INTEGRATION.md).
 
 ## 3. Infrastructure inventory
 
@@ -211,10 +215,11 @@ These are constraints to settle before sizing anything:
   validator change.
 - A database needs a persistent volume, backups and a restore drill. Prefer a
   separate block volume, protected from destroy, over the boot volume.
-- The authentication branch (`origin/hw3-authencation`) adds SQLAlchemy, Fernet
-  encryption keys, a session secret and OAuth redirect URIs. **[repo]** Its
-  dependencies are in `requirements.txt` but not `requirements-runtime.txt`, so
-  Stage 1F must reconcile them.
+- The merged authentication and database work adds database settings, a token
+  encryption key, a session secret and OAuth redirect URIs. Its dependencies are
+  in `requirements.txt` but not `requirements-runtime.txt`, so the release image
+  does not start with them (**reproduced**; see
+  [HW3-M2-INTEGRATION.md](HW3-M2-INTEGRATION.md)).
 - Google does not accept a raw IP address as a web redirect URI host
   (localhost excepted). **[source]**, from a summary of a truncated page. Real
   user sign-in therefore likely needs a **domain name**, which also changes the
@@ -337,17 +342,35 @@ Roadmap as clarified by the owner on 2026-11-30.
 Image signing and attestation are out of scope.
 
 - No release step has run against GitHub, GHCR or OCI.
+- `hw3-milestone2` remains the shared integration and release branch.
 - **Order of work:** the cloud evidence for 1D and 1E needs a published image.
   `publish-image.yml` publishes only the live tip of `hw3-milestone2`, and a
   manually dispatched workflow must also exist on the default branch. That is
-  `main`, which holds only `ci.yml`, and `AGENTS.md` says not to merge into it.
-  So some integration has to happen before 1D and 1E can finish, and the owner
-  has to decide how the workflow gets registered.
+  `main`, whose only workflow is CI and which the team treats as frozen. So some
+  integration has to happen before 1D and 1E can finish, and the owner has to
+  decide how the workflow gets registered.
 - `deploy-image-oci.yml` is bound to the production environment. On a disposable
   host the release script is run directly, which does not exercise that workflow.
 - Until re-baselining exists, a change to a runtime value or to
   `compose.production.yaml` blocks later digest deployments. Adding the database
   and agent will be such a change.
+
+### Pending Stage 1F work: integration blockers
+
+Identified 2026-11-30; **none is fixed**. Evidence for each, and the plan, are in
+[HW3-M2-INTEGRATION.md](HW3-M2-INTEGRATION.md).
+
+| ID | Pending blocker |
+| --- | --- |
+| B1 | Textual conflicts in `ci.yml` and `requirements.txt` |
+| B2, B3 | Release image does not build; with that fixed, the app does not start |
+| B4 | `alembic` not on `PATH` in the release image |
+| B5 | Health checks pass without a usable database |
+| B6, B7, B8 | No production sign-in; gateway clears `Authorization`; development sign-in not refused when `ENV` is unset |
+| B9, B10 | Released API cannot reach the database; release tooling manages one service |
+| B11, B12 | No re-baselining; no schema version, backup or migrate step |
+| B13 | Release workflows not registered and environments not protected |
+| B14, B15 | Agent database access undecided; memory limits exceed the VM |
 
 ## Appendix: read-only host inventory script
 
