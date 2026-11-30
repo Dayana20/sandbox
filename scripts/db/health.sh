@@ -25,7 +25,7 @@ if [ -n "$expected" ] && [ "$current" = "$expected" ]; then check "schema_revisi
 privs=$(as_app "SELECT rolsuper::text || has_schema_privilege('public','CREATE')::text FROM pg_roles WHERE rolname = current_user" 2>/dev/null || true)
 if [ "$privs" = "falsefalse" ]; then check app_role_least_privilege ok; else check app_role_least_privilege "$privs"; fi
 
-# The agent role reaches only agent_runs (migration 0003), never workflow data.
+# The agent role reaches only agent_runs (migration 0004), never workflow data.
 as_agent() { docker exec "$c" sh -c 'PGPASSWORD="$DOCSTORE_AGENT_PASSWORD" psql -XAtq -h 127.0.0.1 -U docstore_agent -d "$DOCSTORE_DB" -c "$0"' "$1"; }
 if [ "$(as_agent "SELECT has_table_privilege('agent_runs','SELECT')::text || has_table_privilege('proposals','SELECT')::text" 2>/dev/null)" = "truefalse" ]; then
   check agent_role_only_agent_runs ok

@@ -10,7 +10,7 @@ Status: implemented and tested **locally** on branch `shini/hw3-db-infra` (on to
 | --- | --- |
 | Driver, ORM, migrations | psycopg 3.2.13, SQLAlchemy 2.0.44, Alembic 1.17.2 (`requirements.txt`) |
 | Models | `app/db/models.py` |
-| Migrations | `migrations/versions/`: `0001` workflows, proposals, approvals; `0002` agent runs (Annie, #62); `0003` agent role grants. Head = `0003` |
+| Migrations | `migrations/versions/`: `0001` workflows, proposals, approvals; `0002` agent runs (Annie, #62); `0003` agent run cancel (Annie, #64); `0004` agent role grants. Head = `0004` |
 | Session and pool | `app/db/session.py`: one engine per process, bounded pool, connect and statement timeouts |
 | Who uses the database | The execution API (role `docstore_app`), and the agent service for its own `agent_runs` only (role `docstore_agent`). The agent reads workflow data only through the API |
 
@@ -34,7 +34,7 @@ Status: implemented and tested **locally** on branch `shini/hw3-db-infra` (on to
 | Image | `postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73` |
 | Data | named volume `docstore-pgdata` at `/var/lib/postgresql/data` |
 | Network | Compose network only. **No published port.** The API reaches it as `db:5432` |
-| Roles | `postgres` (bootstrap superuser, emergencies only); `docstore_owner` (owns the schema; migrations and backups); `docstore_app` (the API: SELECT/INSERT/UPDATE only, no DELETE, no CREATE, max 15 connections); `docstore_agent` (the agent service: `agent_runs` only, max 8 connections, granted by migration 0003). Created by `infra/db/init/10-roles.sh` on first start |
+| Roles | `postgres` (bootstrap superuser, emergencies only); `docstore_owner` (owns the schema; migrations and backups); `docstore_app` (the API: SELECT/INSERT/UPDATE only, no DELETE, no CREATE, max 15 connections); `docstore_agent` (the agent service: `agent_runs` only, max 8 connections, granted by migration 0004). Created by `infra/db/init/10-roles.sh` on first start |
 | Settings for 1 GB | `shared_buffers=32MB`, `effective_cache_size=96MB`, `work_mem=2MB`, `maintenance_work_mem=16MB`, `max_connections=25`, `jit=off`; `mem_limit: 192m` |
 | API pool | `DB_POOL_SIZE=3` + `DB_MAX_OVERFLOW=2`, 5 s pool and connect timeout, 15 s statement timeout |
 | Health | Docker health check logs in as `docstore_owner` and runs a query (not just `pg_isready`). `scripts/db/health.sh` also checks the app role, schema revision and least privilege |

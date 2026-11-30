@@ -5,7 +5,7 @@
 #   docstore_owner  owns the schema; used by migrations and backups only
 #   docstore_app    the running API; can read and write rows, nothing else
 #   docstore_agent  the agent service; only its own agent_runs table
-#                   (granted by migration 0003, once the table exists)
+#                   (granted by migration 0004, once the table exists)
 #
 # None is a superuser or can create roles or databases. The bootstrap
 # superuser (POSTGRES_USER) is used only here and for emergencies.
