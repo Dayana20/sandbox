@@ -31,6 +31,14 @@ def parse(text: str) -> dict[Sample, float]:
 
 
 Filter = Callable[[dict[str, str]], bool]
+Samples = dict[Sample, float]
+
+
+def where(**wanted: str) -> Filter:
+    """A filter matching samples whose labels have all these values."""
+    def check(labels: dict[str, str]) -> bool:
+        return all(labels.get(name) == value for name, value in wanted.items())
+    return check
 
 
 def total(samples: dict[Sample, float], name: str, where: Filter | None = None) -> float:

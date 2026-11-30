@@ -43,7 +43,7 @@ def fetch(url: str, timeout: float = 5) -> tuple[int | None, str]:
         return None, type(exc).__name__
 
 
-def read_metrics(base: str) -> dict | None:
+def read_metrics(base: str) -> promtext.Samples | None:
     status, text = fetch(f"{base}/metrics")
     return promtext.parse(text) if status == 200 else None
 
@@ -70,6 +70,8 @@ def report(api: str, agent: str, window: int) -> str:
     if window > 0:
         time.sleep(window)
     api_m, agent_m = read_metrics(api), read_metrics(agent)
+    api_w: promtext.Samples | None
+    agent_w: promtext.Samples | None
     if window > 0 and first_api is not None and api_m is not None:
         api_w = promtext.delta(first_api, api_m)
     else:
@@ -105,11 +107,10 @@ def report(api: str, agent: str, window: int) -> str:
         out.append("| Kind | Requests | Per second | 5xx | 5xx rate | p50 | p95 | p99 |")
         out.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
         for kind in ("ordinary", "provider", "health"):
-            def of_kind(labels: dict, k: str = kind) -> bool:
-                return labels.get("kind") == k
+            of_kind = promtext.where(kind=kind)
             n = promtext.total(api_w, "docstore_api_requests_total", of_kind)
             errors = promtext.total(api_w, "docstore_api_requests_total",
-                                    lambda lb, k=kind: lb.get("kind") == k and lb.get("status_class") == "5xx")
+                                    promtext.where(kind=kind, status_class="5xx"))
             rps = f"{n / window:.2f}" if window > 0 else "-"
             row = [kind, f"{n:.0f}", rps, f"{errors:.0f}", pct(errors, n)]
             for q in (0.5, 0.95, 0.99):
@@ -175,10 +176,10 @@ def report(api: str, agent: str, window: int) -> str:
         out.append("| --- | --- | --- | --- | --- |")
         for tool in promtext.label_values(agent_w, "docstore_agent_tool_calls_total", "tool"):
             counts = [promtext.total(agent_w, "docstore_agent_tool_calls_total",
-                                     lambda lb, t=tool, o=o: lb.get("tool") == t and lb.get("outcome") == o)
+                                     promtext.where(tool=tool, outcome=o))
                       for o in ("ok", "error", "rejected")]
             p95 = promtext.quantile(agent_w, "docstore_agent_tool_call_duration_seconds", 0.95,
-                                    lambda lb, t=tool: lb.get("tool") == t)
+                                    promtext.where(tool=tool))
             out.append(f"| {tool} | {counts[0]:.0f} | {counts[1]:.0f} | {counts[2]:.0f} | {ms(p95)} |")
 
     out.append("")
@@ -190,12 +191,13 @@ def report(api: str, agent: str, window: int) -> str:
         out.append("| --- | --- | --- | --- | --- | --- |")
         seen = {(dict(lb).get("provider"), dict(lb).get("operation"))
                 for (n, lb) in api_w if n == "docstore_provider_calls_total"}
-        for provider, operation in sorted(p for p in seen if p[0]):
+        pairs = sorted((str(p), str(o)) for p, o in seen if p and o)
+        for provider, operation in pairs:
             counts = [promtext.total(api_w, "docstore_provider_calls_total",
-                                     lambda lb, p=provider, o=operation, r=r: (lb.get("provider"), lb.get("operation"), lb.get("outcome")) == (p, o, r))
+                                     promtext.where(provider=provider, operation=operation, outcome=r))
                       for r in ("ok", "error", "unknown")]
             p95 = promtext.quantile(api_w, "docstore_provider_call_duration_seconds", 0.95,
-                                    lambda lb, p=provider, o=operation: (lb.get("provider"), lb.get("operation")) == (p, o))
+                                    promtext.where(provider=provider, operation=operation))
             out.append(f"| {provider} | {operation} | {counts[0]:.0f} | {counts[1]:.0f} | {counts[2]:.0f} | {ms(p95)} |")
         if not seen:
             out.append("| - | - | - | - | - | no workflow ran in this window |")
