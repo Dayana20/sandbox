@@ -30,6 +30,12 @@ PROTECTED_ROUTES = {
     ("GET", "/health/storage"),
     # Calendar, issue tracker and storage in one request
     ("POST", "/workflows/meeting"),
+    # Project Review workflows and approvals (C1, C5); also require sign-in
+    ("POST", "/v1/workflows"),
+    ("GET", "/v1/workflows/{workflow_id}"),
+    ("POST", "/v1/workflows/{workflow_id}/cancel"),
+    ("GET", "/v1/proposals/{proposal_id}"),
+    ("POST", "/v1/proposals/{proposal_id}/decision"),
     # Documentation pages that are not on the public list.
     # /docs/oauth2-redirect is not served: the docs page is ours and the API
     # has no OAuth. HEAD / and HEAD /health are public too, in the Nginx
