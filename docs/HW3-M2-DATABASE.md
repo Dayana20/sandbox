@@ -10,9 +10,9 @@ Status: implemented and tested **locally** on branch `shini/hw3-db-infra` (on to
 | --- | --- |
 | Driver, ORM, migrations | psycopg 3.2.13, SQLAlchemy 2.0.44, Alembic 1.17.2 (`requirements.txt`) |
 | Models | `app/db/models.py` |
-| Migrations | `migrations/versions/0001_workflows_proposals_approvals.py`; head = `0001` |
+| Migrations | `migrations/versions/`: `0001` workflows, proposals, approvals; `0002` agent runs (Annie, #62); `0003` agent role grants. Head = `0003` |
 | Session and pool | `app/db/session.py`: one engine per process, bounded pool, connect and statement timeouts |
-| Who uses the database | The execution API only. The agent service has no database access (it calls the API) |
+| Who uses the database | The execution API (role `docstore_app`), and the agent service for its own `agent_runs` only (role `docstore_agent`). The agent reads workflow data only through the API |
 
 | State (Phase 3 checklist) | Where | Status |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ Status: implemented and tested **locally** on branch `shini/hw3-db-infra` (on to
 | Idempotency | `workflows` unique `(user_id, idempotency_key)` plus `request_digest` | ✅ |
 | Audit | `audit_events`: action, record id, outcome, request id; no content | ✅ |
 | Calendar events we created | `tracked_events` | ✅ The calendar contract cannot list (docs/CONTRACT_INVENTORY.md) |
-| Agent conversations and runs | — | ⏳ Not designed yet (Annie). Will be new tables in a later migration |
+| Agent conversations and runs | `agent_runs` (Annie, migration 0002) | ✅ Per-user runs; included in backups and recovery checks. No foreign key to `users` by design (see the model) |
 | Migration state | `alembic_version` | ✅ |
 
 ## 2. Runtime (Phase 3B)
@@ -34,7 +34,7 @@ Status: implemented and tested **locally** on branch `shini/hw3-db-infra` (on to
 | Image | `postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73` |
 | Data | named volume `docstore-pgdata` at `/var/lib/postgresql/data` |
 | Network | Compose network only. **No published port.** The API reaches it as `db:5432` |
-| Roles | `postgres` (bootstrap superuser, emergencies only); `docstore_owner` (owns the schema; migrations and backups); `docstore_app` (the API: SELECT/INSERT/UPDATE only, no DELETE, no CREATE, max 15 connections). Created by `infra/db/init/10-roles.sh` on first start |
+| Roles | `postgres` (bootstrap superuser, emergencies only); `docstore_owner` (owns the schema; migrations and backups); `docstore_app` (the API: SELECT/INSERT/UPDATE only, no DELETE, no CREATE, max 15 connections); `docstore_agent` (the agent service: `agent_runs` only, max 8 connections, granted by migration 0003). Created by `infra/db/init/10-roles.sh` on first start |
 | Settings for 1 GB | `shared_buffers=32MB`, `effective_cache_size=96MB`, `work_mem=2MB`, `maintenance_work_mem=16MB`, `max_connections=25`, `jit=off`; `mem_limit: 192m` |
 | API pool | `DB_POOL_SIZE=3` + `DB_MAX_OVERFLOW=2`, 5 s pool and connect timeout, 15 s statement timeout |
 | Health | Docker health check logs in as `docstore_owner` and runs a query (not just `pg_isready`). `scripts/db/health.sh` also checks the app role, schema revision and least privilege |
@@ -106,8 +106,10 @@ What a restore cannot do: undo Dropbox files, calendar events or Trello cards cr
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | `db.env` | `db` (first start only) | password | Bootstrap superuser |
 | `DOCSTORE_DB` | `db.env` | `db`, `db-tools`, scripts | no | Database name (`docstore`) |
 | `DOCSTORE_OWNER_PASSWORD` | `db.env` | `db` init, `db-tools`, `migrate.sh` | yes | Schema owner |
-| `DOCSTORE_APP_PASSWORD` | `db.env` | `db` init, `health.sh` | yes | API role; must match `DATABASE_URL` |
+| `DOCSTORE_APP_PASSWORD` | `db.env` | `db` init, `health.sh` | yes | API role; must match the API's `DATABASE_URL` |
+| `DOCSTORE_AGENT_PASSWORD` | `db.env` | `db` init, `health.sh` | yes | Agent role; must match the agent's `DATABASE_URL` |
 | `DATABASE_URL` | `.env` | API | yes | `postgresql+psycopg://docstore_app:<app password>@db:5432/docstore` |
+| `DATABASE_URL` (agent process) | agent's environment | agent service | yes | `postgresql+psycopg://docstore_agent:<agent password>@db:5432/docstore`. Set it for the agent process only, overriding the API's value |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT_SECONDS`, `DB_CONNECT_TIMEOUT_SECONDS`, `DB_STATEMENT_TIMEOUT_MS` | `.env` | API | no | Defaults 3, 2, 5, 5, 15000 |
 | `PROPOSAL_TTL_SECONDS` | `.env` | API | no | Default 86400 |
 | `DB_BACKUP_DIR` | shell env | `backup.sh`, `restore.sh` | no | Default `./backups` (not inside the volume) |
@@ -141,16 +143,16 @@ Run from `~/sandbox` on the VM, at the commit that contains this branch.
 1. **Secrets.**
    ```bash
    cp db.env.example db.env && chmod 600 db.env
-   # Set POSTGRES_PASSWORD, DOCSTORE_OWNER_PASSWORD, DOCSTORE_APP_PASSWORD, e.g.: openssl rand -base64 24 | tr -d '/+='
+   # Set POSTGRES_PASSWORD, DOCSTORE_OWNER_PASSWORD, DOCSTORE_APP_PASSWORD, DOCSTORE_AGENT_PASSWORD, e.g.: openssl rand -base64 24 | tr -d '/+='
    ```
-   Add to `.env`: `DATABASE_URL=postgresql+psycopg://docstore_app:<DOCSTORE_APP_PASSWORD>@db:5432/docstore`
+   Add to `.env`: `DATABASE_URL=postgresql+psycopg://docstore_app:<DOCSTORE_APP_PASSWORD>@db:5432/docstore`. When the agent service is added to Compose, give it `DATABASE_URL=postgresql+psycopg://docstore_agent:<DOCSTORE_AGENT_PASSWORD>@db:5432/docstore` in its own `environment:` so it does not use the API's role.
 2. **Backup key.** On your **own machine**, not the VM: install `age` and run `age-keygen -o docstore-backup-key.txt`; keep that file with the team's secrets. Put only its `# public key:` value into `~/sandbox/infra/db/backup-recipients.txt` on the VM. (Or run `scripts/db/init_backup_keys.sh` on the VM and move the private key off immediately.)
 3. **Start and migrate.**
    ```bash
    scripts/db/start.sh
    scripts/db/backup.sh        # skip on the very first deploy (empty database)
    scripts/db/migrate.sh
-   scripts/db/health.sh        # all four lines must say ok
+   scripts/db/health.sh        # all five lines must say ok
    ```
 4. **Start the API** with the new `.env`: `sudo docker compose up -d --build api`, then check `/health` and one authenticated `GET /v1/workflows/<unknown-id>` (expect 404, not 503).
 5. **Confirm no public database port:** `sudo ss -ltnp | grep 5432` prints nothing.
@@ -173,7 +175,8 @@ Run from `~/sandbox` on the VM, at the commit that contains this branch.
 
 ## 9. Known gaps
 
-- Provider connections and sessions (Dayana) and agent runs (Annie) are not in the database yet; their persistence, encryption-after-restore and isolation checks are pending until those tables exist.
+- Provider connections and sessions (Dayana) are not in the database yet; their persistence, encryption-after-restore and isolation checks are pending until those tables exist.
+- The agent service is not in `compose.yaml` yet (Yashwanth). It must run with the `docstore_agent` URL, not the API's.
 - No off-host destination chosen yet (Yashwanth). Until then a backup on the VM disk does not protect against losing the VM.
 - Logical backups only: no point-in-time recovery between backups.
 - No independent operator rehearsal yet: needs a teammate who did not write the runbook (Phase 4 game day).

@@ -38,6 +38,7 @@ POSTGRES_PASSWORD=$(pw)
 DOCSTORE_DB=docstore
 DOCSTORE_OWNER_PASSWORD=$(pw)
 DOCSTORE_APP_PASSWORD=$(pw)
+DOCSTORE_AGENT_PASSWORD=$(pw)
 EOF
 chmod 600 "$DB_ENV_FILE"
 app_url() { printf 'postgresql+psycopg://docstore_app:%s@db:5432/docstore' "$(db_env DOCSTORE_APP_PASSWORD)"; }

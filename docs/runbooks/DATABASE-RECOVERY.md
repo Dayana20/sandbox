@@ -12,7 +12,7 @@ scripts/db/health.sh
 
 | Output | Meaning | Go to |
 | --- | --- | --- |
-| Four `ok` lines | Database is fine | Look at the API instead |
+| Five `ok` lines | Database is fine | Look at the API instead |
 | `FAIL server` | PostgreSQL is not running or not answering | Step 2 |
 | `FAIL app_role_login` | Running, but the API's role cannot log in (password changed?) | Check `DOCSTORE_APP_PASSWORD` in `db.env` matches `DATABASE_URL` in `.env` |
 | `FAIL schema_revision` | Code and schema disagree | `scripts/db/migrate.sh --check`; run `scripts/db/migrate.sh` only if this release added a migration |

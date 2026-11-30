@@ -17,7 +17,7 @@ export DB_ENV_FILE=$WORK/db.env DB_BACKUP_DIR=$WORK/backups DB_BACKUP_RECIPIENTS
 mkdir -p "$DB_BACKUP_DIR"
 trap 'compose down --volumes --remove-orphans > /dev/null 2>&1; rm -rf "${WORK:?}"' EXIT INT TERM
 pw() { head -c 18 /dev/urandom | base64 | tr -d '/+='; }
-printf 'POSTGRES_USER=postgres\nPOSTGRES_PASSWORD=%s\nDOCSTORE_DB=docstore\nDOCSTORE_OWNER_PASSWORD=%s\nDOCSTORE_APP_PASSWORD=%s\n' "$(pw)" "$(pw)" "$(pw)" > "$DB_ENV_FILE"
+printf 'POSTGRES_USER=postgres\nPOSTGRES_PASSWORD=%s\nDOCSTORE_DB=docstore\nDOCSTORE_OWNER_PASSWORD=%s\nDOCSTORE_APP_PASSWORD=%s\nDOCSTORE_AGENT_PASSWORD=%s\n' "$(pw)" "$(pw)" "$(pw)" "$(pw)" > "$DB_ENV_FILE"
 
 # The checks below expect failures, so a failing command must not end the script.
 set +e

@@ -23,13 +23,13 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.db.models import Approval, AuditEvent, Proposal, TrackedEvent, User, Workflow, WorkflowStep
+from app.db.models import AgentRun, Approval, AuditEvent, Proposal, TrackedEvent, User, Workflow, WorkflowStep
 from app.db.session import get_sessionmaker
 from app.errors import FileConflictError, FileNotFoundError
 from app.models.file import FileResource
 
 SYNTHETIC_USERS = ("recovery-alice", "recovery-bob")
-TABLES = (User, Workflow, WorkflowStep, Proposal, Approval, TrackedEvent, AuditEvent)
+TABLES = (User, Workflow, WorkflowStep, Proposal, Approval, TrackedEvent, AuditEvent, AgentRun)
 
 
 # --- seed ---------------------------------------------------------------------------
@@ -113,6 +113,13 @@ def seed(db: Session) -> dict[str, Any]:
     engine.decide(db, bob, rejected.id, "reject", rejected.version, rejected.payload_hash, storage, calendar)
     run(bob, "seed-pending", {"project_key": "zeus", "review_date": "2026-12-11"})
     engine.start_workflow(db, bob, "review_readiness", {"project_key": "zeus"}, "seed-readiness", storage, calendar, issues)
+    # An agent conversation waiting on the approval above (synthetic text only).
+    db.add(AgentRun(
+        id="run_recovery_alice", user_id=alice, status="awaiting_approval", stop_reason="awaiting_approval",
+        messages=[{"role": "user", "content": "Prepare my review (synthetic)"}], trace=[],
+        proposal_id=done.id, workflow_ids=[], tool_calls=2, model="fake", prompt_version="v1",
+        tool_version="v1", input_tokens=10, output_tokens=5,
+    ))
     db.commit()
     return snapshot(db)
 
@@ -148,6 +155,8 @@ def snapshot(db: Session) -> dict[str, Any]:
             "proposals": {p.id: {"status": p.status, "payload_hash": p.payload_hash, "version": p.version} for p in proposals},
             "approvals": sorted(db.scalars(select(Approval.proposal_id).where(Approval.user_id == user_id))),
             "tracked_events": sorted(db.scalars(select(TrackedEvent.event_id).where(TrackedEvent.user_id == user_id))),
+            "agent_runs": {r.id: {"status": r.status, "proposal_id": r.proposal_id} for r in db.scalars(
+                select(AgentRun).where(AgentRun.user_id == user_id).order_by(AgentRun.id))},
         }
     return {
         "schema_revision": db.scalar(text("SELECT version_num FROM alembic_version")),
