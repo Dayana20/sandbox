@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -477,6 +478,30 @@ def create_app() -> FastAPI:
                 "error": {
                     "code": "internal_error",
                     "message": "Internal server error",
+                }
+            },
+        )
+
+    # The workflow database is down or unreachable. A 503 the caller can
+    # retry, never a 500, and never a partial success: no provider write runs
+    # without its database record (app/workflows/engine.py).
+    @app.exception_handler(OperationalError)
+    async def handle_database_unavailable(
+        request: Request,
+        exc: OperationalError,
+    ):
+        logger.error(
+            "database_unavailable method=%s path=%s status=503 request_id=%s",
+            request.method,
+            request.url.path,
+            getattr(request.state, "request_id", None),
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "code": "database_unavailable",
+                    "message": "The service database is unavailable; try again shortly",
                 }
             },
         )

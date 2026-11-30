@@ -52,6 +52,14 @@ class Settings:
     # is for local runs only.
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./local.db")
 
+    # Connection limits, kept small for the 1 GB VM: at most
+    # DB_POOL_SIZE + DB_MAX_OVERFLOW connections per API process.
+    db_pool_size: int = int(os.getenv("DB_POOL_SIZE", "3"))
+    db_max_overflow: int = int(os.getenv("DB_MAX_OVERFLOW", "2"))
+    db_pool_timeout_seconds: int = int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "5"))
+    db_connect_timeout_seconds: int = int(os.getenv("DB_CONNECT_TIMEOUT_SECONDS", "5"))
+    db_statement_timeout_ms: int = int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "15000"))
+
     # How long a proposal can wait for a decision before it expires.
     proposal_ttl_seconds: int = int(os.getenv("PROPOSAL_TTL_SECONDS", "86400"))
 
