@@ -15,6 +15,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+# The agent service runs from the same image as a second process:
+#   python -m uvicorn services.agent.app:create_app --factory --host 0.0.0.0 --port 8001
+COPY services ./services
 COPY main.py ./main.py
 # Database migrations, run with: docker compose exec api alembic upgrade head
 COPY alembic.ini ./alembic.ini
