@@ -14,6 +14,7 @@ class ErrorResponse(BaseModel):
 
 ERROR_DESCRIPTIONS = {
     400: "`invalid_request`: missing or bad input, or a folder where a file is expected",
+    401: "`unauthenticated`: sign in required",
     403: "`permission_denied`: Dropbox refused access",
     404: "`not_found`: nothing exists at the path",
     409: "`conflict`: a file already exists at the target path",
