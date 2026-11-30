@@ -61,7 +61,7 @@ All files are in [docs/evidence/observability/](evidence/observability/). Latenc
 
 | Evidence | Owner | Status |
 | --- | --- | --- |
-| Real alert delivered to the team Slack channel and cleared ([drill](runbooks/observability.md#alert-drill)) | Annie runs it, a teammate confirms | pending: needs the webhook |
+| Real alert delivered to the team Slack channel and cleared ([drill record](runbooks/observability.md#drill-record-nov-30-2026)) | Annie runs it, a teammate confirms | **done Nov 30**: fired 21:23:22, cleared 21:24:52, both delivered; receipt confirmed by Shini at 21:32 |
 | Teammate follows one failed run with the runbook ([record](runbooks/observability.md#teammate-investigation-record)) | Laya or Dayana | pending |
 | Dependency and model failure runs (`FAKE_PROVIDER_FAIL_EVERY=5`, `FAKE_MODEL_FAIL=1`) | Annie | pending |
 | Real-model latency, tokens and cost per task, with price source and date | Annie, with Yashwanth's key | pending (docs/evals) |

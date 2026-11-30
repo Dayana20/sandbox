@@ -121,6 +121,22 @@ python -m scripts.observability.alerts --interval 10 --evidence docs/evidence/ob
 | Service recovered | |
 | Alert cleared | |
 
+### Drill record, Nov 30, 2026
+
+Local fake stack on Annie's Mac, commit `85044ad`, checker at `--interval 10`, alerts to the team Slack channel. Run by Annie (the runbook's author); receipt confirmed by Shini Agarwal in the channel. Evidence: [alert-drill.jsonl](../evidence/observability/alert-drill.jsonl) (both messages `delivered: true`, Slack status 200) and [alert-drill.png](../evidence/observability/alert-drill.png).
+
+| Step | Time (UTC) | Source |
+| --- | --- | --- |
+| Failure injected: agent stopped with Ctrl+C | between 21:22:52 and 21:23:02 | three failed checks 10 s apart ended at 21:23:22 |
+| Alert `agent_unavailable` fired and reached Slack | 21:23:22 | `alert-drill.jsonl` |
+| Teammate confirmed receipt: Shini Agarwal, "Received, checked the runbook" | 21:32 (4:32 PM EST) | Slack reply in the screenshot |
+| Service recovered: agent restarted, first healthy check | 21:24:52 | agent log, `request_finished /health 200` |
+| Alert cleared and reached Slack | 21:24:52 | `alert-drill.jsonl` |
+
+Detection took 20–30 s with 10 s checks (expected: 3 failed checks). At the production interval of 30 s it is 60–90 s. The alert message named the owner and the runbook section; the release showed `dev` because `RELEASE` was not set in this local run.
+
+The message in the screenshot says "(30 s apart)" although this drill checked every 10 s; the message now states the interval actually used (`scripts/observability/alerts.py`, fixed after the drill).
+
 ## Teammate investigation record
 
 The rubric asks for a teammate to follow a failure using only these tools. Use this after the drill or a real incident.

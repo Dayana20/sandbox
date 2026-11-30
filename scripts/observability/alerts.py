@@ -124,10 +124,10 @@ def telemetry_missing(probes: list[Probe]) -> bool | None:
 
 RULES = [
     Rule("api_unavailable", "critical", "Yashwanth (VM, container) / Shini (API)",
-         "The execution API failed 3 health checks in a row (30 s apart)",
+         "The execution API failed 3 health checks in a row",
          "docs/runbooks/observability.md#api-unavailable", down_for_three("api_up")),
     Rule("agent_unavailable", "critical", "Annie",
-         "The agent service failed 3 health checks in a row (30 s apart)",
+         "The agent service failed 3 health checks in a row",
          "docs/runbooks/observability.md#agent-unavailable", down_for_three("agent_up")),
     Rule("api_errors_high", "warning", "Shini",
          "More than 5 % of API requests (health checks excluded) failed with 5xx over 5 minutes, at least 20 requests",
@@ -163,10 +163,10 @@ class Evaluator:
         return changes
 
 
-def message(rule: Rule, state: str, release: str, at: str) -> str:
+def message(rule: Rule, state: str, release: str, at: str, interval: int = 30) -> str:
     if state == "firing":
         return (f"ALERT {rule.severity.upper()} `{rule.name}` started {at}\n"
-                f"{rule.summary}.\nRelease `{release}`. Owner: {rule.owner}.\n"
+                f"{rule.summary} (checked every {interval} s).\nRelease `{release}`. Owner: {rule.owner}.\n"
                 f"First step: {rule.first_action}")
     return f"RESOLVED `{rule.name}` cleared {at}. Release `{release}`."
 
@@ -236,7 +236,7 @@ def main() -> None:
         print(f"{at} api={'up' if current.api_up else 'DOWN'} agent={'up' if current.agent_up else 'DOWN'} "
               f"firing={sorted(evaluator.firing) or '-'}", flush=True)
         for rule, state in evaluator.step(list(probes)):
-            text = message(rule, state, release_of(current), at)
+            text = message(rule, state, release_of(current), at, args.interval)
             delivered, status = (False, None) if args.dry_run else send_slack(text)
             print(f"  {state.upper()} {rule.name} delivered={delivered}", flush=True)
             with evidence.open("a") as log:
