@@ -117,3 +117,49 @@ def test_metrics_show_runs_and_limit():
     assert "docstore_agent_runs_started_total" in text
     assert "docstore_build_info" in text
     assert "alice" not in text
+
+
+def test_a_user_cancels_a_working_run_by_its_client_request_id():
+    entered, release = threading.Event(), threading.Event()
+    apis: list[FakeApi] = []
+
+    def blocking_model():
+        def first(messages):
+            return ModelTurn(tool_calls=[ToolCall("c1", "review_readiness", {"project_key": "ATLAS"})])
+
+        def wait(messages):
+            entered.set()
+            release.wait(timeout=10)
+            return ModelTurn(tool_calls=[ToolCall("c2", "review_readiness", {"project_key": "ZEUS"})])
+        return FakeModel([first, wait, ModelTurn(text="never")])
+
+    http = make(model_factory=blocking_model, apis=apis)
+    results = {}
+
+    def run():
+        results["run"] = http.post("/v1/agent/runs", json={"message": "Atlas then Zeus", "client_request_id": "job-7"},
+                                   headers=ALICE)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert entered.wait(timeout=10)
+
+    # Another user cannot cancel it.
+    assert http.post("/v1/agent/runs/cancel", json={"client_request_id": "job-7"},
+                     headers={"Authorization": "Bearer dev:bob"}).status_code == 404
+    accepted = http.post("/v1/agent/runs/cancel", json={"client_request_id": "job-7"}, headers=ALICE)
+    assert accepted.status_code == 200
+    assert accepted.json()["cancel_requested"] is True
+
+    release.set()
+    thread.join(timeout=10)
+    body = results["run"].json()
+    assert body["status"] == "cancelled"
+    started = [args["inputs"]["project_key"] for api in apis for name, args in api.calls if name == "start_workflow"]
+    assert started == ["ATLAS"]
+    assert "review_readiness (ok)" in body["answer"]
+
+    # Cancelling again is harmless; a finished run is 409.
+    assert http.post(f"/v1/agent/runs/{body['run_id']}/cancel", headers=ALICE).status_code == 200
+    done = http.post("/v1/agent/runs", json={"message": "hi"}, headers=ALICE).json()
+    assert http.post(f"/v1/agent/runs/{done['run_id']}/cancel", headers=ALICE).status_code == 409

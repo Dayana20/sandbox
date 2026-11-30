@@ -59,6 +59,10 @@ class ProposalIdInput(ToolInput):
     proposal_id: str = Field(min_length=1, max_length=64)
 
 
+class FindProjectsInput(ToolInput):
+    name: str = Field(pattern=PROJECT_KEY, description="The project name or key the user used, e.g. atlas or web")
+
+
 class AskUserInput(ToolInput):
     question: str = Field(min_length=1, max_length=500)
 
@@ -78,6 +82,8 @@ class ToolOutcome:
     error_code: str | None = None
     # A 401 means the user's sign-in is gone; the run stops.
     fatal: bool = False
+    # find_projects: the keys that matched. More than one means the user must choose.
+    matches: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -211,6 +217,37 @@ def run_get_proposal(api: ExecutionApi, args: ToolInput, idempotency_key: str) -
     return ToolOutcome(ok=True, content=_content(view), proposal_id=proposal.get("proposal_id"))
 
 
+def matching_projects(keys: list[str], name: str) -> list[str]:
+    """
+        An exact key (any case) is the one the user meant. Otherwise every key
+        that contains the name is a candidate: "web" matches ATLAS-WEB and
+        ZEUS-WEB, and the user has to choose.
+    """
+    wanted = name.upper()
+    exact = [key for key in keys if key.upper() == wanted]
+    if exact:
+        return exact
+    return [key for key in keys if wanted in key.upper()]
+
+
+def run_find_projects(api: ExecutionApi, args: ToolInput, idempotency_key: str) -> ToolOutcome:
+    assert isinstance(args, FindProjectsInput)
+    try:
+        keys = api.list_projects()
+    except ApiError as exc:
+        return _api_error(exc)
+    matches = matching_projects(keys, args.name)
+    if len(matches) > 1:
+        advice = ("More than one project matches. Ask the user which one they mean with ask_user, "
+                  "listing these keys. Do not choose one yourself.")
+    elif matches:
+        advice = f"Use project_key {matches[0]}."
+    else:
+        advice = "No project matches. Tell the user and ask for the project key."
+    return ToolOutcome(ok=True, content=_content({"name": args.name, "matches": matches, "next": advice}),
+                       matches=tuple(matches))
+
+
 def run_ask_user(api: ExecutionApi, args: ToolInput, idempotency_key: str) -> ToolOutcome:
     assert isinstance(args, AskUserInput)
     return ToolOutcome(ok=True, content=_content({"asked": args.question}), question=args.question)
@@ -219,6 +256,18 @@ def run_ask_user(api: ExecutionApi, args: ToolInput, idempotency_key: str) -> To
 TOOLS: dict[str, Tool] = {
     tool.name: tool
     for tool in [
+        Tool(
+            name="find_projects",
+            description=(
+                "Find which project keys match the name the user used (the folders under /projects "
+                "in storage). Call it before the other tools whenever the user did not give an exact "
+                "key. If more than one key matches, you must ask the user which one with ask_user; "
+                "the other tools refuse an ambiguous key until the user has answered. Changes nothing."
+            ),
+            input_model=FindProjectsInput,
+            side_effects="none",
+            run=run_find_projects,
+        ),
         Tool(
             name="review_readiness",
             description=(

@@ -27,7 +27,16 @@ from services.agent.api_client import ApiError, ExecutionApi, HttpExecutionApi
 from services.agent.config import AgentSettings, load_settings
 from services.agent.loop import RunLimits
 from services.agent.model import Model, build_model
-from services.agent.service import RunNotFound, RunNotOpen, continue_run, get_run, start_run
+from services.agent.service import (
+    RunFinished,
+    RunNotFound,
+    RunNotOpen,
+    cancel_run,
+    continue_run,
+    get_run,
+    run_id_for,
+    start_run,
+)
 from services.agent.store import RunStore, SqlRunStore
 
 logger = logging.getLogger("services.agent")
@@ -39,6 +48,14 @@ class RunRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     # Optional: the same id on a retry returns the same run instead of a new one.
     client_request_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class CancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The id the client sent when it started the run, which it knows before
+    # the run answers.
+    client_request_id: str = Field(min_length=1, max_length=128)
 
 
 class MessageRequest(BaseModel):
@@ -148,6 +165,12 @@ def create_app(
     async def handle_paused(request: Request, exc: Paused) -> JSONResponse:
         return error(503, "agent_paused", "The agent is paused by the operator. Existing runs can still be read.")
 
+    @app.exception_handler(RunFinished)
+    async def handle_finished(request: Request, exc: RunFinished) -> JSONResponse:
+        if exc.status == "awaiting_approval":
+            return error(409, "conflict", "This run has finished and its proposal is waiting. Reject the proposal instead.")
+        return error(409, "conflict", f"This run has already ended ({exc.status}); nothing is running.")
+
     @app.exception_handler(RunNotOpen)
     async def handle_not_open(request: Request, exc: RunNotOpen) -> JSONResponse:
         return error(409, "conflict", "This run is not waiting for an answer. Start a new run.")
@@ -184,6 +207,16 @@ def create_app(
     @app.get("/v1/agent/runs/{run_id}")
     def read_run(run_id: str, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
         return get_run(store, api, run_id)
+
+    # Cancel needs no free slot and works while the agent is paused: it only
+    # stops work.
+    @app.post("/v1/agent/runs/cancel")
+    def cancel_by_request_id(body: CancelRequest, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
+        return cancel_run(store, api, run_id_for(api.whoami(), body.client_request_id))
+
+    @app.post("/v1/agent/runs/{run_id}/cancel")
+    def cancel(run_id: str, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
+        return cancel_run(store, api, run_id)
 
     @app.post("/v1/agent/runs/{run_id}/messages")
     def add_message(run_id: str, body: MessageRequest, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:

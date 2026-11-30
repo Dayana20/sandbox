@@ -26,7 +26,7 @@ from services.agent.tools import TOOLS, ToolInput, parse_arguments
 
 logger = logging.getLogger(__name__)
 
-TOOL_VERSION = "2026-11-30.1"
+TOOL_VERSION = "2026-12-01.1"
 
 # Run statuses (contract C2).
 COMPLETED = "completed"
@@ -34,6 +34,10 @@ AWAITING_CLARIFICATION = "awaiting_clarification"
 AWAITING_APPROVAL = "awaiting_approval"
 FAILED = "failed"
 STOPPED = "stopped"
+CANCELLED = "cancelled"
+
+# The tools that act on one project, and so must not run on an ambiguous one.
+PROJECT_TOOLS = {"review_readiness", "prepare_project_review"}
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,7 @@ def run_agent(
     today: date | None = None,
     clock: Callable[[], float] = time.monotonic,
     first_call_number: int = 0,
+    cancelled: Callable[[], bool] = lambda: False,
 ) -> AgentResult:
     """
         Run the loop for one user message.
@@ -101,6 +106,10 @@ def run_agent(
         same run). run_id and the call number make each tool call's
         idempotency key, so a retried run never starts a second workflow for
         the same call.
+
+        cancelled is checked before every model call and every tool call.
+        Once it returns True nothing else runs; the answer lists what had
+        already happened.
     """
     messages = list(history or [])
     messages.append({"role": "user", "content": user_message})
@@ -110,9 +119,15 @@ def run_agent(
 
     deadline = clock() + limits.max_seconds
     call_number = first_call_number
+    # Keys from a find_projects call that matched more than one project. A
+    # project tool may not use one of them in this message: the user has to
+    # choose first, and their answer arrives as the next message.
+    ambiguous: set[str] = set()
 
     for step in range(1, limits.max_steps + 1):
         result.steps = step
+        if cancelled():
+            return _cancel(result)
         if clock() > deadline:
             result.stop_reason = "time_limit"
             break
@@ -142,6 +157,8 @@ def run_agent(
 
         stop: str | None = None
         for call in turn.tool_calls:
+            if cancelled():
+                return _cancel(result)
             started = clock()
             tool = TOOLS.get(call.name)
             outcome_label, error_code, content, is_error = "ok", None, "", False
@@ -157,6 +174,14 @@ def run_agent(
                 if isinstance(parsed, str):
                     outcome_label, error_code, is_error = "rejected", "invalid_arguments", True
                     content = json.dumps({"error": {"code": "invalid_arguments", "message": parsed}})
+                elif call.name in PROJECT_TOOLS and getattr(parsed, "project_key", "").upper() in ambiguous:
+                    # The model picked one of several matches instead of asking.
+                    outcome_label, error_code, is_error = "rejected", "ambiguous_project", True
+                    content = json.dumps({"error": {
+                        "code": "ambiguous_project",
+                        "message": f"These projects all match: {', '.join(sorted(ambiguous))}. "
+                                   "Ask the user which one they mean with ask_user.",
+                    }})
                 else:
                     call_number += 1
                     outcome = tool.run(api, parsed, f"agent:{run_id}:{call_number}")
@@ -172,6 +197,8 @@ def run_agent(
                         stop = "clarification"
                     if outcome.fatal:
                         stop = "unauthenticated"
+                    if len(outcome.matches) > 1:
+                        ambiguous.update(key.upper() for key in outcome.matches)
 
             entry = TraceEntry(
                 step=step, tool=call.name, arguments_digest=_digest(call.arguments),
@@ -222,10 +249,23 @@ def _tool_call(entry: TraceEntry, run_id: str) -> None:
                 error_code=entry.error_code, duration_ms=entry.latency_ms)
 
 
+def _cancel(result: AgentResult) -> AgentResult:
+    """Stop for the user's cancel, and say exactly what had already run."""
+    result.status, result.stop_reason = CANCELLED, "cancelled"
+    done = [t for t in result.trace if t.outcome in ("ok", "error")]
+    if done:
+        ran = "; ".join(f"{t.tool} ({t.outcome})" for t in done)
+        result.answer = f"Cancelled. Before you cancelled, these steps ran: {ran}. Nothing else will run."
+    else:
+        result.answer = "Cancelled before any step ran. Nothing was changed."
+    return _finish(result)
+
+
 def _finish(result: AgentResult) -> AgentResult:
     # The proposal line comes from the API's answer, not the model's text, so
     # the user always sees it even if the model forgot to mention it.
-    if result.proposal_id:
+    # A cancelled run's proposal is withdrawn by the service, which adds its own line.
+    if result.proposal_id and result.status != CANCELLED:
         result.answer = (
             f"{result.answer}\n\nProposal {result.proposal_id} is waiting for your approval. "
             "Nothing has been saved yet."
