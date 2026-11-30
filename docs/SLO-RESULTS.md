@@ -1,0 +1,73 @@
+# SLO measurements and launch evidence
+
+Targets and definitions: [OBSERVABILITY.md, section 8](OBSERVABILITY.md#8-slis-slos-and-error-budget). This file holds only measured results. Each row links to the raw file the load test wrote in `docs/evidence/observability/` (sanitized: counts, timings and verdicts, no request contents or credentials).
+
+**Status: local results measured on Nov 30, 2026** at commit `74bd2ba`, on Annie's Mac, with the real API and agent code but controlled providers (`fake_stack.py`: 50 ms per storage read, in-memory calendar and issue tracker) and the scripted model (300 ms per model turn). These numbers show the services, the limits and the controls behave as designed under the declared load. They do **not** show OCI VM capacity, Dropbox/Google/Trello latency or real-model latency and cost; those are listed under Pending.
+
+## How to produce them (local, about 25 minutes)
+
+```bash
+# Terminal 1: the API with controlled providers
+export ENV=development AUTH_MODE=dev DATABASE_URL=sqlite:///./load-api.db
+alembic upgrade head
+uvicorn scripts.observability.fake_stack:api_app --factory --port 8000 --no-access-log
+
+# Terminal 2: the agent with the scripted model (300 ms per model turn)
+export ENV=development AGENT_MAX_CONCURRENT_RUNS=4
+export AGENT_PRICE_INPUT_PER_MTOK=1 AGENT_PRICE_OUTPUT_PER_MTOK=5   # placeholder prices, label the cost as such
+uvicorn scripts.observability.fake_stack:agent_app --factory --port 8001 --no-access-log
+
+# Terminal 3: the scenarios (PIDs for memory/CPU: pgrep -f fake_stack)
+PIDS=$(pgrep -f fake_stack | paste -sd, -)
+python -m scripts.observability.load_test --scenario baseline --pids "$PIDS"
+python -m scripts.observability.load_test --scenario expected --pids "$PIDS"
+python -m scripts.observability.load_test --scenario burst --pids "$PIDS"
+python -m scripts.observability.load_test --scenario overload --pids "$PIDS"
+python -m scripts.observability.load_test --scenario stop-switch
+python -m scripts.observability.status --window 0 --markdown docs/evidence/observability/status-after-load.md
+```
+
+Dependency failure: restart terminal 1 with `FAKE_PROVIDER_FAIL_EVERY=5` and run `baseline` again (expect `partially_completed` workflows, provider errors on the view, and the `provider_failures` rule firing in the checker). Model failure: restart terminal 2 with `FAKE_MODEL_FAIL=1` (expect `failed` runs and `agent_failures`). Telemetry failure: the services keep answering when the checker or the view is stopped; nothing in a request depends on them.
+
+## Results
+
+All files are in [docs/evidence/observability/](evidence/observability/). Latencies are exact client-side percentiles (nearest rank). "n" is the number of samples behind the percentile; the load test marks a result "not reliable" below 100 samples for p95, 1000 for p99 and 20 for agent tasks.
+
+| Scenario | Workload (planned, ran) | Ordinary API p95 / p99 (n) | Unexpected API failures | Agent completion p95 (n) | Correct tasks | Leaks / duplicate runs | Peak memory (one process) | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline | 1 req/s, 2 tasks/min, 60 s | 12.6 / 13.1 ms (60) | 0 of 60 | 720 ms (2) | 2 / 2 | 0 / 0 | 89 MiB | pass; smoke test, samples too small to judge |
+| **expected** | 5 req/s, 2 tasks/min, 10 users, 900 s | **12.3 / 14.0 ms (4500)** | **0 of 4500** | **733 ms (30)** | **30 / 30** | **0 of 30 isolation checks / 0 of 3 retries** | 120 MiB | **pass on every target** |
+| burst (run twice) | 10 req/s, 4 tasks/min, 120 s | 12.3 / 13.8 ms and 12.0 / 13.1 ms (1200 each) | 0 of 1200, twice | 719 and 717 ms (8 each) | 8 / 8, twice | 0 / 0 | 90 MiB | pass; agent sample small |
+| overload | 3 waves of 12 simultaneous tasks against a limit of 4, plus 5 req/s, 60 s | 12.5 / 14.1 ms (300) | 0 of 300 | 752 ms (13 accepted) | 13 / 13 accepted | 0 / 0 | 91 MiB | pass: see below |
+| stop switch | pause, try a run, read, resume, run | — | — | 714 ms (1 after resume) | 1 / 1 | — | — | pass: see below |
+
+[expected](evidence/observability/load-expected-74bd2ba-20261130T193712Z.md) · [burst 1](evidence/observability/load-burst-74bd2ba-20261130T192136Z.md) · [burst 2](evidence/observability/load-burst-74bd2ba-20261130T193912Z.md) · [overload](evidence/observability/load-overload-74bd2ba-20261130T194013Z.md) · [stop switch](evidence/observability/load-stop-switch-74bd2ba-20261130T194015Z.md) · [baseline](evidence/observability/load-baseline-74bd2ba-20261130T191935Z.md) · [operations view after the runs](evidence/observability/status-after-load.md)
+
+**Throughput (expected load):** offered 5.00 API req/s, successful 5.00 req/s; 2.0 tasks started and 2.0 completed correctly per minute. Schedule lag p99 under 10 ms, so the load generator kept the planned rate. No task was pending at the end.
+
+**Overload behaviour:** of 37 task requests, 13 were accepted and 24 refused with `429 overloaded` in a median of 8 ms (p95 17 ms), before any model or API call. No 5xx from either service, no timeouts, ordinary API latency unchanged (p95 12.5 ms). One task sent right after the last wave completed correctly 0.72 s later. The server's own counters agree: 13 runs started, 24 admission refusals.
+
+**Stop switch:** while paused, a run request got `503 agent_paused` and the API recorded **0** workflows started; a read (`GET /v1/whoami`) still answered 200; after removing the pause file, the next task completed correctly. The write switch (approvals) is covered by automated tests (`tests/observability/test_api_metrics.py`), not by this run.
+
+**Resources:** the API process peaked at 120 MiB and the agent at 63 MiB (macOS resident memory, as reported by `ps`), against the API container's 650 MiB limit. CPU stayed under 16 % of one core. This is the Mac, not the 1 GB Linux VM.
+
+**Cost (placeholder prices):** the scripted model reports a fixed 2,300 input and 100 output tokens per task. At the placeholder $1 / $5 per million tokens used for this run, that is $0.0028 per task, 75 tasks for $0.21. This only proves the cost arithmetic; the real figure comes from the real-model evaluations.
+
+**Bottleneck found:** none at the declared load. Agent completion (about 730 ms) is almost all the scripted model's two 300 ms turns; storage reads (fake, 50 ms) are next. With a real model the model will dominate, and the concurrency limit of 4 is what bounds the agent: requests above it are refused quickly, not queued.
+
+**Notes on the runs:** the operations view after the runs counts 75 tasks started and 48 overload refusals, more than the files add up to (62 and 24), because one overload run was interrupted before it wrote its file and the view counts everything since the processes started. The burst scenario was run twice; both results are kept. The view's "up -40 min" was a rounding bug in how `/metrics` printed timestamps, fixed after this run (full precision; test added).
+
+## Pending
+
+| Evidence | Owner | Status |
+| --- | --- | --- |
+| Real alert delivered to the team Slack channel and cleared ([drill](runbooks/observability.md#alert-drill)) | Annie runs it, a teammate confirms | pending: needs the webhook |
+| Teammate follows one failed run with the runbook ([record](runbooks/observability.md#teammate-investigation-record)) | Laya or Dayana | pending |
+| Dependency and model failure runs (`FAKE_PROVIDER_FAIL_EVERY=5`, `FAKE_MODEL_FAIL=1`) | Annie | pending |
+| Real-model latency, tokens and cost per task, with price source and date | Annie, with Yashwanth's key | pending (docs/evals) |
+| Same measurements on the OCI VM, read-only scenarios, from a laptop | Yashwanth and Annie | pending: needs the agent deployed |
+| CLI and Slack feedback time | Laya | pending |
+
+## Launch recommendation
+
+*Not decided yet.* Locally, every target passes at the declared launch load with the controls working. The team decides (ready / ready with restrictions / not ready) once the pending rows above, especially the VM measurement and the real model, are in.

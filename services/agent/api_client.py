@@ -1,0 +1,92 @@
+from typing import Any, Protocol
+
+import requests
+
+from app.observability.events import current_request_id
+
+
+class ApiError(Exception):
+    """
+        The execution API answered with an error, or could not be reached.
+
+        status is the HTTP status (None if the API was unreachable) and code
+        is the API's error code, e.g. "not_found". The message never contains
+        the user's token.
+    """
+
+    def __init__(self, status: int | None, code: str, message: str):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+class ExecutionApi(Protocol):
+    """The calls the agent's tools make. Tests replace it with a fake."""
+
+    def whoami(self) -> str: ...
+
+    def start_workflow(self, scenario: str, inputs: dict[str, Any], idempotency_key: str) -> dict[str, Any]: ...
+
+    def get_workflow(self, workflow_id: str) -> dict[str, Any]: ...
+
+    def get_proposal(self, proposal_id: str) -> dict[str, Any]: ...
+
+
+class HttpExecutionApi:
+    """
+        Calls the execution API as the signed-in user.
+
+        The user's Authorization header is forwarded unchanged. The agent has
+        no credentials of its own, so it can only do what that user could do
+        through the API, and the API decides who the user is.
+    """
+
+    def __init__(self, base_url: str, authorization: str, timeout: int = 30):
+        self.base_url = base_url
+        self.timeout = timeout
+        self.session = requests.Session()
+        self.session.headers["Authorization"] = authorization
+
+    def whoami(self) -> str:
+        return str(self._call("GET", "/v1/whoami")["id"])
+
+    def start_workflow(self, scenario: str, inputs: dict[str, Any], idempotency_key: str) -> dict[str, Any]:
+        return self._call(
+            "POST",
+            "/v1/workflows",
+            json={"scenario": scenario, "inputs": inputs, "idempotency_key": idempotency_key},
+        )
+
+    def get_workflow(self, workflow_id: str) -> dict[str, Any]:
+        return self._call("GET", f"/v1/workflows/{workflow_id}")
+
+    def get_proposal(self, proposal_id: str) -> dict[str, Any]:
+        return self._call("GET", f"/v1/proposals/{proposal_id}")
+
+    def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        # The agent's request id goes along, so the API's access line for this
+        # call carries the same id as the agent's events for the run.
+        request_id = current_request_id.get()
+        headers = {"X-Request-ID": request_id} if request_id else {}
+        try:
+            response = self.session.request(method, self.base_url + path, timeout=self.timeout,
+                                            headers=headers, **kwargs)
+        except requests.RequestException as exc:
+            # Exception type only: the message can contain the URL.
+            raise ApiError(None, "api_unreachable", f"Execution API unreachable ({type(exc).__name__})") from None
+
+        if response.status_code >= 400:
+            code, message = "http_error", f"Execution API returned {response.status_code}"
+            try:
+                error = response.json().get("error") or {}
+                code = str(error.get("code") or code)
+                message = str(error.get("message") or message)
+            except ValueError:
+                pass
+            raise ApiError(response.status_code, code, message)
+
+        body = response.json()
+        if not isinstance(body, dict):
+            raise ApiError(response.status_code, "bad_response", "Execution API returned an unexpected body")
+        return body

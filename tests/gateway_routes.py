@@ -36,6 +36,11 @@ PROTECTED_ROUTES = {
     ("POST", "/v1/workflows/{workflow_id}/cancel"),
     ("GET", "/v1/proposals/{proposal_id}"),
     ("POST", "/v1/proposals/{proposal_id}/decision"),
+    # Which user the caller's token belongs to; used by the agent service
+    ("GET", "/v1/whoami"),
+    # Counts and timings for operators (docs/OBSERVABILITY.md). Read on the
+    # VM's loopback port; through the gateway it needs the login.
+    ("GET", "/metrics"),
     # Documentation pages that are not on the public list.
     # /docs/oauth2-redirect is not served: the docs page is ours and the API
     # has no OAuth. HEAD / and HEAD /health are public too, in the Nginx

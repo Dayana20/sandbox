@@ -1,0 +1,702 @@
+{
+  "meta": {
+    "scenario": "baseline",
+    "commit": "74bd2ba",
+    "date": "2026-11-30T19:19:35+00:00",
+    "environment": "local",
+    "provider_mode": "fake (fake_stack.py)",
+    "model_mode": "scripted (fake_stack.py)",
+    "elapsed_seconds": 59.0,
+    "seed": 7,
+    "timeout_seconds": 70,
+    "duration": 60,
+    "api_rps": 1.0,
+    "tasks_per_min": 2,
+    "users": 1
+  },
+  "counts": {
+    "api_attempted": 60,
+    "api_successful": 60,
+    "api_unexpected_errors": 0,
+    "api_no_answer": 0,
+    "api_4xx": 0,
+    "tasks_attempted": 2,
+    "tasks_accepted": 2,
+    "tasks_rejected_overloaded": 0,
+    "tasks_completed_correctly": 2,
+    "tasks_failed": 0,
+    "tasks_pending_at_cutoff": 0,
+    "isolation_checks": 2,
+    "isolation_failures": 0,
+    "duplicate_checks": 0,
+    "duplicate_failures": 0
+  },
+  "throughput": {
+    "api_offered_rps": 1.02,
+    "api_successful_rps": 1.02,
+    "tasks_started_per_min": 2.03,
+    "tasks_correct_per_min": 2.03
+  },
+  "latency": {
+    "ordinary_api_ms": {
+      "n": 60,
+      "p50": 9.8,
+      "p95": 12.6,
+      "p99": 13.1,
+      "max": 13.1
+    },
+    "provider_api_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "max": null
+    },
+    "agent_completion_ms": {
+      "n": 2,
+      "p50": 712.1,
+      "p95": 720.1,
+      "p99": 720.1,
+      "max": 720.1
+    },
+    "agent_rejection_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "max": null
+    },
+    "schedule_lag_ms": {
+      "n": 62,
+      "p50": 5.2,
+      "p95": 5.6,
+      "p99": 6.6,
+      "max": 6.6
+    }
+  },
+  "capacity": {
+    "peak_memory_mib": 89.1,
+    "max_cpu_pct": 5.2,
+    "samples": 60
+  },
+  "server_side": {
+    "agent_runs_started": 2.0,
+    "agent_rejected": 0,
+    "agent_duplicates": 0,
+    "api_requests": 73.0,
+    "api_5xx": 0
+  },
+  "slo_results": [
+    {
+      "indicator": "Ordinary API p95",
+      "target": "< 500 ms",
+      "measured": 12.6,
+      "n": 60,
+      "result": "pass (only 60 samples; not reliable)"
+    },
+    {
+      "indicator": "Ordinary API p99",
+      "target": "< 1000 ms",
+      "measured": 13.1,
+      "n": 60,
+      "result": "pass (only 60 samples; not reliable)"
+    },
+    {
+      "indicator": "Unexpected API failures (5xx + no answer)",
+      "target": "< 1 %",
+      "measured": 0.0,
+      "n": 60,
+      "result": "pass (only 60 samples; not reliable)"
+    },
+    {
+      "indicator": "First useful agent feedback p95 (backend: the run's answer)",
+      "target": "< 5000 ms",
+      "measured": 720.1,
+      "n": 2,
+      "result": "pass (only 2 samples; not reliable)"
+    },
+    {
+      "indicator": "Agent completion p95 (no approval wait in S2)",
+      "target": "< 60000 ms",
+      "measured": 720.1,
+      "n": 2,
+      "result": "pass (only 2 samples; not reliable)"
+    },
+    {
+      "indicator": "Correctly completed tasks",
+      "target": ">= 95 %",
+      "measured": 100.0,
+      "n": 2,
+      "result": "pass (only 2 samples; not reliable)"
+    },
+    {
+      "indicator": "Cross-user leaks and duplicate runs",
+      "target": "0 (hard gate)",
+      "measured": 0,
+      "n": 2,
+      "result": "pass"
+    }
+  ],
+  "task_failure_reasons": {},
+  "scenario_result": {},
+  "calls": [
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874260.018463875,
+      "started": 874260.018569833,
+      "ms": 5.549374967813492,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874261.018463875,
+      "started": 874261.024603375,
+      "ms": 8.06162494700402,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "agent",
+      "name": "POST /v1/agent/runs",
+      "scheduled": 874261.018463875,
+      "started": 874261.025111708,
+      "ms": 720.0992080615833,
+      "status": 201,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874262.018463875,
+      "started": 874262.024009875,
+      "ms": 10.33624995034188,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874263.018463875,
+      "started": 874263.018936416,
+      "ms": 9.788417024537921,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874264.018463875,
+      "started": 874264.02409275,
+      "ms": 8.21320794057101,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874265.018463875,
+      "started": 874265.02370025,
+      "ms": 7.599250064231455,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874266.018463875,
+      "started": 874266.023920458,
+      "ms": 8.528832928277552,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874267.018463875,
+      "started": 874267.023740791,
+      "ms": 9.867375018075109,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874268.018463875,
+      "started": 874268.023881958,
+      "ms": 10.31350006815046,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874269.018463875,
+      "started": 874269.023708666,
+      "ms": 5.406917072832584,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874270.018463875,
+      "started": 874270.023608291,
+      "ms": 3.099416964687407,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874271.018463875,
+      "started": 874271.023673041,
+      "ms": 10.419250000268221,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874272.018463875,
+      "started": 874272.023864375,
+      "ms": 6.831458071246743,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874273.018463875,
+      "started": 874273.019547791,
+      "ms": 11.918334057554603,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874274.018463875,
+      "started": 874274.019854958,
+      "ms": 11.66829199064523,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874275.018463875,
+      "started": 874275.02395675,
+      "ms": 10.04649989772588,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874276.018463875,
+      "started": 874276.023676625,
+      "ms": 8.254125015810132,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874277.018463875,
+      "started": 874277.023923291,
+      "ms": 12.01241696253419,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874278.018463875,
+      "started": 874278.023689875,
+      "ms": 8.693540934473276,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874279.018463875,
+      "started": 874279.019350041,
+      "ms": 9.027041960507631,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874280.018463875,
+      "started": 874280.022282458,
+      "ms": 6.581416935659945,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874281.018463875,
+      "started": 874281.023963958,
+      "ms": 12.676874990575016,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874282.018463875,
+      "started": 874282.023683666,
+      "ms": 11.921250028535724,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874283.018463875,
+      "started": 874283.024023833,
+      "ms": 12.164958054199815,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874284.018463875,
+      "started": 874284.023692958,
+      "ms": 11.84699998702854,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874285.018463875,
+      "started": 874285.023594333,
+      "ms": 10.573333012871444,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874286.018463875,
+      "started": 874286.019821041,
+      "ms": 6.775334011763334,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874287.018463875,
+      "started": 874287.023950541,
+      "ms": 8.859291905537248,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874288.018463875,
+      "started": 874288.020644666,
+      "ms": 8.248999947682023,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874289.018463875,
+      "started": 874289.01996725,
+      "ms": 11.424416094087064,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874290.018463875,
+      "started": 874290.023717916,
+      "ms": 7.305209059268236,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874291.018463875,
+      "started": 874291.024081458,
+      "ms": 8.45774996560067,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "agent",
+      "name": "POST /v1/agent/runs",
+      "scheduled": 874291.018463875,
+      "started": 874291.024168375,
+      "ms": 712.0669160503894,
+      "status": 201,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874292.018463875,
+      "started": 874292.023663166,
+      "ms": 8.78212507814169,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874293.018463875,
+      "started": 874293.023956708,
+      "ms": 8.817374939098954,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874294.018463875,
+      "started": 874294.019959333,
+      "ms": 8.170041954144835,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874295.018463875,
+      "started": 874295.0239355,
+      "ms": 12.585374992340803,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874296.018463875,
+      "started": 874296.018894166,
+      "ms": 3.881916985847056,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874297.018463875,
+      "started": 874297.023928791,
+      "ms": 13.076208997517824,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874298.018463875,
+      "started": 874298.02367725,
+      "ms": 12.107457965612411,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874299.018463875,
+      "started": 874299.023980125,
+      "ms": 13.013957999646664,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874300.018463875,
+      "started": 874300.023686458,
+      "ms": 7.516416953876615,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874301.018463875,
+      "started": 874301.023947375,
+      "ms": 11.611750000156462,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874302.018463875,
+      "started": 874302.023748166,
+      "ms": 12.288791942410171,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874303.018463875,
+      "started": 874303.023963166,
+      "ms": 11.522416956722736,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874304.018463875,
+      "started": 874304.023698875,
+      "ms": 11.916624964214861,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874305.018463875,
+      "started": 874305.023937375,
+      "ms": 10.272165993228555,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874306.018463875,
+      "started": 874306.023684333,
+      "ms": 8.056375081650913,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874307.018463875,
+      "started": 874307.023914458,
+      "ms": 10.329416953027248,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874308.018463875,
+      "started": 874308.023663666,
+      "ms": 10.08808403275907,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874309.018463875,
+      "started": 874309.021816208,
+      "ms": 7.888499996624887,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874310.018463875,
+      "started": 874310.023684125,
+      "ms": 6.8717499962076545,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874311.018463875,
+      "started": 874311.023513708,
+      "ms": 12.25104194600135,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874312.018463875,
+      "started": 874312.0236765,
+      "ms": 9.643000084906816,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874313.018463875,
+      "started": 874313.023926041,
+      "ms": 8.75520904082805,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874314.018463875,
+      "started": 874314.02366175,
+      "ms": 8.851332939229906,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874315.018463875,
+      "started": 874315.023960416,
+      "ms": 10.88270905893296,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874316.018463875,
+      "started": 874316.023703833,
+      "ms": 12.640250031836331,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874317.018463875,
+      "started": 874317.024003166,
+      "ms": 8.082875050604343,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/workflows/{workflow_id}",
+      "scheduled": 874318.018463875,
+      "started": 874318.022162291,
+      "ms": 11.379792005755007,
+      "status": 200,
+      "error": null
+    },
+    {
+      "kind": "ordinary",
+      "name": "GET /v1/whoami",
+      "scheduled": 874319.018463875,
+      "started": 874319.024043583,
+      "ms": 10.10883308481425,
+      "status": 200,
+      "error": null
+    }
+  ]
+}

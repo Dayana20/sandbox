@@ -1,0 +1,195 @@
+"""
+    The agent service (contract C2): a separate process from the execution
+    API. Run it with
+
+        uvicorn services.agent.app:create_app --factory --port 8001
+
+    It holds no provider credentials and never calls a provider. It calls the
+    execution API with the caller's own Authorization header.
+"""
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+import requests
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.observability import catalog, controls, events
+from app.observability.http import metrics_text
+from app.observability.metrics import CONTENT_TYPE
+from services.agent.admission import Admission, Overloaded
+from services.agent.api_client import ApiError, ExecutionApi, HttpExecutionApi
+from services.agent.config import AgentSettings, load_settings
+from services.agent.loop import RunLimits
+from services.agent.model import Model, build_model
+from services.agent.service import RunNotFound, RunNotOpen, continue_run, get_run, start_run
+from services.agent.store import RunStore, SqlRunStore
+
+logger = logging.getLogger("services.agent")
+
+
+class RunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=2000)
+    # Optional: the same id on a retry returns the same run instead of a new one.
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class MessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=2000)
+
+
+def error(status: int, code: str, message: str) -> JSONResponse:
+    # Same body as every HW1/HW2 route: {"error": {"code", "message"}}.
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+
+
+def create_app(
+    settings: AgentSettings | None = None,
+    store: RunStore | None = None,
+    api_factory: Callable[[str], ExecutionApi] | None = None,
+    model_factory: Callable[[], Model] | None = None,
+) -> FastAPI:
+    """Tests pass their own store, API and model; production builds them from settings."""
+    settings = settings or load_settings()
+    limits = RunLimits(settings.max_steps, settings.max_seconds, settings.max_total_tokens)
+
+    if store is None:
+        from app.db.session import get_sessionmaker
+
+        store = SqlRunStore(get_sessionmaker())
+
+    if api_factory is None:
+        def api_factory(authorization: str) -> ExecutionApi:
+            return HttpExecutionApi(settings.execution_api_url, authorization, settings.request_timeout_seconds)
+
+    if model_factory is None:
+        def model_factory() -> Model:
+            # A new model object per run: a scripted model keeps its position.
+            return build_model(settings.model_provider, settings.model_name, settings.anthropic_api_key,
+                               settings.openai_api_key, settings.request_timeout_seconds)
+
+    # Fail at startup, with a clear message, if the model is misconfigured.
+    model_factory()
+
+    app = FastAPI(title="Project Review Agent", version="0.1.0")
+    admission = Admission(settings.max_concurrent_runs)
+
+    class Paused(Exception):
+        pass
+
+    def admit() -> None:
+        # The operator's stop switch, checked on every run request. Reads of
+        # existing runs stay available so users can still see their proposals.
+        if controls.agent_paused():
+            catalog.AGENT_REJECTED.inc(reason="paused")
+            raise Paused()
+
+    @app.middleware("http")
+    async def correlate(request: Request, call_next):
+        # Same rule as the API: a caller's X-Request-ID is kept only if it
+        # looks like an id. The id is forwarded to the API on every call.
+        request_id = events.request_id_from(request.headers.get("X-Request-ID"))
+        token = events.current_request_id.set(request_id)
+        watch = events.Stopwatch()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            response.headers["X-Request-ID"] = request_id
+            return response
+        finally:
+            route = request.scope.get("route")
+            events.emit("agent", "request_finished", method=request.method,
+                        route=getattr(route, "path", None) or "unmatched", status=status,
+                        duration_ms=watch.ms())
+            events.current_request_id.reset(token)
+
+    def caller_api(authorization: str | None = Header(default=None)) -> ExecutionApi:
+        if not authorization:
+            raise HTTPException(status_code=401)
+        return api_factory(authorization)
+
+    @app.exception_handler(HTTPException)
+    async def handle_http(request: Request, exc: HTTPException) -> JSONResponse:
+        if exc.status_code == 401:
+            return error(401, "unauthenticated", "Sign in first: send your session as Authorization")
+        return error(exc.status_code, "http_error", str(exc.detail))
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return error(400, "invalid_request", "message is required (1-2000 characters); no other fields")
+
+    @app.exception_handler(ApiError)
+    async def handle_api(request: Request, exc: ApiError) -> JSONResponse:
+        if exc.status == 401:
+            return error(401, "unauthenticated", "Your sign-in is not valid. Sign in again.")
+        return error(502, "execution_api_error", f"The execution API failed ({exc.code})")
+
+    @app.exception_handler(RunNotFound)
+    async def handle_not_found(request: Request, exc: RunNotFound) -> JSONResponse:
+        return error(404, "not_found", "No such run")
+
+    @app.exception_handler(Overloaded)
+    async def handle_overloaded(request: Request, exc: Overloaded) -> JSONResponse:
+        response = error(429, "overloaded", "The agent is busy. Retry in a few seconds with the same client_request_id.")
+        response.headers["Retry-After"] = "5"
+        return response
+
+    @app.exception_handler(Paused)
+    async def handle_paused(request: Request, exc: Paused) -> JSONResponse:
+        return error(503, "agent_paused", "The agent is paused by the operator. Existing runs can still be read.")
+
+    @app.exception_handler(RunNotOpen)
+    async def handle_not_open(request: Request, exc: RunNotOpen) -> JSONResponse:
+        return error(409, "conflict", "This run is not waiting for an answer. Start a new run.")
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        # Liveness only: never calls the model or the API, so their outages do
+        # not restart this process.
+        return {"status": "ok"}
+
+    @app.get("/health/ready")
+    def ready() -> JSONResponse:
+        try:
+            response = requests.get(f"{settings.execution_api_url}/health", timeout=5)
+            api_ok = response.status_code == 200
+        except requests.RequestException:
+            api_ok = False
+        if not api_ok:
+            return error(503, "not_ready", "The execution API is not reachable")
+        return JSONResponse({"status": "ok", "model_provider": settings.model_provider})
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        # Counts and timings only. Keep port 8001 private, like the API's 8000.
+        return Response(metrics_text("agent"), media_type=CONTENT_TYPE)
+
+    @app.post("/v1/agent/runs", status_code=201)
+    def create_run(body: RunRequest, api: ExecutionApi = Depends(caller_api)) -> JSONResponse:
+        admit()
+        with admission.slot():
+            run, created = start_run(store, api, model_factory(), body.message, limits, body.client_request_id)
+        return JSONResponse(run, status_code=201 if created else 200)
+
+    @app.get("/v1/agent/runs/{run_id}")
+    def read_run(run_id: str, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
+        return get_run(store, api, run_id)
+
+    @app.post("/v1/agent/runs/{run_id}/messages")
+    def add_message(run_id: str, body: MessageRequest, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
+        admit()
+        with admission.slot():
+            return continue_run(store, api, model_factory(), run_id, body.message, limits)
+
+    return app
+
