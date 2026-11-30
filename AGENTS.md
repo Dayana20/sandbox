@@ -24,6 +24,8 @@ A FastAPI service for storing documents. Callers upload, read, move and delete f
 - `app/models/file.py` - `FileResource`, the response returned by file endpoints
 - `infra/nginx/document-storage.conf` - the Nginx gateway on the VM: TLS, the Basic login for everything except four public GETs, and the proxy to `127.0.0.1:8000`. `infra/certbot/` has the certificate renewal cron file and reload hook. Operators install these by hand ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)); the deploy workflow never touches them
 - `tests/fakes.py` - `FakeDocumentStorage`, an in-memory stand-in for Dropbox
+- `app/observability/` - metrics (`catalog.py` is the metric dictionary, served on `GET /metrics`), JSON events with an allow list of fields (`events.py`), provider call timing, and the operator stop switches (`controls.py`). See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md)
+- `scripts/observability/` - the operations view (`status.py`), the alert checker (`alerts.py`), the load test (`load_test.py`) and a fake stack for load tests (`fake_stack.py`)
 - `tests/gateway_routes.py` - which routes the gateway leaves open. `tests/test_gateway_routes.py` fails when the app has a route that is not listed here
 - `tests/test_nginx_gateway.py` - runs the real `infra/nginx` config in a real Nginx with a throwaway certificate (needs `nginx` and `openssl`; skipped without them, but CI requires them)
 - `tests/integration/` - tests that call real Dropbox
@@ -39,6 +41,8 @@ A FastAPI service for storing documents. Callers upload, read, move and delete f
 - Keep the API's port private. `compose.yaml` publishes it on `127.0.0.1:8000` only; public traffic comes through Nginx on 443, which holds the login. Never publish it as `8000:8000` and never open port 8000 in OCI or the VM firewall. The API has no caller authentication of its own.
 - A new route is protected by the gateway by default. If it must be public, add it to `PUBLIC_ROUTES` in `tests/gateway_routes.py` and to the `map` in `infra/nginx/document-storage.conf`, and say why in the PR; otherwise add it to `PROTECTED_ROUTES`.
 - Never log file paths, tokens, file contents, Dropbox's free-text messages or raw idempotency keys. The access line (`app.access`) records the method, route template, status, duration and request id, not the query string. Uvicorn's access log stays disabled (`uvicorn.access`, and `--no-access-log` in the image) because it prints the raw URL. Nginx's `log_format docstore` follows the same rule. Do not log `$request` or `$request_uri`.
+- Metric labels take fixed values only: a route template, an outcome, a provider or tool name. Never an id, user, path, URL or message; correlation ids go in log events (`app/observability/events.py`), whose fields are on an allow list.
+- Telemetry never fails a request and never calls a provider. A new route is counted by the middleware automatically; a new provider call in a workflow should be timed with `app/observability/providers.py`.
 - File endpoints return `FileResource`, never raw Dropbox objects.
 - Don't overwrite or auto-rename files. Uploads and moves onto an existing path return `409`.
 - Never commit `.env`, tokens or keys.

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from app.observability import catalog, events
 from services.agent.api_client import ExecutionApi
 from services.agent.model import Model, ModelError
 from services.agent.prompt import PROMPT_VERSION, system_prompt
@@ -119,12 +120,15 @@ def run_agent(
             result.stop_reason = "token_limit"
             break
 
+        model_started = time.monotonic()
         try:
             turn = model.next_turn(system, messages, tools)
         except ModelError as exc:
+            _model_call(model.name, run_id, "error", model_started)
             result.status, result.stop_reason = FAILED, "model_error"
             result.answer = f"The language model could not be reached ({exc}). Nothing was changed."
             return _finish(result)
+        _model_call(model.name, run_id, "ok", model_started, turn.input_tokens, turn.output_tokens)
 
         result.input_tokens += turn.input_tokens
         result.output_tokens += turn.output_tokens
@@ -169,11 +173,13 @@ def run_agent(
                     if outcome.fatal:
                         stop = "unauthenticated"
 
-            result.trace.append(TraceEntry(
+            entry = TraceEntry(
                 step=step, tool=call.name, arguments_digest=_digest(call.arguments),
                 outcome=outcome_label, error_code=error_code,
                 latency_ms=int((clock() - started) * 1000),
-            ))
+            )
+            result.trace.append(entry)
+            _tool_call(entry, run_id)
             messages.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                              "content": content, "is_error": is_error})
 
@@ -190,6 +196,30 @@ def run_agent(
     result.status = AWAITING_APPROVAL if result.proposal_id else STOPPED
     result.answer = f"I stopped before finishing ({result.stop_reason.replace('_', ' ')})."
     return _finish(result)
+
+
+def _model_call(model: str, run_id: str, outcome: str, started: float,
+                input_tokens: int = 0, output_tokens: int = 0) -> None:
+    seconds = time.monotonic() - started
+    catalog.LLM_CALLS.inc(model=model, outcome=outcome)
+    catalog.LLM_DURATION.observe(seconds, model=model)
+    # Only what the provider reported. A provider that reports nothing adds 0
+    # here, and the run's usage shows it.
+    if input_tokens:
+        catalog.LLM_TOKENS.inc(input_tokens, model=model, direction="input")
+    if output_tokens:
+        catalog.LLM_TOKENS.inc(output_tokens, model=model, direction="output")
+    events.emit("agent", "llm_call_finished", run_id=run_id, model=model, outcome=outcome,
+                duration_ms=int(seconds * 1000), input_tokens=input_tokens, output_tokens=output_tokens)
+
+
+def _tool_call(entry: TraceEntry, run_id: str) -> None:
+    tool = entry.tool if entry.tool in TOOLS else "unknown"
+    catalog.TOOL_CALLS.inc(tool=tool, outcome=entry.outcome)
+    if entry.outcome != "rejected":
+        catalog.TOOL_DURATION.observe(entry.latency_ms / 1000, tool=tool)
+    events.emit("agent", "tool_call_finished", run_id=run_id, tool=tool, outcome=entry.outcome,
+                error_code=entry.error_code, duration_ms=entry.latency_ms)
 
 
 def _finish(result: AgentResult) -> AgentResult:

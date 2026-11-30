@@ -19,6 +19,10 @@ COPY app ./app
 #   python -m uvicorn services.agent.app:create_app --factory --host 0.0.0.0 --port 8001
 COPY services ./services
 COPY main.py ./main.py
+# The operations view and the alert checker, run inside the container:
+#   docker compose exec api python -m scripts.observability.status --agent http://127.0.0.1:8001
+COPY scripts/__init__.py ./scripts/__init__.py
+COPY scripts/observability ./scripts/observability
 # Database migrations, run with: docker compose exec api alembic upgrade head
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations

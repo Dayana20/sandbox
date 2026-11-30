@@ -16,8 +16,13 @@ import requests
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.observability import catalog, controls, events
+from app.observability.http import metrics_text
+from app.observability.metrics import CONTENT_TYPE
+from services.agent.admission import Admission, Overloaded
 from services.agent.api_client import ApiError, ExecutionApi, HttpExecutionApi
 from services.agent.config import AgentSettings, load_settings
 from services.agent.loop import RunLimits
@@ -76,6 +81,37 @@ def create_app(
     model_factory()
 
     app = FastAPI(title="Project Review Agent", version="0.1.0")
+    admission = Admission(settings.max_concurrent_runs)
+
+    class Paused(Exception):
+        pass
+
+    def admit() -> None:
+        # The operator's stop switch, checked on every run request. Reads of
+        # existing runs stay available so users can still see their proposals.
+        if controls.agent_paused():
+            catalog.AGENT_REJECTED.inc(reason="paused")
+            raise Paused()
+
+    @app.middleware("http")
+    async def correlate(request: Request, call_next):
+        # Same rule as the API: a caller's X-Request-ID is kept only if it
+        # looks like an id. The id is forwarded to the API on every call.
+        request_id = events.request_id_from(request.headers.get("X-Request-ID"))
+        token = events.current_request_id.set(request_id)
+        watch = events.Stopwatch()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            response.headers["X-Request-ID"] = request_id
+            return response
+        finally:
+            route = request.scope.get("route")
+            events.emit("agent", "request_finished", method=request.method,
+                        route=getattr(route, "path", None) or "unmatched", status=status,
+                        duration_ms=watch.ms())
+            events.current_request_id.reset(token)
 
     def caller_api(authorization: str | None = Header(default=None)) -> ExecutionApi:
         if not authorization:
@@ -102,6 +138,16 @@ def create_app(
     async def handle_not_found(request: Request, exc: RunNotFound) -> JSONResponse:
         return error(404, "not_found", "No such run")
 
+    @app.exception_handler(Overloaded)
+    async def handle_overloaded(request: Request, exc: Overloaded) -> JSONResponse:
+        response = error(429, "overloaded", "The agent is busy. Retry in a few seconds with the same client_request_id.")
+        response.headers["Retry-After"] = "5"
+        return response
+
+    @app.exception_handler(Paused)
+    async def handle_paused(request: Request, exc: Paused) -> JSONResponse:
+        return error(503, "agent_paused", "The agent is paused by the operator. Existing runs can still be read.")
+
     @app.exception_handler(RunNotOpen)
     async def handle_not_open(request: Request, exc: RunNotOpen) -> JSONResponse:
         return error(409, "conflict", "This run is not waiting for an answer. Start a new run.")
@@ -123,9 +169,16 @@ def create_app(
             return error(503, "not_ready", "The execution API is not reachable")
         return JSONResponse({"status": "ok", "model_provider": settings.model_provider})
 
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        # Counts and timings only. Keep port 8001 private, like the API's 8000.
+        return Response(metrics_text("agent"), media_type=CONTENT_TYPE)
+
     @app.post("/v1/agent/runs", status_code=201)
     def create_run(body: RunRequest, api: ExecutionApi = Depends(caller_api)) -> JSONResponse:
-        run, created = start_run(store, api, model_factory(), body.message, limits, body.client_request_id)
+        admit()
+        with admission.slot():
+            run, created = start_run(store, api, model_factory(), body.message, limits, body.client_request_id)
         return JSONResponse(run, status_code=201 if created else 200)
 
     @app.get("/v1/agent/runs/{run_id}")
@@ -134,7 +187,9 @@ def create_app(
 
     @app.post("/v1/agent/runs/{run_id}/messages")
     def add_message(run_id: str, body: MessageRequest, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
-        return continue_run(store, api, model_factory(), run_id, body.message, limits)
+        admit()
+        with admission.slot():
+            return continue_run(store, api, model_factory(), run_id, body.message, limits)
 
     return app
 
