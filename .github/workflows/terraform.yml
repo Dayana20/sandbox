@@ -99,4 +99,4 @@ jobs:
           sudo apt-get install -y --no-install-recommends cloud-init shellcheck
           sh infra/terraform/scripts/render_cloud_init.sh "$RUNNER_TEMP/user-data.yaml"
           cloud-init schema -c "$RUNNER_TEMP/user-data.yaml"
-          shellcheck infra/terraform/bootstrap/*.sh infra/terraform/scripts/*.sh
+          shellcheck infra/terraform/bootstrap/*.sh infra/terraform/scripts/*.sh infra/terraform/scripts/adoption/*.sh

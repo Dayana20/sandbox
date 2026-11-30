@@ -4,13 +4,17 @@ Branch `yashwanth-hw3-m2-release`. Commands and checklists are in
 [infra/terraform/README.md](../infra/terraform/README.md); the audit it builds on
 is [HW3-M2-INFRASTRUCTURE-AUDIT.md](HW3-M2-INFRASTRUCTURE-AUDIT.md).
 
-**Status:** written and validated offline. No Terraform command has contacted
-OCI. Nothing is imported, applied, created or destroyed.
+**Status:** written and validated offline, the production inputs were
+[reconciled with live OCI](#live-inventory-reconciliation-phase-2c4), and the
+[adoption preview](#adoption-preview-phase-2c5) passed. Nothing is imported,
+applied, created or destroyed. The next steps are in the
+[adoption runbook](HW3-M2-ADOPTION-RUNBOOK.md).
 
 ## Production inventory
 
-Verified by the owner and recorded here without OCIDs. It was not re-checked
-from this workstation.
+Verified by the owner and recorded here without OCIDs. The network, instance and
+boot volume rows were re-checked on 2026-11-30, except where the limitations
+below say otherwise. The host, application and certificate rows were not.
 
 | Area | Value |
 | --- | --- |
@@ -26,9 +30,96 @@ from this workstation.
 | Application | Compose project `sandbox`, service `api`, `127.0.0.1:8000`, `/home/ubuntu/sandbox` at `483e58c` |
 | Certificate | Expires 2026-12-05 08:19:29 UTC; renewal hook present; **automatic renewal not yet verified** |
 
-**Unknown:** tenancy OCID, security list name and whether it is the VCN default,
-VNIC OCID, existing tags, manual backups, whether the network is used only by
-this application, remaining Free Tier quotas, rule descriptions.
+**Still unknown:** remaining Free Tier quotas.
+
+## Live inventory reconciliation (Phase 2C.4)
+
+Done on 2026-11-30 from the operator's Windows workstation, with Terraform
+1.17.2 and `oracle/oci` 9.15.0. All 24 OCI queries were `get`, `list` or search
+calls and all succeeded. Terraform authentication with the passphrase-protected
+key passed, using one region lookup in a separate folder, not the production
+configuration. Identifiers and raw responses stay outside the repository.
+
+| Check | Result |
+| --- | --- |
+| The six import IDs against the live resources | All match |
+| Links between them: default route table and security list, subnet associations, gateway route, VNIC, boot volume | All match |
+| Declared values: names, CIDRs, DNS labels, placement, shape, image, boot volume size, IMDS setting, both addresses | No differences |
+| Firewall rules | Five ingress and one egress, as declared. None has a description |
+| Security list | It is the VCN's default list |
+| Tags | No free-form tags on the resources read; only Oracle's own creation and system tags |
+| Boot volume backups | None |
+
+**Network use.** One VCN and one instance were found. The VCN has one subnet,
+route table, security list and internet gateway; no NAT, service or peering
+gateway, DRG attachment or network security group. The only private IP in the
+subnet is the API instance's. The compartment list returned no child
+compartments. The owner confirmed on 2026-11-30 that the VCN, subnet, gateway,
+default route table and default security list are used only by this project.
+
+**Limitations**
+
+- A point-in-time check. Later changes are not covered; the preview reads again.
+- Queries covered the root compartment in `us-ashburn-1`. The tenancy search
+  returns only the resource types OCI indexes.
+- It compared saved API responses with the configuration. It is not a Terraform
+  plan and cannot show what the provider will propose.
+- Two values depend on provider behaviour read from its source: the instance
+  response has no boot volume size (the provider reads it from the volume), and
+  the VCN ICMP rule has no code (the provider's default).
+- The public IP's lifetime (ephemeral) was not re-checked; the queries did not
+  return it.
+- Nothing on the host was inspected.
+
+## Adoption preview (Phase 2C.5)
+
+The operator made the plan on 2026-11-30 at 22:53 UTC with Terraform 1.17.2 and
+the real `oracle/oci` 9.15.0. The saved plan and its log were then reviewed
+without making another plan. Both stay outside the repository.
+
+Plan SHA-256:
+`b1cee9f5da5baf95f80b5b0114f4820f65a56c75c16ce5eb233cc933f2673cc6`
+
+| Check | Result |
+| --- | --- |
+| Summary | `6 to import, 0 to add, 0 to change, 0 to destroy` |
+| Resources | The six intended addresses; each `no-op` with an import, before equal to after, nothing unknown, no replacement |
+| Identities | Each matches `imports.tf` and the live inventory |
+| Safety checker with `--allow-import` | `ACCEPTED`, exit 0 |
+| Safety checker without it | Exit 1, only for the six pending imports |
+| Drift, deferred changes, actions | None |
+| Warnings and errors in the log | None |
+| Configuration checks, including the three instance postconditions | Passed |
+| Outputs | Five new values (instance, VCN and subnet IDs, both addresses), written to state only |
+| VM, boot volume, VNIC, addresses | No change proposed; boot volume, subnet and both addresses match the inventory |
+| Inside the plan | Configuration and lock file equal the repository's; `prevent_destroy` on all seven resource blocks; one `ignore_changes`, the source image; no key or passphrase setting |
+
+**One observation.** The imported values show
+`assign_private_dns_record = false` on the instance, where the offline rehearsal
+description says the provider leaves it unset. The configuration declares no
+VNIC block, so nothing is proposed. Writing `true` there remains a hazard.
+
+**Tooling.** The operator scripts are in `infra/terraform/scripts/adoption/`,
+tested offline by `tests/test_adoption_scripts.py`. Their `review` and
+`preflight` checks were run against this saved plan on 2026-11-30: the review
+passed, and the configuration, lock file and variables still equal those inside
+the plan, so the plan was not invalidated. The preflight stops, as intended,
+until a new inventory is collected. The import itself has not been run against
+real Terraform state with these scripts.
+
+**What this does not show.** The plan describes OCI at the moment it was made.
+It manages no VNIC or boot volume resource of its own; they are covered as
+attributes of the instance. It says nothing about the host.
+
+## Operational follow-ups
+
+| Item | Why it matters | Action |
+| --- | --- | --- |
+| The subscription on the `document-storage-alerts` notification topic is `PENDING` | An unconfirmed subscription receives no messages | Owner confirms it from the confirmation message, or recreates it, then checks that it shows `ACTIVE` |
+
+The topic and subscription are not managed by Terraform and do not block
+adoption. The state came from the tenancy search. The subscription's protocol
+and endpoint, and what publishes to the topic, were not queried.
 
 ## Architecture and ownership
 
@@ -230,9 +321,6 @@ swap creation, certificate issuance, a real teardown.
 | Item | Consequence | Next step |
 | --- | --- | --- |
 | Certificate renewal unverified | Expiry on 2026-12-05 | Check the served expiry from 2026-12-02 |
-| Security list default or not | Wrong import address | Check in the console |
-| Network exclusivity | Managing a shared resource | Owner confirms |
-| Tenancy OCID, rule descriptions | Plan fails or shows an update | Console |
 | Real API responses | First preview may show differences | Review; fix configuration |
 | Quotas | Disposable creation may fail or cost money | Console check |
 | Ephemeral public IP | Lost if the instance is ever replaced | Accept, or plan a reserved IP and a domain separately |
@@ -242,9 +330,11 @@ swap creation, certificate issuance, a real teardown.
 
 ## Readiness
 
-- **Phase 2C (production adoption):** the configuration is ready for an import
-  **preview**, once an operator profile exists and the unknowns above are filled
-  in. Importing needs its own approval.
+- **Phase 2C (production adoption):** the preview passed (Phase 2C.5).
+  Importing is **not yet approved**. Before it, per the
+  [runbook](HW3-M2-ADOPTION-RUNBOOK.md): a verified boot volume backup, a
+  verified encrypted copy of the host files, a pre-import health baseline, a
+  second reviewer for the plan, and explicit approval.
 - **Phase 2D (disposable environment):** ready to plan once quota is checked and
   creation approved. Provisioning and host bootstrap can be exercised on their
   own; deployment and rollback exercises wait for a published image.

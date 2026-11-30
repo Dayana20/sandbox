@@ -3,8 +3,9 @@
 Operating instructions. Design, inventory, costs and validation results are in
 [docs/HW3-M2-TERRAFORM.md](../../docs/HW3-M2-TERRAFORM.md).
 
-**Nothing here has been run against OCI.** Importing, applying and destroying
-each need explicit approval.
+**Nothing has been imported, applied or destroyed.** So far OCI has only been
+read ([what was checked](../../docs/HW3-M2-TERRAFORM.md#live-inventory-reconciliation-phase-2c4)).
+Importing, applying and destroying each need explicit approval.
 
 ## Layout
 
@@ -15,6 +16,7 @@ each need explicit approval.
 | `modules/network`, `modules/compute` | Used by disposable environments only |
 | `bootstrap/` | cloud-init and host scripts |
 | `scripts/check_plan.py` | Rejects any production plan that changes infrastructure |
+| `scripts/adoption/` | Operator scripts for the production adoption ([runbook](../../docs/HW3-M2-ADOPTION-RUNBOOK.md)) |
 | `scripts/render_cloud_init.sh` | Writes the cloud-init document for validation |
 
 ## Prerequisites
@@ -29,6 +31,56 @@ each need explicit approval.
 - An encrypted location for state, outside the repository (for example a
   BitLocker or other encrypted volume).
 
+## Passphrase-protected API keys
+
+An encrypted API key works without its passphrase being stored in any file.
+Supply it through the environment of one terminal session:
+
+| Variable | Read by |
+| --- | --- |
+| `OCI_private_key_password` | Terraform provider |
+| `OCI_private_key_path` | Terraform provider |
+| `OCI_CLI_PASSPHRASE` | OCI CLI |
+
+**Terraform needs both of its variables.** With `auth = "APIKey"`, the provider
+(9.15.0) takes the user, tenancy and fingerprint from `~/.oci/config`, but that
+file loader only uses a `pass_phrase` written in the file. A passphrase from the
+environment is applied only when the key path also comes from the environment.
+
+In Windows PowerShell, in your own terminal (it prompts for input):
+
+```powershell
+& {
+  $secure = Read-Host 'OCI API key passphrase' -AsSecureString
+  try {
+    $env:OCI_private_key_password = [System.Net.NetworkCredential]::new('', $secure).Password
+    $env:OCI_private_key_path = "$env:USERPROFILE\.oci\oci_api_key.pem"   # your key_file
+    $env:OCI_CLI_PASSPHRASE = $env:OCI_private_key_password
+
+    # terraform or oci commands go here
+
+  } finally {
+    Remove-Item Env:OCI_private_key_password, Env:OCI_private_key_path, Env:OCI_CLI_PASSPHRASE -ErrorAction SilentlyContinue
+  }
+}
+```
+
+- Never put the passphrase in a `.tf` or `tfvars` file, a provider block, a
+  command argument, a shell profile or a persistent variable (`setx`).
+- Keep `TF_LOG` and `TF_LOG_PROVIDER` unset: debug logs record request headers.
+- Programs started from that session inherit the variables until they are
+  removed.
+- `can not create client, bad configuration: did not find a proper
+  configuration for private key` means a variable is missing **or** the
+  passphrase is wrong. The message is the same for both.
+- To test authentication without planning production, run `terraform plan` in a
+  separate folder that holds only an `oracle/oci` provider block like the one in
+  `envs/production/providers.tf` (with literal values) and
+  `data "oci_identity_regions" "check" {}`.
+
+This was checked on Windows with PowerShell. Other shells need the same variable
+names.
+
 ## Validate without any credential
 
 ```sh
@@ -41,6 +93,10 @@ done
 pytest tests/test_terraform_check_plan.py tests/test_terraform_infra.py
 TERRAFORM_OFFLINE_PLAN=1 pytest tests/test_terraform_offline_plan.py   # real provider, fake API
 ```
+
+While `envs/production/imports.tf` exists, `terraform test` fails there with
+`Cannot import resources from mock providers`. Run it before creating the file,
+or move the file aside for the test and put it back.
 
 ## State and secrets
 
@@ -108,7 +164,18 @@ terraform plan -out=adopt.tfplan
 terraform show -json adopt.tfplan | python ../../scripts/check_plan.py --allow-import -
 ```
 
+With a passphrase-protected key on Windows, use the script instead, from the
+repository root. It needs `~/.docstore/adoption.json`
+([setup](../../docs/HW3-M2-ADOPTION-RUNBOOK.md#set-up-once-per-machine)), an
+initialized `envs/production` and a filled-in `imports.tf`. It saves the plan and
+its log outside the repository, runs the checker and prints the plan's SHA-256:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\infra\terraform\scripts\adoption\preview-adoption.ps1
+```
+
 - [ ] The plan reads exactly `6 to import, 0 to add, 0 to change, 0 to destroy`.
+      The checker does not count imports, so read this line yourself.
 - [ ] The checker says `ACCEPTED`.
 - [ ] A second person reads the whole plan.
 
@@ -116,7 +183,10 @@ If anything differs, change the **configuration or variables**, never the cloud
 resource, and plan again. Do not add `ignore_changes` to silence a difference
 you cannot explain.
 
-Import (writes state only; needs its own approval):
+Import (writes state only; needs its own approval). Follow the
+[adoption runbook](../../docs/HW3-M2-ADOPTION-RUNBOOK.md): it adds backups, a
+reviewer, and checks against a stale plan that `terraform apply` does not make
+on its own. The commands in outline:
 
 ```sh
 terraform apply adopt.tfplan            # only this exact, reviewed plan
