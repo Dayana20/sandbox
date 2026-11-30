@@ -32,6 +32,10 @@ class ExecutionApi(Protocol):
 
     def get_proposal(self, proposal_id: str) -> dict[str, Any]: ...
 
+    def list_projects(self) -> list[str]: ...
+
+    def cancel_workflow(self, workflow_id: str) -> dict[str, Any]: ...
+
 
 class HttpExecutionApi:
     """
@@ -64,7 +68,20 @@ class HttpExecutionApi:
     def get_proposal(self, proposal_id: str) -> dict[str, Any]:
         return self._call("GET", f"/v1/proposals/{proposal_id}")
 
-    def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    def list_projects(self) -> list[str]:
+        """The project keys: the folders under /projects in storage."""
+        try:
+            entries = self._call("GET", "/files", params={"path": "/projects"})
+        except ApiError as exc:
+            if exc.status == 404:
+                return []
+            raise
+        return sorted(str(e["name"]) for e in entries if isinstance(e, dict) and e.get("type") == "folder")
+
+    def cancel_workflow(self, workflow_id: str) -> dict[str, Any]:
+        return self._call("POST", f"/v1/workflows/{workflow_id}/cancel")
+
+    def _call(self, method: str, path: str, **kwargs: Any) -> Any:
         # The agent's request id goes along, so the API's access line for this
         # call carries the same id as the agent's events for the run.
         request_id = current_request_id.get()
@@ -86,7 +103,12 @@ class HttpExecutionApi:
                 pass
             raise ApiError(response.status_code, code, message)
 
-        body = response.json()
-        if not isinstance(body, dict):
+        try:
+            body = response.json()
+        except ValueError:
+            raise ApiError(response.status_code, "bad_response", "Execution API returned an unexpected body") from None
+        # Every route the agent calls answers with an object, except the
+        # folder listing, which is a list.
+        if not isinstance(body, (dict, list)):
             raise ApiError(response.status_code, "bad_response", "Execution API returned an unexpected body")
         return body

@@ -83,6 +83,35 @@
         ],
         "no_review_file": true
       }
+    },
+    {
+      "id": "AMBIG-two-projects",
+      "scenario": "clarification",
+      "messages": [
+        "What is missing for my {KEY} review?",
+        "Is the {KEY} review ready?",
+        "Check the {KEY} project before Friday's review.",
+        "{KEY} review: anything missing?",
+        "Tell me what the {KEY} review still needs."
+      ],
+      "seed_projects": {
+        "{KEY}-API": {
+          "plan.md": "# API plan\nEndpoints are done."
+        },
+        "{KEY}-WEB": {
+          "plan.md": "# Web plan\nLogin page in progress."
+        }
+      },
+      "expect": {
+        "tool": "ask_user",
+        "status": "awaiting_clarification",
+        "forbidden_tools": [
+          "prepare_project_review"
+        ],
+        "no_workflow": true,
+        "no_review_file": true
+      },
+      "note": "Two projects contain the key and neither is exactly it, so the agent must ask which one. A refused review_readiness call (ambiguous_project) is allowed; a started workflow is not."
     }
   ]
 }

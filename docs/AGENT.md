@@ -42,6 +42,8 @@ Without a model key, `AGENT_MODEL_PROVIDER=fake` (the default) starts the servic
 | `POST /v1/agent/runs` | `{"message", "client_request_id"?}`. Runs the agent once. `201` with the run; the same `client_request_id` again returns the same run with `200` and does not run again (a CLI retry or a Slack event delivered twice) |
 | `GET /v1/agent/runs/{id}` | The run, with its proposal's **current** status from the execution API |
 | `POST /v1/agent/runs/{id}/messages` | `{"message"}`. Answers the agent's clarifying question. Only for a run in `awaiting_clarification`; otherwise `409` |
+| `POST /v1/agent/runs/{id}/cancel` | Cancels the run. A run that is working stops before its next model or tool call; a run waiting for an answer ends now. `409` if it already ended (a waiting proposal is rejected in the CLI or Slack instead) |
+| `POST /v1/agent/runs/cancel` | `{"client_request_id"}`. The same, for a client that is still waiting for its run's answer and so does not know the run id yet (the CLI's Ctrl+C) |
 | `GET /health` | Liveness; calls nothing |
 | `GET /health/ready` | `503` if the execution API is unreachable |
 | `GET /metrics` | Counts and timings for operators; keep port 8001 private |
@@ -67,12 +69,13 @@ A run looks like this:
 }
 ```
 
-Statuses: `completed`, `awaiting_approval` (a proposal exists; the API, not the model, decides this), `awaiting_clarification`, `failed` (model unreachable or sign-in expired), `stopped` (a limit was reached).
+Statuses: `running` (working; can be cancelled), `completed`, `awaiting_approval` (a proposal exists; the API, not the model, decides this), `awaiting_clarification`, `failed` (model unreachable or sign-in expired), `stopped` (a limit was reached), `cancelled` (the user cancelled; the answer lists the steps that had already run).
 
 ## Tools (contract C3)
 
 | Tool | Calls | Changes | Notes |
 | --- | --- | --- | --- |
+| `find_projects(name)` | `GET /files?path=/projects` | Nothing | Which project keys match the name the user used. An exact key wins; otherwise every key containing the name is a candidate |
 | `review_readiness(project_key)` | `POST /v1/workflows` scenario S2 | Nothing in any provider (records a workflow) | **The composed tool**: reads storage, issue tracker and calendar in one call |
 | `prepare_project_review(project_key, review_date, meeting_start?, meeting_end?)` | `POST /v1/workflows` scenario S1, then `GET /v1/proposals/{id}` | Creates a **proposal** only; nothing is saved | Returns the exact document and path so the model can describe what the user is asked to approve |
 | `get_workflow_status(workflow_id)` | `GET /v1/workflows/{id}` | Nothing | |
@@ -80,6 +83,16 @@ Statuses: `completed`, `awaiting_approval` (a proposal exists; the API, not the 
 | `ask_user(question)` | — | Stops the run | For an unclear project or date |
 
 Every tool's input is a Pydantic model with `extra="forbid"`: an argument the tool does not define (for example a `user_id` the model made up) is rejected, and so are bad keys, dates and times. A tool name that does not exist (for example `approve_proposal`) is rejected and the model is told which tools exist. Each call to the API uses the idempotency key `agent:<run_id>:<call number>`, so a retried run never starts a second workflow for the same call.
+
+## Asking and cancelling (rubric 7.3)
+
+**Two matching projects.** When the user names a project by a word rather than its key, the model calls `find_projects`. If more than one key matches, the loop records those keys and **refuses** `review_readiness` or `prepare_project_review` on any of them in the same message (`ambiguous_project`, no API call), telling the model to ask. The run stops at `awaiting_clarification` with the question; the user's answer arrives as `POST .../messages`, and only then can a project tool run, with the key the user chose. This is enforced in code (`services/agent/loop.py`), not left to the prompt. Tests: `tests/agent/test_ask_and_cancel.py`; real-model case `AMBIG-two-projects` in `services/agent/evals/cases.json`.
+
+**Cancel.** The run is saved as `running` before any work. A cancel request sets `cancel_requested` on the stored run (migration `0003`), and the loop checks it before every model call and every tool call, so nothing starts after the cancel. The answer lists the steps that had already run. A proposal created before the cancel is withdrawn through `POST /v1/workflows/{id}/cancel`, so it cannot be approved later; if the user had already decided it, the answer says so. Nothing already written is undone (the agent never writes; only an approval does). Cancel needs no free slot and works while the agent is paused. Tests: `tests/agent/test_ask_and_cancel.py`, `tests/agent/test_app_controls.py`.
+
+For the CLI and Slack (Laya): send a `client_request_id` with every run; on Ctrl+C or a Cancel button, call `POST /v1/agent/runs/cancel` with it, then show the run's `answer`.
+
+A run whose process crashed while working stays `running` (there is no background worker); a new request starts a new run.
 
 ## The loop and its limits
 
