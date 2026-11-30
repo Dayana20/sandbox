@@ -195,8 +195,8 @@ performed.
 The upcoming agent service should have its own image name, Dockerfile, smoke
 contract, and manifest identity. Multi-service releases should map every service
 to a separate digest-qualified reference. Agent builds must not receive API
-provider credentials or broaden this API runtime. Those changes belong to later
-stages.
+provider credentials or broaden this API runtime. Those changes belong to Stage
+1F.
 
 ## Stage 1B deployment audit
 
@@ -306,8 +306,8 @@ before deployment.
 The origin record is not a cryptographic signature. Its trust comes from the
 protected workflow, GitHub API response, environment approval and strict-SSH
 transport. A compromise of repository administration, Actions, an authorized
-reviewer or the host remains outside this mechanism. Future signing or GitHub
-artifact attestations could strengthen that boundary.
+reviewer or the host remains outside this mechanism. Image signing and
+attestation are outside the current scope.
 
 ## Deployment lifecycle and verification
 
@@ -615,18 +615,19 @@ Limitations:
 - **No re-baseline operation exists.** Any change to a runtime value (including a
   credential rotation), a referenced secret file, or `compose.production.yaml`
   blocks every later digest deployment until the known-good compatibility
-  evidence is re-established. This needs an owner decision before production use.
+  evidence is re-established. Authorized re-baselining is planned for Stage 1F.
 - Matching configuration shows that the old image is given what it ran with. It
   does not show that external providers still accept those credentials.
 - Host-environment interpolation inside the runtime file is not part of the
   fingerprint. The legacy environment check compares plain parsed values, so
   inline comments or interpolation in the runtime file cause a rejection.
-- Database schema-changing releases are out of scope. A non-null or missing
+- Database schema-changing releases are not supported yet; migration
+  compatibility is planned for Stage 1F. A non-null or missing
   schema or migration field rejects the release; there is no migration or backup
   reversal. The manifest cannot yet declare a schema change, so such a release
   must not be published through this path until integration adds that field and a
   backward-compatibility policy.
-- Multiple services need a versioned manifest/compatibility schema and
+- Multiple services (Stage 1F) need a versioned manifest/compatibility schema and
   per-service evidence. Agent credentials need separate least-privilege mounts.
   Application authentication needs the gateway changes described above.
 - An interruption between creating the reservation and writing `candidate.json`
@@ -676,7 +677,9 @@ Final Stage 1C.1 validation results:
 | Registry/OCI activity | No GHCR publication, OCI connection or production deployment occurred. |
 
 Stage 1C is implementation-complete locally. Production use remains blocked on
-the Stage 1A publication, the repository-owner/environment configuration listed
-above, and the re-baseline decision. Stage 1D can add multi-service and database
-compatibility evidence; Stage 1E can add signing/attestation and operational
-policy.
+the Stage 1A publication and the repository-owner/environment configuration
+listed above. Controlled deployment and rollback testing (1D) and disposable
+environment recovery (1E) are covered only in part, by the local tests and
+demonstrations above; their cloud evidence is pending. Multi-service deployment,
+database migration compatibility and authorized re-baselining belong to Stage 1F.
+See [the stage status](HW3-M2-INFRASTRUCTURE-AUDIT.md#12-stage-1-status).

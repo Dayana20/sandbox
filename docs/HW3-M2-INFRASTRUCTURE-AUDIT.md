@@ -75,13 +75,13 @@ Discrepancies found:
   and `docs/HW3-M1-EVIDENCE.md` section 5d is `PENDING`. It is deployed: the VM
   is at `483e58c` **[owner]** and the public service behaves as that revision
   **[live]**. Those documents have not been updated.
-- The Phase 2 briefs say Stages 1A–1E are implemented. This branch contains
-  1A–1C; its release document describes 1D and 1E as future work, and no other
-  local or remote-tracking ref has stage work (see
+- Stages 1A to 1C are implemented on this branch. 1D and 1E are covered only in
+  part, by local tests and demonstrations (see
   [section 12](#12-stage-1-status)).
-- The local ref `origin/hw3-milestone2` is `483e58c`, and there is no remote ref
-  for this branch, so the Milestone 2 release tooling does not appear to be
-  pushed. (Refs were not re-fetched.)
+- This branch has no remote counterpart, so the Milestone 2 release tooling on it
+  is not pushed. The remote's `hw3-milestone2` is at `cf35e09`, while the local
+  copy `origin/hw3-milestone2` is still `483e58c`. The newer commit has not been
+  fetched or inspected. (Checked with `git ls-remote` on 2026-11-30.)
 
 ## 3. Infrastructure inventory
 
@@ -323,29 +323,31 @@ provided; x86 or ARM64 for the later services; whether there will be a domain.
 
 ## 12. Stage 1 status
 
-Audited 2026-11-30. **No original roadmap defining the stages was found** in this
-repository or on any local branch or remote-tracking ref. The scopes below come
-from [the release document](HW3-M2-RELEASE-ENGINEERING.md) (1A to 1C from its
-sections, 1D and 1E from its closing sentence) and the Phase 2 briefs (1F).
+Roadmap as clarified by the owner on 2026-11-30.
 
-| Stage | Implemented | Tests | Commit | Still pending |
-| --- | --- | --- | --- | --- |
-| 1A: immutable publishing and release verification | `publish-image.yml`, partner provenance check, pinned `Dockerfile`, build-context allowlist | `test_publish_image_workflow.py` (26) | `ef72cf9` | `ghcr-publishing` environment, branch protection, first publication |
-| 1B: digest deployment and durable release state | `deploy-image-oci.yml`, `compose.production.yaml`, `deploy_release.py`, manifest validation | `test_release_manifest.py` (20), `test_digest_deployment.py` (34), `test_deploy_image_workflow.py` (29) | `2c3175a` | Deployment environment, read-only GHCR identity, first real deployment |
-| 1C and 1C.1: rollback and interrupted-run recovery | Rollback and recovery in the same script and workflow; two local demos | `test_rollback_reliability.py` (138), plus cases in the 1B files; `docs/evidence/stage1c-local-recovery.json` | `acfe838` | No re-baseline operation; first real run; limitations listed in the release document |
-| 1D: multi-service and database compatibility evidence | **Not implemented.** The tool records a single `api` service and empty database fields, and rejects other values | None | None | All of it |
-| 1E: signing or attestation, and operational policy | **Not implemented.** No workflow signs or attests an artifact | None | None | All of it |
-| 1F: integration and actual deployment | **Not started** | None | None | Push, review, merge, environments, publication, deployment |
+| Stage | Status | Evidence in the repository | Still pending |
+| --- | --- | --- | --- |
+| 1A: immutable image building and GHCR publishing | Implemented and tested locally. **Nothing published** | `publish-image.yml`, partner provenance check, pinned `Dockerfile`; `test_publish_image_workflow.py` (26); local build and smoke test; `ef72cf9` | `ghcr-publishing` environment, branch protection, first publication |
+| 1B: digest-based deployment | Implemented and tested locally | `deploy-image-oci.yml`, `compose.production.yaml`, `deploy_release.py`, manifest validation; `test_release_manifest.py` (20), `test_digest_deployment.py` (34), `test_deploy_image_workflow.py` (29); `2c3175a` | Deployment environment, read-only GHCR identity, first real deployment |
+| 1C: release tracking and automated rollback | Implemented and tested locally | Durable release state (`2c3175a`), rollback and interrupted-run recovery (`acfe838`); `test_rollback_reliability.py` (138) | First real run |
+| 1D: controlled deployment and rollback testing | **Partly covered, locally only** | `demo_digest_deployment.py` and `demo_rollback.py` against a local registry | Cloud deployment and rollback evidence, including the public checks and the protected workflow, which no demonstration exercised |
+| 1E: disposable environment recovery demonstration | **Partly covered, locally only** | Recovery with disposable containers and the registry stopped: `docs/evidence/stage1c-local-recovery.json`. A disposable cloud environment is defined in Terraform but has never been created | Recovery evidence from a disposable cloud environment |
+| 1F: final integration into `hw3-milestone2` and production deployment | Not started | None | Integration and production deployment. Once the database and agent exist: multi-service deployment, database migration compatibility and authorized configuration re-baselining |
 
-- The Phase 2 briefs describe 1A to 1E as implemented, naming publishing, digest
-  deployment, rollback and recovery demonstrations. All four exist, under 1A to
-  1C here. Whoever holds the roadmap should confirm what 1D and 1E mean before
-  either is built, so that nothing is done twice.
-- "Tested" means local tests and local demos. No release step has run against
-  GitHub, GHCR or OCI.
-- None of these commits is on a remote-tracking ref, and `origin/main` holds only
-  `ci.yml`. A manually dispatched workflow must exist on the default branch, so
-  publishing and digest deployment cannot be started yet.
+Image signing and attestation are out of scope.
+
+- No release step has run against GitHub, GHCR or OCI.
+- **Order of work:** the cloud evidence for 1D and 1E needs a published image.
+  `publish-image.yml` publishes only the live tip of `hw3-milestone2`, and a
+  manually dispatched workflow must also exist on the default branch. That is
+  `main`, which holds only `ci.yml`, and `AGENTS.md` says not to merge into it.
+  So some integration has to happen before 1D and 1E can finish, and the owner
+  has to decide how the workflow gets registered.
+- `deploy-image-oci.yml` is bound to the production environment. On a disposable
+  host the release script is run directly, which does not exercise that workflow.
+- Until re-baselining exists, a change to a runtime value or to
+  `compose.production.yaml` blocks later digest deployments. Adding the database
+  and agent will be such a change.
 
 ## Appendix: read-only host inventory script
 

@@ -179,7 +179,9 @@ state, console search, Cost Analysis the next day.
 - `deploy-image-oci.yml` is bound to the production environment and secrets, so
   it cannot target a disposable host. Use the host script directly there.
 - The host script needs a manifest from a successful GHCR publication. **None has
-  happened**, so a remote deployment and rollback exercise waits for Stage 1F.
+  happened** (the pending part of Stage 1A), so the cloud evidence for Stages 1D
+  and 1E waits for it. See
+  [the stage status](HW3-M2-INFRASTRUCTURE-AUDIT.md#12-stage-1-status).
 - The workflow's public checks require a trusted certificate. With a self-signed
   one, check with `--cacert` and call `finalize` by hand.
 
@@ -236,7 +238,7 @@ swap creation, certificate issuance, a real teardown.
 | Ephemeral public IP | Lost if the instance is ever replaced | Accept, or plan a reserved IP and a domain separately |
 | No boot volume backup | No recovery point | Approve a manual backup before adoption |
 | Local state on one machine | Loss means re-importing | Encrypted backups |
-| No published image | Disposable deployment exercise blocked | Stage 1F |
+| No published image | Cloud evidence for Stages 1D and 1E blocked | First publication (Stage 1A) |
 
 ## Readiness
 
