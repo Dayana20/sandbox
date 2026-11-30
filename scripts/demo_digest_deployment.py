@@ -73,7 +73,7 @@ def cleanup(names: Sequence[str], images: Sequence[str]) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--confirm-local-demo", action="store_true")
-    parser.add_argument("--source-image", default="document-storage-api:stage1a2-local")
+    parser.add_argument("--source-image", default="document-storage-api:stage1b-local")
     parser.add_argument("--legacy-image", default="document-storage-api:stage1a2-local")
     return parser.parse_args()
 
@@ -223,6 +223,7 @@ def main() -> int:
                 min_free_disk_mb=1,
                 min_available_memory_mb=1,
                 allow_unknown_memory=True,
+                docker_storage_path=state_dir,
             )
             host_outcome = deploy_release(deployment)
             legacy_state = json.loads(

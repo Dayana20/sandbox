@@ -8,7 +8,7 @@ deployment_id=${4-}
 failure_kind=${5-}
 
 case "$mode" in
-  deploy|finalize|fail) ;;
+  deploy|finalize|fail|recover) ;;
   *) echo "invalid deployment mode" >&2; exit 2 ;;
 esac
 case "$repository" in
@@ -25,16 +25,16 @@ esac
 
 cd "$HOME/$bundle"
 
-if [ "$mode" = deploy ]; then
-  set -- --registry-auth-stdin
-elif [ "$mode" = fail ]; then
+if [ "$mode" = fail ]; then
   case "$failure_kind" in
     public_https|gateway_enforcement|public_port_exposure|finalization|workflow_interrupted|cancelled) ;;
     *) echo "invalid external failure kind" >&2; exit 2 ;;
   esac
-  set -- --failure-kind "$failure_kind"
-else
+  set -- --registry-auth-stdin --failure-kind "$failure_kind"
+elif [ "$mode" = finalize ]; then
   set --
+else
+  set -- --registry-auth-stdin
 fi
 
 exec python3 -m scripts.deploy_release "$mode" \

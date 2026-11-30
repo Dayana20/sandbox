@@ -265,9 +265,16 @@ jobs:
           }))
           PY
           # shellcheck disable=SC2029
-          ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+          remote_output="$(ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
             "sh '$remote_dir/scripts/run_digest_deployment.sh' deploy \
-              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID'" < "$auth_file"
+              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID'" < "$auth_file")"
+          printf '%s\n' "$remote_output"
+          if printf '%s\n' "$remote_output" | grep -Fq \
+            'deployment_failed; rollback=rollback_host_verified_pending_external_checks'; then
+            echo "rollback_pending=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rollback_pending=false" >> "$GITHUB_OUTPUT"
+          fi
           rm -f "$auth_file"
           trap - EXIT
 
@@ -341,11 +348,19 @@ jobs:
             -o ConnectTimeout=15
           )
           # shellcheck disable=SC2029
-          ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+          remote_output="$(ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
             "sh '$remote_dir/scripts/run_digest_deployment.sh' finalize \
-              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID'"
+              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID'")"
+          printf '%s\n' "$remote_output"
+          if printf '%s\n' "$remote_output" | grep -Fq \
+            'deployment_failed; rollback=rollback_succeeded'; then
+            echo "rollback_completed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rollback_completed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Record external or finalization failure on the host
+        id: record_failure
         if: always() && steps.deploy.outcome == 'success' && steps.finalize.outcome != 'success'
         shell: bash
         env:
@@ -354,6 +369,8 @@ jobs:
           SSH_DIR: ${{ steps.ssh.outputs.directory }}
           DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
           IMAGE_REPOSITORY: ${{ steps.manifest.outputs.repository }}
+          GHCR_READ_USERNAME: ${{ secrets.GHCR_READ_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
           EXTERNAL_FAILURE_KIND: ${{ steps.external.outputs.failure_kind }}
           JOB_STATUS: ${{ job.status }}
         run: |
@@ -375,12 +392,201 @@ jobs:
             -o BatchMode=yes
             -o ConnectTimeout=15
           )
+          auth_file="$(mktemp)"
+          trap 'rm -f "$auth_file"' EXIT
+          chmod 600 "$auth_file"
+          python - <<'PY' > "$auth_file"
+          import json, os
+          print(json.dumps({
+              "username": os.environ["GHCR_READ_USERNAME"],
+              "token": os.environ["GHCR_READ_TOKEN"],
+          }))
+          PY
+          report() {
+            {
+              echo "recovery_status=$1"
+              echo "recovery_pending=$2"
+              echo "candidate_failed=$3"
+            } >> "$GITHUB_OUTPUT"
+          }
           # This best-effort handler may itself be skipped by abrupt cancellation.
           # The durable host reservation then blocks another replacement.
           # shellcheck disable=SC2029
-          ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+          if ! remote_output="$(ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
             "sh '$remote_dir/scripts/run_digest_deployment.sh' fail \
-              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID' '$failure_kind'"
+              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID' '$failure_kind'" \
+              < "$auth_file")"; then
+            report unconfirmed false true
+            echo "::error::Host did not confirm recovery; inspect the retained reservation"
+            exit 1
+          fi
+          printf '%s\n' "$remote_output"
+          case "$remote_output" in
+            *"rollback=rollback_host_verified_pending_external_checks"*)
+              report host_recovered_pending_external_verification true true ;;
+            *"rollback=rollback_succeeded"*)
+              report externally_verified false true ;;
+            *"rollback=rollback_failed"* | *"rollback=manual_recovery_required"*)
+              report manual_recovery_required false true ;;
+            *"rollback=not_required"*)
+              report not_required false true ;;
+            *": succeeded"*)
+              report candidate_already_promoted false false ;;
+            *)
+              report unconfirmed false true
+              echo "::error::Host returned an unrecognised recovery result"
+              exit 1 ;;
+          esac
+
+      - name: Verify restored known-good service externally
+        id: recovery_external
+        if: always() && steps.record_failure.outputs.recovery_pending == 'true'
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+        run: |
+          set -euo pipefail
+          fail_external() {
+            echo "failure_kind=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2"
+            exit 1
+          }
+          base="https://$OCI_HOST"
+          fetch() {
+            curl --silent --show-error --max-time 10 \
+              --proto '=https' --tlsv1.2 "$@"
+          }
+          ready=false
+          for attempt in $(seq 1 10); do
+            if fetch --fail --output /dev/null "$base/health"; then
+              ready=true
+              break
+            fi
+            echo "Waiting for restored public HTTPS ($attempt/10)"
+            sleep 3
+          done
+          [ "$ready" = true ] || fail_external public_https "Restored health check failed"
+          root_body="$(fetch --fail "$base/")" || \
+            fail_external public_https "Restored root check failed"
+          [[ "$root_body" == *'"status":"ok"'* ]] || \
+            fail_external public_https "Restored root response was unexpected"
+          code="$(fetch --output /dev/null --write-out '%{http_code}' \
+            "$base/health/provider" || true)"
+          [ "$code" = 401 ] || \
+            fail_external gateway_enforcement "Gateway did not protect provider health"
+          code="$(curl --silent --max-time 10 --max-redirs 0 \
+            --output /dev/null --write-out '%{http_code}' \
+            "http://$OCI_HOST/health" || true)"
+          [ "$code" = 301 ] || \
+            fail_external gateway_enforcement "HTTP did not redirect to HTTPS"
+          set +e
+          code="$(curl --silent --max-time 5 --output /dev/null \
+            --write-out '%{http_code}' "http://$OCI_HOST:8000/health")"
+          curl_status=$?
+          set -e
+          if [ "$code" != 000 ] || { [ "$curl_status" -ne 7 ] && [ "$curl_status" -ne 28 ]; }; then
+            fail_external public_port_exposure "Private application port answered publicly"
+          fi
+
+      - name: Finalize automatic rollback
+        id: recovery_finalize
+        if: always() && steps.recovery_external.outcome == 'success'
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          SSH_DIR: ${{ steps.ssh.outputs.directory }}
+          DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+          IMAGE_REPOSITORY: ${{ steps.manifest.outputs.repository }}
+        run: |
+          set -euo pipefail
+          remote_dir=".document-storage-m2/releases/$DEPLOYMENT_ID"
+          ssh_args=(
+            -i "$SSH_DIR/id_ed25519"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          # shellcheck disable=SC2029
+          remote_output="$(ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+            "sh '$remote_dir/scripts/run_digest_deployment.sh' finalize \
+              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID'")"
+          printf '%s\n' "$remote_output"
+          printf '%s\n' "$remote_output" | grep -Fq \
+            'deployment_failed; rollback=rollback_succeeded'
+          echo "recovery_status=externally_verified" >> "$GITHUB_OUTPUT"
+
+      # Without this, a failed check of the restored service would leave the
+      # host still waiting, with nothing recording that verification failed.
+      - name: Record failed recovery verification on the host
+        id: record_recovery_failure
+        if: >-
+          always() &&
+          steps.record_failure.outputs.recovery_pending == 'true' &&
+          steps.recovery_finalize.outcome != 'success'
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          SSH_DIR: ${{ steps.ssh.outputs.directory }}
+          DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+          IMAGE_REPOSITORY: ${{ steps.manifest.outputs.repository }}
+          GHCR_READ_USERNAME: ${{ secrets.GHCR_READ_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          RECOVERY_FAILURE_KIND: ${{ steps.recovery_external.outputs.failure_kind }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          failure_kind="$RECOVERY_FAILURE_KIND"
+          if [ -z "$failure_kind" ]; then
+            if [ "$JOB_STATUS" = cancelled ]; then
+              failure_kind=cancelled
+            else
+              failure_kind=finalization
+            fi
+          fi
+          remote_dir=".document-storage-m2/releases/$DEPLOYMENT_ID"
+          ssh_args=(
+            -i "$SSH_DIR/id_ed25519"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          auth_file="$(mktemp)"
+          trap 'rm -f "$auth_file"' EXIT
+          chmod 600 "$auth_file"
+          python - <<'PY' > "$auth_file"
+          import json, os
+          print(json.dumps({
+              "username": os.environ["GHCR_READ_USERNAME"],
+              "token": os.environ["GHCR_READ_TOKEN"],
+          }))
+          PY
+          # shellcheck disable=SC2029
+          if ! remote_output="$(ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
+            "sh '$remote_dir/scripts/run_digest_deployment.sh' fail \
+              '$remote_dir' '$IMAGE_REPOSITORY' '$DEPLOYMENT_ID' '$failure_kind'" \
+              < "$auth_file")"; then
+            echo "recovery_status=unconfirmed" >> "$GITHUB_OUTPUT"
+            echo "::error::Host did not record the recovery failure; inspect the retained reservation"
+            exit 1
+          fi
+          printf '%s\n' "$remote_output"
+          case "$remote_output" in
+            *"rollback=rollback_succeeded"*)
+              echo "recovery_status=externally_verified" >> "$GITHUB_OUTPUT" ;;
+            *"rollback=rollback_failed"* | *"rollback=manual_recovery_required"*)
+              echo "recovery_status=manual_recovery_required" >> "$GITHUB_OUTPUT"
+              echo "::error::Rollback is not verified; manual recovery is required" ;;
+            *)
+              echo "recovery_status=unconfirmed" >> "$GITHUB_OUTPUT"
+              echo "::error::Host returned an unrecognised recovery result"
+              exit 1 ;;
+          esac
 
       - name: Collect deployment evidence
         if: always() && steps.ssh.outcome == 'success'
@@ -420,25 +626,47 @@ jobs:
           retention-days: 90
 
       - name: Write workflow summary
+        if: always()
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           PUBLISH_RUN_ID: ${{ inputs.publication_run_id }}
           PUBLISH_RUN_ATTEMPT: ${{ steps.authorize.outputs.publication_attempt }}
           DEPLOYMENT_ID: ${{ steps.manifest.outputs.deployment_id }}
+          RECOVERY_STATUS: >-
+            ${{ steps.record_recovery_failure.outputs.recovery_status ||
+            steps.recovery_finalize.outputs.recovery_status ||
+            (steps.finalize.outputs.rollback_completed == 'true' && 'externally_verified') ||
+            steps.record_failure.outputs.recovery_status ||
+            'not_recorded_by_workflow' }}
         run: |
-          reference="$(python -c 'import json; print(json.load(open("release-artifact/release-manifest.json"))["image_reference"])')"
+          reference=unavailable
+          if [ -f release-artifact/release-manifest.json ]; then
+            reference="$(python -c 'import json; print(json.load(open("release-artifact/release-manifest.json"))["image_reference"])')"
+          fi
           {
-            echo "## Digest deployment verified"
+            echo "## Digest deployment outcome"
             echo
             echo "- Commit: \`$RELEASE_SHA\`"
             echo "- Immutable image: \`$reference\`"
             echo "- Publishing run/attempt: \`$PUBLISH_RUN_ID/$PUBLISH_RUN_ATTEMPT\`"
             echo "- Deployment run/attempt: \`$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT\`"
-            echo "- Host identity/readiness: \`passed\`"
-            echo "- Public HTTPS/gateway checks: \`passed\`"
+            echo "- Candidate host phase: \`${{ steps.deploy.outcome }}\`"
+            echo "- Candidate external verification: \`${{ steps.external.outcome }}\`"
+            echo "- Candidate finalization: \`${{ steps.finalize.outcome }}\`"
+            echo "- Recovery status: \`$RECOVERY_STATUS\`"
             echo "- Evidence artifact: \`digest-deployment-$DEPLOYMENT_ID\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve candidate failure after successful recovery
+        if: >-
+          always() &&
+          (steps.finalize.outputs.rollback_completed == 'true' ||
+           steps.record_failure.outputs.candidate_failed == 'true')
+        shell: bash
+        run: |
+          echo "::error::Candidate deployment failed; see the recovery status and evidence"
+          exit 1
 
       - name: Remove SSH material
         if: always()

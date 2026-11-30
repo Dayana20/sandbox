@@ -1,0 +1,53 @@
+{
+  "cleanup_scope": {
+    "containers": [
+      "docstore-stage1c-registry-b37df07fd4",
+      "docstore-stage1c-registry-app-b37df07fd4",
+      "docstore-stage1c-legacy-app-b37df07fd4"
+    ],
+    "temporary_directory_removed": true
+  },
+  "cleanup_verified": true,
+  "demo_id": "b37df07fd4",
+  "legacy_rollback": {
+    "backup_tag": "document-storage-rollback:legacy-legacy-b-b37df07fd4",
+    "baseline_verification": {
+      "loopback_binding_verified": true,
+      "non_root_verified": true,
+      "ownership_verified": true,
+      "root_and_health_verified": true,
+      "running_identity_verified": true,
+      "verification_duration_seconds": 0.025,
+      "verified_at": "2026-11-30T00:29:37Z"
+    },
+    "candidate_reference": "127.0.0.1:57101/document-storage@sha256:f329acbc522729ecf866953fe81d0ef0667db7158ef2971f10e030ddb1f7b6d5",
+    "candidate_result": "deployment_failed",
+    "host_recovery_duration_seconds": 4.82,
+    "legacy_image_id": "sha256:48e8c1087647ff54907eb0088a7fbd8beb680682daf4d4fe50682093e1f7d00e",
+    "registry_stopped_during_rollback": true,
+    "rollback_image_source": "local",
+    "rollback_result": "rollback_succeeded",
+    "running": {
+      "container_id": "c0950f708bc57aa25bfd6dea8a7e00eb1a77973daefb09b9fb36e269bd777798",
+      "image_id": "sha256:48e8c1087647ff54907eb0088a7fbd8beb680682daf4d4fe50682093e1f7d00e",
+      "root_and_health": "passed"
+    }
+  },
+  "registry_rollback": {
+    "candidate_result": "deployment_failed",
+    "host_recovery_duration_seconds": 5.106,
+    "registry_stopped_during_rollback": true,
+    "release_a_image_id": "sha256:48e8c1087647ff54907eb0088a7fbd8beb680682daf4d4fe50682093e1f7d00e",
+    "release_a_reference": "127.0.0.1:57101/document-storage@sha256:f760eab517124f377e14b0b579e658b4e8af891d91d597b0d4081a1f61518d17",
+    "release_b_image_id": "sha256:ba1e106407dfb4835dddcb4a2c8d5e117549e9370d97dbca71a7951c010c4406",
+    "release_b_reference": "127.0.0.1:57101/document-storage@sha256:f329acbc522729ecf866953fe81d0ef0667db7158ef2971f10e030ddb1f7b6d5",
+    "rollback_image_source": "local",
+    "rollback_result": "rollback_succeeded",
+    "running": {
+      "container_id": "d9bf33df41f4501e0076e6fe523ad3c5ec69a801e41d809a8c10bccab679338a",
+      "image_id": "sha256:48e8c1087647ff54907eb0088a7fbd8beb680682daf4d4fe50682093e1f7d00e",
+      "root_and_health": "passed"
+    }
+  },
+  "schema_version": 1
+}

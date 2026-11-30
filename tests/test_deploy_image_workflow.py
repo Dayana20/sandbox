@@ -271,6 +271,183 @@ def test_external_failures_have_a_bound_host_side_recorder():
     assert '--failure-kind "$failure_kind"' in wrapper
 
 
+def test_automatic_rollback_is_externally_verified_but_candidate_stays_failed():
+    step_map = named_steps()
+    recorder = step_map["Record external or finalization failure on the host"]
+    verify = step_map["Verify restored known-good service externally"]
+    finalize = step_map["Finalize automatic rollback"]
+    preserve_failure = step_map["Preserve candidate failure after successful recovery"]
+    assert recorder["id"] == "record_failure"
+    assert "GHCR_READ_TOKEN" in recorder["env"]
+    assert '< "$auth_file"' in recorder["run"]
+    assert "steps.record_failure.outputs.recovery_pending == 'true'" in verify["if"]
+    assert "steps.recovery_external.outcome == 'success'" in finalize["if"]
+    assert "run_digest_deployment.sh' finalize" in finalize["run"]
+    assert "rollback_completed" in preserve_failure["if"]
+    assert "steps.record_failure.outputs.candidate_failed == 'true'" in preserve_failure["if"]
+    assert "exit 1" in preserve_failure["run"]
+    deploy = step_map["Deploy exact digest without building"]
+    assert "rollback_pending=true" in deploy["run"]
+    regular_finalize = step_map["Finalize verified release state"]
+    assert "rollback_completed=true" in regular_finalize["run"]
+
+
+def fake_ssh(path: Path) -> None:
+    path.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$*" >> ssh-calls\n'
+        'printf "%s\\n" "$FAKE_HOST_OUTPUT"\n'
+        'exit "$FAKE_HOST_EXIT"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    path.chmod(0o755)
+
+
+def run_host_step(
+    name: str, tmp_path: Path, output: str, exit_code: str = "0", **values: str
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    fake_ssh(tmp_path / "ssh")
+    environment = {
+        "FAKE_HOST_OUTPUT": output,
+        "FAKE_HOST_EXIT": exit_code,
+        "OCI_HOST": "example.invalid",
+        "OCI_USER": "synthetic",
+        "SSH_DIR": str(tmp_path),
+        "DEPLOYMENT_ID": "1-1",
+        "IMAGE_REPOSITORY": "ghcr.io/example/document-storage",
+        "GHCR_READ_USERNAME": "synthetic-user",
+        "GHCR_READ_TOKEN": "synthetic-read-token",
+        "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+        **values,
+    }
+    result = run_bash(named_steps()[name]["run"], tmp_path, **environment)
+    output_path = tmp_path / "github-output"
+    lines = output_path.read_text().splitlines() if output_path.exists() else []
+    return result, dict(line.split("=", 1) for line in lines)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs the workflow shell with a POSIX fake ssh")
+@pytest.mark.parametrize(
+    ("host", "status", "pending", "failed"),
+    [
+        (
+            "deployment 1-1: deployment_failed; "
+            "rollback=rollback_host_verified_pending_external_checks",
+            "host_recovered_pending_external_verification",
+            "true",
+            "true",
+        ),
+        (
+            "deployment 1-1: deployment_failed; rollback=rollback_failed",
+            "manual_recovery_required",
+            "false",
+            "true",
+        ),
+        (
+            "deployment 1-1: deployment_failed; rollback=rollback_succeeded",
+            "externally_verified",
+            "false",
+            "true",
+        ),
+        (
+            "deployment 1-1: deployment_failed; rollback=not_required",
+            "not_required",
+            "false",
+            "true",
+        ),
+        ("deployment 1-1: succeeded", "candidate_already_promoted", "false", "false"),
+    ],
+)
+def test_recovery_verification_runs_only_when_host_awaits_it(
+    tmp_path: Path, host: str, status: str, pending: str, failed: str
+):
+    result, outputs = run_host_step(
+        "Record external or finalization failure on the host",
+        tmp_path,
+        host,
+        EXTERNAL_FAILURE_KIND="public_https",
+        JOB_STATUS="failure",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert outputs == {
+        "recovery_status": status,
+        "recovery_pending": pending,
+        "candidate_failed": failed,
+    }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs the workflow shell with a POSIX fake ssh")
+@pytest.mark.parametrize(("host", "code"), [("", "1"), ("unexpected", "0")])
+def test_unconfirmed_host_recovery_never_starts_verification(
+    tmp_path: Path, host: str, code: str
+):
+    result, outputs = run_host_step(
+        "Record external or finalization failure on the host",
+        tmp_path,
+        host,
+        code,
+        EXTERNAL_FAILURE_KIND="",
+        JOB_STATUS="failure",
+    )
+    assert result.returncode != 0
+    assert outputs["recovery_status"] == "unconfirmed"
+    assert outputs["recovery_pending"] == "false"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs the workflow shell with a POSIX fake ssh")
+@pytest.mark.parametrize(
+    ("kind", "job", "expected"),
+    [
+        ("gateway_enforcement", "failure", "gateway_enforcement"),
+        ("", "failure", "finalization"),
+        ("", "cancelled", "cancelled"),
+    ],
+)
+def test_failed_recovery_verification_is_recorded_on_the_host(
+    tmp_path: Path, kind: str, job: str, expected: str
+):
+    result, outputs = run_host_step(
+        "Record failed recovery verification on the host",
+        tmp_path,
+        "deployment 1-1: deployment_failed; rollback=rollback_failed",
+        RECOVERY_FAILURE_KIND=kind,
+        JOB_STATUS=job,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert outputs == {"recovery_status": "manual_recovery_required"}
+    calls = (tmp_path / "ssh-calls").read_text()
+    assert "run_digest_deployment.sh' fail" in calls
+    assert f"'1-1' '{expected}'" in calls
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs the workflow shell with a POSIX fake ssh")
+def test_rollback_finalization_requires_host_confirmation(tmp_path: Path):
+    result, outputs = run_host_step("Finalize automatic rollback", tmp_path, "unexpected")
+    assert result.returncode != 0
+    assert "recovery_status" not in outputs
+
+
+def test_recovery_failure_recorder_and_status_reporting_are_wired():
+    step_map = named_steps()
+    recorder = step_map["Record failed recovery verification on the host"]
+    assert "steps.record_failure.outputs.recovery_pending == 'true'" in recorder["if"]
+    assert "steps.recovery_finalize.outcome != 'success'" in recorder["if"]
+    for kind in ("public_https", "gateway_enforcement", "public_port_exposure"):
+        assert kind in step_map["Verify restored known-good service externally"]["run"]
+    summary = step_map["Write workflow summary"]
+    assert "record_recovery_failure" in summary["env"]["RECOVERY_STATUS"]
+    assert "Recovery status" in summary["run"]
+
+
+def test_wrapper_exposes_explicit_recovery_without_building():
+    wrapper = (ROOT / "scripts" / "run_digest_deployment.sh").read_text()
+    assert "deploy|finalize|fail|recover" in wrapper
+    assert "--registry-auth-stdin" in wrapper
+    assert "docker build" not in wrapper
+    assert "compose build" not in wrapper
+
+
 def test_operational_milestone1_workflow_is_still_tag_based_and_separate():
     old = (ROOT / ".github" / "workflows" / "deploy-oci.yml").read_text()
     assert '      - "deploy-oci-*"' in old

@@ -318,8 +318,9 @@ The host script uses a short-lived OS file mutex plus a durable reservation:
    manifest identity and image configuration.
 2. Validate runtime configuration, provider settings, secret directory, memory,
    release-state filesystem and Docker's actual storage filesystem. The latter
-   is identified by `docker info` and probed read-only through the already
-   running application image before the candidate pull.
+   is identified by `docker info` and checked through the corresponding safe host
+   filesystem path. It does not mount the Docker data directory into an
+   application container and works when no application container exists.
 3. Inspect the named container. Docker permission/daemon failures fail closed;
    only an exact “no such container” response means absent. Require Compose
    service `api` and project ownership by either `sandbox` (legacy) or
@@ -341,6 +342,8 @@ The host script uses a short-lived OS file mutex plus a durable reservation:
 8. Persist the reservation while Actions performs public HTTPS and gateway
    checks. Finalization is accepted only for the same deployment ID, manifest,
    candidate container ID and running identity; it then advances known-good.
+   Any post-replacement failure instead enters the Stage 1C rollback sequence
+   below.
 
 The public checks remain provider-independent: public health and root over
 certificate-validated HTTPS, unauthenticated `GET /health/provider` rejected by
@@ -382,42 +385,41 @@ sudoers rule.
 
 State defaults to `~/sandbox/.release-state` on the existing host:
 
-- `known-good.json` is the only rollback-authoritative release identity;
+- `known-good.json` is the only record of the current known-good release, and
+  writing it is the promotion commit point;
+- `history/<deployment-id>/rollback-target.json` is a write-once copy of
+  known-good taken before replacement. It is the only rollback target for that
+  deployment, and its hash is recorded in the attempt;
+- `history/<deployment-id>/candidate-outcome.json` is a write-once record that
+  the candidate failed. Once it exists the candidate cannot be promoted;
+- `compatibility.key` is a host-only mode-0600 HMAC key for runtime
+  fingerprints. It is not part of the collected evidence;
 - `observed.json` is merely what was running when the latest attempt began;
 - `previous.json` snapshots known-good for compatibility, never arbitrary
   observed state;
 - `candidate.json` describes the selected release and verification phase;
-- `history/<deployment-id>/attempt.json` records every durable transition, while
-  `observed-before.json` and the non-secret Compose interpolation file retain
-  deployment-specific evidence;
+- `history/<deployment-id>/attempt.json` records the attempt outcome, while
+  `transitions/*.json` provides immutable, fsync-backed transition records;
+  `observed-before.json`, `rollback.json` and non-secret Compose interpolation
+  files retain deployment-specific evidence;
 - `reservation.json` spans preparation, replacement, host readiness, external
   verification and finalization/failure;
-- `current.json` mirrors known-good and changes only on successful finalization;
+- `current.json` mirrors the running release after a finalized promotion or a
+  finalized rollback;
 - `last-outcome.json` records the latest result and safe failure phase;
 - `deployment.lock` is an OS lock whose ownership is released on process exit;
   the reservation, not a stale lock directory, carries interruption evidence.
 
 Malformed evidence, missing runtime configuration, resource shortage, pull
-failure, image mismatch and Compose validation failure occur before `compose up`;
-the existing service remains untouched and the outcome says so explicitly. Once
-replacement starts, identity or readiness failure is recorded but Stage 1B does
-not automatically restore known-good. A handled failure releases the reservation
-and a later deployment may replace the failed candidate without promoting it.
-An abrupt interruption leaves the durable reservation and last attempt phase in
-place, so another deployment or future rollback is refused. After confirming no
-deployment process is active and reviewing the attempt/container identity, an
-operator records `workflow_interrupted` through the same bound `fail` entry point;
-there is no force-clear option. External HTTPS, gateway, public-port and
-finalization failures use that operation as well. An Actions cancellation
-handler is best-effort and is not guaranteed to run, which is why the host
-reservation remains authoritative. State and errors redact runtime credential
-values.
-
-Stage 1C can restore the legacy baseline without rebuilding: read the applicable
-history entry's `known_good_before.local_backup_tag` and `image_id`, verify the
-tag still resolves to that exact ID, remove only the failed expected owner, and
-create the service from that local tag using the recorded runtime configuration.
-Stage 1B deliberately records the material but does not perform this rollback.
+failure, image mismatch and Compose validation failure occur before replacement;
+the existing service remains untouched and no rollback runs. Once
+`replacement_started` is durable, startup, identity, readiness, public HTTPS,
+gateway or finalization failure automatically restores only the verified
+`known-good.json` target. The reservation remains active until rollback host and
+external verification complete or the state becomes `manual_recovery_required`.
+An Actions cancellation handler is best-effort and is not guaranteed to run,
+which is why the host reservation remains authoritative. State and errors redact
+runtime credential values.
 
 ## Deployment workflow registration and owner actions
 
@@ -472,24 +474,209 @@ registry demonstration:
 | Disposable legacy-to-digest migration | `python scripts/demo_digest_deployment.py --confirm-local-demo --source-image document-storage-api:stage1b-local --legacy-image document-storage-api:stage1a2-local` passed. It migrated Compose project `docstore-legacy-97fc0525be`, preserved legacy image ID `sha256:48e8c1087647ff54907eb0088a7fbd8beb680682daf4d4fe50682093e1f7d00e`, deployed `127.0.0.1:60829/document-storage@sha256:f329acbc522729ecf866953fe81d0ef0667db7158ef2971f10e030ddb1f7b6d5`, and finalized the expected new config ID. Cleanup verification found no disposable containers or tags. |
 | GHCR/OCI activity | Not performed. |
 
-## Stage 1C and service-integration boundary
+## Stage 1C rollback architecture
 
-Stage 1C must turn `known-good.json` and per-deployment history into a carefully
-authorized rollback action, verify that a prior digest or legacy local backup tag
-is still available and compatible, serialize rollback
-with deployment, re-run identity/readiness/public checks, and record rollback as
-a new outcome. It must define behavior for a failed candidate that is already
-running; Stage 1B intentionally makes no automatic decision.
+Stage 1C extends the same manifest, Compose, lock and release-state mechanism;
+there is no parallel rollback system. A registry target must have an immutable
+digest, exact configuration ID and expected revision. A legacy target must have
+its exact observed configuration ID and preserved
+`document-storage-rollback:legacy-...` tag. Neither path builds an image.
 
-The upcoming API authentication, agent and database work must not smuggle builds
-or migrations into this host script. Each new service needs its own digest,
-config identity, non-root/runtime checks and manifest entry. Database migrations
-need an explicit compatibility and rollback policy before application
-replacement. Agent provider credentials need separate mounts and scopes. A
-future multi-service Compose file can extend this verified-digest mechanism, but
-atomic cross-service release semantics require a reviewed schema version rather
-than optional fields added to version 1.
+### Rollback readiness before replacement
 
-The local Stage 1B mechanism is implementation-complete but not production-ready
-to execute until the owner configuration above is complete and a real protected
-Stage 1A run supplies the first GHCR manifest. Stage 1C is not implemented.
+Nothing is stopped until all of these hold. Any failure is a pre-replacement
+rejection: the running service is untouched and the reservation is released.
+
+1. The running production container matches the recorded known-good image ID,
+   reference and ownership.
+2. The known-good compatibility record equals the one computed for this
+   deployment (see compatibility controls below).
+3. The rollback image is available locally, or can be pulled by its exact
+   digest, and its configuration ID, digest and revision match the record.
+4. The candidate image is not the same image as the rollback target.
+
+The first legacy migration also requires the existing checks (ownership, running
+identity, non-root user, loopback binding, root and health) and requires the
+legacy container's environment to equal its image defaults overlaid with the
+current runtime file, which is what a rollback would give it. Variable names that
+differ are reported; values are never printed or stored. The legacy baseline is
+recorded only after every check passes.
+
+With no known-good release and no existing container, the run is a first
+install. Nothing is replaced and there is no rollback target, so a failure ends
+in `manual_recovery_required`.
+
+### Rollback image source
+
+Rollback uses the local image when its identity, digest and revision verify. The
+registry is contacted only when Docker reports that the exact digest reference is
+absent. A local identity mismatch or inspection error fails closed. No other
+image or tag is ever substituted. The legacy backup tag is never pulled. The
+deployment tool has no image-prune operation.
+
+## Release-state transitions and rollback triggers
+
+Every reservation transition is written as a separate atomic, fsync-backed
+record under `history/<deployment-id>/transitions/` before the mutable
+reservation advances. Deployment IDs are single-use because any pre-existing
+history directory is rejected.
+
+The normal sequence is:
+
+`preparing -> replacement_started -> external_verification -> finalization_in_progress -> released`
+
+A failure after replacement follows:
+
+`replacement_started/external_verification/finalization_in_progress -> rollback_pending -> rollback_in_progress -> rollback_external_verification -> rollback_finalization_in_progress -> released`
+
+Three durable records decide the result. Everything else is derived from them
+and rewritten safely after an interruption.
+
+| Decision | Commit point | After it |
+| --- | --- | --- |
+| Candidate promoted | `known-good.json` names this deployment and identity | Recovery only rolls forward: candidate, current, attempt, last outcome, release. A later `fail` call cannot roll it back and is noted as `failure_reported_after_commit`. |
+| Candidate failed | `candidate-outcome.json` exists | The candidate can never be promoted, even if the reservation still says `finalization_in_progress`. |
+| Rollback succeeded | `rollback.json` is `rollback_succeeded` | Recovery only completes the remaining records. It runs no Docker command and cannot report failure. |
+
+Automatic rollback triggers are candidate Compose startup failure, running image
+identity failure, host root/health readiness failure, public HTTPS failure,
+gateway/redirect/private-port enforcement failure, and finalization identity
+failure. Failures before `replacement_started` clear only that attempt's
+reservation and leave the old service untouched.
+
+Rollback stops/removes only a container whose Compose service/project ownership
+is expected. It tolerates an already-stopped or missing candidate. It renders
+and validates the production Compose configuration, starts with `--no-build`,
+then verifies exact image ID, digest/revision where applicable, ownership,
+non-root user, loopback binding, root and health.
+
+### Host recovery and external verification
+
+`rollback.json` and `last-outcome.json` record these separately:
+
+| Field | Values |
+| --- | --- |
+| `host_recovery` | `pending`, `succeeded`, `failed` |
+| `external_recovery_verification` | `not_started`, `pending`, `passed`, `failed` (a public check failed), `unconfirmed` (finalization, cancellation or interruption) |
+
+Only `rollback_succeeded` means externally verified recovery. The workflow
+verifies the restored service only when the host answers
+`rollback_host_verified_pending_external_checks`. If that verification or the
+rollback finalization fails, the workflow calls `fail` again so the host records
+`rollback_failed`. Missing targets, incompatible configuration, image failures,
+invalid runtime configuration and failed readiness also end in manual recovery.
+In every such case the reservation is retained, known-good is not overwritten
+and the candidate's own failure record is left unchanged. The workflow summary
+shows one recovery status; the host state is authoritative if the workflow was
+cut off.
+
+## Interrupted deployment recovery
+
+The durable reservation survives SSH loss, process termination and runner
+cancellation. A new deployment cannot pass it, and the OS lock prevents a
+concurrent deploy or recovery process. Do not delete `reservation.json`.
+
+From the original transferred release bundle, provide the same read-only GHCR
+credentials on standard input and run:
+
+```sh
+sh .document-storage-m2/releases/<deployment-id>/scripts/run_digest_deployment.sh \
+  recover .document-storage-m2/releases/<deployment-id> \
+  ghcr.io/<owner>/<repository> <deployment-id>
+```
+
+Recovery binds the manifest, candidate and attempt to the same deployment ID and
+identity. It completes a committed promotion or rollback first. A partly
+recorded rollback failure is completed as manual recovery without retrying.
+A pre-replacement interruption is recorded without rollback. Other states resume
+with the preserved rollback target. Running `recover` again once the reservation
+reads `manual_recovery_required` is a deliberate operator retry, after the cause
+has been fixed. Repeating `recover`, `finalize` or `fail` after a terminal
+promotion or rollback returns the same result.
+
+After host recovery returns `rollback_host_verified_pending_external_checks`,
+the operator must run the public HTTPS/gateway/private-port checks and call
+`finalize` from the same bundle. If those checks fail, call `fail` with the
+matching `--failure-kind`, keep the reservation and escalate. GitHub
+cancellation handlers are useful best-effort recorders, not a guarantee.
+
+## Rollback compatibility controls and limitations
+
+The known-good record carries a non-secret compatibility record: production
+Compose hash and contract, runtime variable names, a keyed HMAC-SHA256
+fingerprint of the runtime file's non-comment lines and of every file it
+references under `/app/secrets`, provider selections, paths, project, service,
+container, port, platform, service set and empty database fields. Unchanged
+variable names alone are not accepted as evidence. Both replacement and rollback
+require an exact match.
+
+Limitations:
+
+- **No re-baseline operation exists.** Any change to a runtime value (including a
+  credential rotation), a referenced secret file, or `compose.production.yaml`
+  blocks every later digest deployment until the known-good compatibility
+  evidence is re-established. This needs an owner decision before production use.
+- Matching configuration shows that the old image is given what it ran with. It
+  does not show that external providers still accept those credentials.
+- Host-environment interpolation inside the runtime file is not part of the
+  fingerprint. The legacy environment check compares plain parsed values, so
+  inline comments or interpolation in the runtime file cause a rejection.
+- Database schema-changing releases are out of scope. A non-null or missing
+  schema or migration field rejects the release; there is no migration or backup
+  reversal. The manifest cannot yet declare a schema change, so such a release
+  must not be published through this path until integration adds that field and a
+  backward-compatibility policy.
+- Multiple services need a versioned manifest/compatibility schema and
+  per-service evidence. Agent credentials need separate least-privilege mounts.
+  Application authentication needs the gateway changes described above.
+- An interruption between creating the reservation and writing `candidate.json`
+  predates replacement but is not resolved by `recover`; it needs manual
+  inspection.
+- State is local to one host and is not signed. Write-once records protect
+  against the tool's own mistakes, not against a privileged host user.
+
+The operational Milestone 1 and digest workflows share an Actions concurrency
+group, but operators must also avoid running the legacy mechanism manually while
+a digest reservation exists. The unchanged legacy workflow does not understand
+Stage 1C state and could otherwise bypass it. Retiring that workflow is a later,
+explicit production decision.
+
+## Stage 1C controlled recovery evidence
+
+`python scripts/demo_rollback.py --confirm-local-demo` used two distinct existing
+`linux/amd64` application images, a loopback-only disposable registry, unique
+Compose projects/ports, synthetic runtime configuration and no provider or GHCR
+credentials. In both scenarios the registry was stopped and confirmed
+unreachable before rollback began. The machine-readable record is
+`docs/evidence/stage1c-local-recovery.json`.
+
+| Scenario | Actual result |
+| --- | --- |
+| Registry release A, failed release B | A `sha256:48e8c1...d00e` was established known-good; B `sha256:ba1e10...c4406` failed deterministically after replacement. With the registry stopped, A was restored from the verified local digest reference. Root/health passed. Host recovery took **5.106 s**. |
+| Legacy local release A, failed digest release B | The legacy container's identity and environment were verified and its image preserved under a backup tag; B failed deterministically; with the registry stopped the tag was revalidated and restored without a build. Root/health passed. Host recovery took **4.820 s**. |
+| Cleanup | No `docstore-*` demonstration containers, rollback tags or local-registry references remained. |
+
+These measurements are local observations, not an SLO and not evidence of an
+OCI or GHCR deployment. The demo calls `finalize` directly: public TLS/gateway
+verification was not exercised and remains the protected workflow's
+responsibility.
+
+Final Stage 1C.1 validation results:
+
+| Command/check | Actual result |
+| --- | --- |
+| Full regression in Linux with required Nginx (`REQUIRE_GATEWAY_TESTS=1`), non-root uid 10001, no network | `1128 passed, 1 skipped in 70.80s`. The skip is the Docker-daemon context test, run on the host below. |
+| Earlier run of the same suite | `3 failed, 1125 passed, 1 skipped`: three `test_nginx_gateway.py` cases reported `certificate is not yet valid`. The unchanged gateway file then passed 193/193 three times and the full rerun passed. A container clock step is the suspected, unproven cause. |
+| Rollback, interrupted-finalization, deployment and workflow tests in Linux | `201 passed in 81.11s`. |
+| Docker context behavior on the host daemon | `1 passed in 3.74s` with `REQUIRE_DOCKER_CONTEXT_TESTS=1`. |
+| Ruff and full mypy (Linux and Windows) | Ruff: `All checks passed!`; mypy: `Success: no issues found in 116 source files`. Linux mypy first failed on the `msvcrt` calls already present in Stage 1B; their type-ignores were added. |
+| actionlint 1.7.7 and ShellCheck 0.10.0 | All four workflows passed, including embedded ShellCheck; the deployment wrapper and Certbot hook passed. |
+| Windows deployment tests | Three older workflow cases fail on this Windows host because their fake `gh` script is written with CRLF; they failed before these changes and pass in Linux. |
+| `demo_digest_deployment.py` | Passed. Its default source image changed, because redeploying the rollback target's own image is now rejected. |
+| Registry/OCI activity | No GHCR publication, OCI connection or production deployment occurred. |
+
+Stage 1C is implementation-complete locally. Production use remains blocked on
+the Stage 1A publication, the repository-owner/environment configuration listed
+above, and the re-baseline decision. Stage 1D can add multi-service and database
+compatibility evidence; Stage 1E can add signing/attestation and operational
+policy.
