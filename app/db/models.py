@@ -148,3 +148,37 @@ class AuditEvent(Base):
     outcome: Mapped[str] = mapped_column(String(32))
     request_id: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentRun(Base):
+    """
+        One conversation with the agent service (contract C2), kept so a
+        follow-up message, a restart or another agent process continues the
+        same run. Owned by the agent service, which never reads the auth or
+        credential tables.
+
+        user_id is the id the execution API returned for the caller's token.
+        It has no foreign key: a user can talk to the agent before their first
+        workflow creates their users row.
+    """
+
+    __tablename__ = "agent_runs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("run"))
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(32))
+    stop_reason: Mapped[str] = mapped_column(String(32))
+    # The conversation, including tool results, so the next message has context.
+    messages: Mapped[list[Any]] = mapped_column(JSON)
+    # Tool name, argument hash, outcome and latency per call. No contents.
+    trace: Mapped[list[Any]] = mapped_column(JSON)
+    proposal_id: Mapped[str | None] = mapped_column(String(64))
+    workflow_ids: Mapped[list[Any]] = mapped_column(JSON)
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str] = mapped_column(String(128))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    tool_version: Mapped[str] = mapped_column(String(32))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

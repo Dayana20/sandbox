@@ -1,0 +1,208 @@
+"""
+    The agent loop: the model picks a tool, we check the call, run it through
+    the execution API, and give the result back, until the model answers or
+    a limit is reached.
+
+    The loop decides the run's status from what the API returned, not from
+    what the model says. A run is awaiting_approval only if the API created
+    a proposal, and nothing is ever reported as saved: saving happens only
+    after the user approves, outside the agent.
+"""
+
+import hashlib
+import json
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from services.agent.api_client import ExecutionApi
+from services.agent.model import Model, ModelError
+from services.agent.prompt import PROMPT_VERSION, system_prompt
+from services.agent.tools import TOOLS, ToolInput, parse_arguments
+
+logger = logging.getLogger(__name__)
+
+TOOL_VERSION = "2026-11-30.1"
+
+# Run statuses (contract C2).
+COMPLETED = "completed"
+AWAITING_CLARIFICATION = "awaiting_clarification"
+AWAITING_APPROVAL = "awaiting_approval"
+FAILED = "failed"
+STOPPED = "stopped"
+
+
+@dataclass(frozen=True)
+class RunLimits:
+    max_steps: int = 6
+    max_seconds: int = 60
+    max_total_tokens: int = 30000
+
+
+@dataclass
+class TraceEntry:
+    """One tool call, as recorded. Never the arguments or results themselves."""
+
+    step: int
+    tool: str
+    # A short hash of the arguments, so two runs can be compared without
+    # storing what the user asked about.
+    arguments_digest: str
+    outcome: str
+    error_code: str | None
+    latency_ms: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return self.__dict__.copy()
+
+
+@dataclass
+class AgentResult:
+    status: str
+    stop_reason: str
+    answer: str
+    messages: list[dict[str, Any]]
+    trace: list[TraceEntry] = field(default_factory=list)
+    proposal_id: str | None = None
+    workflow_ids: list[str] = field(default_factory=list)
+    question: str | None = None
+    steps: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    model: str = ""
+    prompt_version: str = PROMPT_VERSION
+    tool_version: str = TOOL_VERSION
+
+
+def _digest(arguments: Any) -> str:
+    raw = json.dumps(arguments, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def run_agent(
+    model: Model,
+    api: ExecutionApi,
+    user_message: str,
+    run_id: str,
+    history: list[dict[str, Any]] | None = None,
+    limits: RunLimits = RunLimits(),
+    today: date | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    first_call_number: int = 0,
+) -> AgentResult:
+    """
+        Run the loop for one user message.
+
+        history is the conversation so far (for a follow-up message on the
+        same run). run_id and the call number make each tool call's
+        idempotency key, so a retried run never starts a second workflow for
+        the same call.
+    """
+    messages = list(history or [])
+    messages.append({"role": "user", "content": user_message})
+    system = system_prompt(today or date.today())
+    tools = list(TOOLS.values())
+    result = AgentResult(status=STOPPED, stop_reason="max_steps", answer="", messages=messages, model=model.name)
+
+    deadline = clock() + limits.max_seconds
+    call_number = first_call_number
+
+    for step in range(1, limits.max_steps + 1):
+        result.steps = step
+        if clock() > deadline:
+            result.stop_reason = "time_limit"
+            break
+        if result.input_tokens + result.output_tokens > limits.max_total_tokens:
+            result.stop_reason = "token_limit"
+            break
+
+        try:
+            turn = model.next_turn(system, messages, tools)
+        except ModelError as exc:
+            result.status, result.stop_reason = FAILED, "model_error"
+            result.answer = f"The language model could not be reached ({exc}). Nothing was changed."
+            return _finish(result)
+
+        result.input_tokens += turn.input_tokens
+        result.output_tokens += turn.output_tokens
+        messages.append({"role": "assistant", "text": turn.text, "tool_calls": [c.as_dict() for c in turn.tool_calls]})
+
+        if not turn.tool_calls:
+            result.status = AWAITING_APPROVAL if result.proposal_id else COMPLETED
+            result.stop_reason = "answered"
+            result.answer = turn.text or ""
+            return _finish(result)
+
+        stop: str | None = None
+        for call in turn.tool_calls:
+            started = clock()
+            tool = TOOLS.get(call.name)
+            outcome_label, error_code, content, is_error = "ok", None, "", False
+
+            if tool is None:
+                # Includes any attempt to call something like "approve".
+                outcome_label, error_code, is_error = "rejected", "unknown_tool", True
+                content = json.dumps({"error": {"code": "unknown_tool",
+                                                "message": f"There is no tool named {call.name!r}. "
+                                                           f"Available: {', '.join(TOOLS)}"}})
+            else:
+                parsed: ToolInput | str = parse_arguments(tool, call.arguments)
+                if isinstance(parsed, str):
+                    outcome_label, error_code, is_error = "rejected", "invalid_arguments", True
+                    content = json.dumps({"error": {"code": "invalid_arguments", "message": parsed}})
+                else:
+                    call_number += 1
+                    outcome = tool.run(api, parsed, f"agent:{run_id}:{call_number}")
+                    content, is_error = outcome.content, not outcome.ok
+                    outcome_label = "ok" if outcome.ok else "error"
+                    error_code = outcome.error_code
+                    if outcome.workflow_id:
+                        result.workflow_ids.append(outcome.workflow_id)
+                    if outcome.proposal_id and tool.side_effects == "creates_proposal":
+                        result.proposal_id = outcome.proposal_id
+                    if outcome.question:
+                        result.question = outcome.question
+                        stop = "clarification"
+                    if outcome.fatal:
+                        stop = "unauthenticated"
+
+            result.trace.append(TraceEntry(
+                step=step, tool=call.name, arguments_digest=_digest(call.arguments),
+                outcome=outcome_label, error_code=error_code,
+                latency_ms=int((clock() - started) * 1000),
+            ))
+            messages.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
+                             "content": content, "is_error": is_error})
+
+        if stop == "clarification":
+            result.status, result.stop_reason = AWAITING_CLARIFICATION, "clarification"
+            result.answer = result.question or ""
+            return _finish(result)
+        if stop == "unauthenticated":
+            result.status, result.stop_reason = FAILED, "unauthenticated"
+            result.answer = "Your sign-in is no longer valid. Sign in again and retry. Nothing was changed."
+            return _finish(result)
+
+    # A limit stopped the run before the model answered.
+    result.status = AWAITING_APPROVAL if result.proposal_id else STOPPED
+    result.answer = f"I stopped before finishing ({result.stop_reason.replace('_', ' ')})."
+    return _finish(result)
+
+
+def _finish(result: AgentResult) -> AgentResult:
+    # The proposal line comes from the API's answer, not the model's text, so
+    # the user always sees it even if the model forgot to mention it.
+    if result.proposal_id:
+        result.answer = (
+            f"{result.answer}\n\nProposal {result.proposal_id} is waiting for your approval. "
+            "Nothing has been saved yet."
+        ).strip()
+    logger.info(
+        "agent_run status=%s stop=%s steps=%s tools=%s tokens=%s",
+        result.status, result.stop_reason, result.steps, len(result.trace),
+        result.input_tokens + result.output_tokens,
+    )
+    return result

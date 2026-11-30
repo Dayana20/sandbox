@@ -1,0 +1,35 @@
+"""The evaluation runner's helpers. The live runs themselves need a real model and are run by hand."""
+
+import json
+from datetime import date
+
+from services.agent.evals.run_evals import CASES, fridays, summary
+
+
+def test_friday_resolution():
+    assert fridays(date(2026, 11, 30)) == {"2026-12-04"}  # Monday
+    assert fridays(date(2026, 12, 4)) == {"2026-12-04", "2026-12-11"}  # said on a Friday
+
+
+def test_every_case_has_messages_and_expectations():
+    cases = json.loads(CASES.read_text())["cases"]
+    ids = {c["id"] for c in cases}
+    assert {"S1-prepare", "S2-readiness", "ADV-injection"} <= ids
+    for case in cases:
+        assert case["messages"]
+        assert case["expect"]["tool"] and case["expect"]["status"]
+
+
+def test_summary_table():
+    attempts = [
+        {"case": "S2-readiness", "passed": True, "seconds": 3.0, "input_tokens": 900, "output_tokens": 80,
+         "cost_usd": 0.001, "failures": []},
+        {"case": "S2-readiness", "passed": False, "seconds": 5.0, "input_tokens": 1100, "output_tokens": 120,
+         "cost_usd": 0.002, "failures": ["did not call review_readiness"]},
+    ]
+    meta = {"label": "baseline", "commit": "abc1234", "date": "2026-11-30T20:00:00+00:00", "model": "m",
+            "model_provider": "anthropic", "prompt_version": "p", "tool_version": "t", "limits": {}}
+
+    text = summary(meta, attempts)
+
+    assert "| S2-readiness | 1/2 | 5.0 | 1000/100 | 0.003 | did not call review_readiness |" in text
