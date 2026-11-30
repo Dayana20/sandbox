@@ -15,7 +15,14 @@ from typing import Any
 from app.observability import catalog, events
 
 from services.agent.api_client import ApiError, ExecutionApi
-from services.agent.loop import AWAITING_CLARIFICATION, AgentResult, RunLimits, run_agent
+from services.agent.loop import (
+    AWAITING_APPROVAL,
+    AWAITING_CLARIFICATION,
+    CANCELLED,
+    AgentResult,
+    RunLimits,
+    run_agent,
+)
 from services.agent.model import Model
 from services.agent.store import RunStore, StoredRun
 
@@ -26,6 +33,17 @@ class RunNotFound(Exception):
 
 class RunNotOpen(Exception):
     """A follow-up message for a run that is not waiting for the user."""
+
+
+class RunFinished(Exception):
+    """A cancel for a run that has already ended."""
+
+    def __init__(self, status: str):
+        super().__init__(status)
+        self.status = status
+
+
+RUNNING = "running"
 
 
 def view(run: StoredRun, answer: str | None = None, proposal_status: str | None = None) -> dict[str, Any]:
@@ -54,6 +72,7 @@ def view(run: StoredRun, answer: str | None = None, proposal_status: str | None 
         "model": run.model,
         "prompt_version": run.prompt_version,
         "tool_version": run.tool_version,
+        "cancel_requested": run.cancel_requested,
     }
 
 
@@ -133,14 +152,18 @@ def start_run(
         events.emit("agent", "run_retry_returned_existing", run_id=run_id)
         return view(existing), False
     run = StoredRun(
-        id=run_id, user_id=user_id, status="running", stop_reason="", messages=[], trace=[],
+        id=run_id, user_id=user_id, status=RUNNING, stop_reason="", messages=[], trace=[],
         proposal_id=None, workflow_ids=[], tool_calls=0, model=model.name,
         prompt_version="", tool_version="", input_tokens=0, output_tokens=0,
     )
+    # Saved before any work, so the run can be read and cancelled while it works.
+    store.save(run)
     started = time.monotonic()
     catalog.AGENT_RUNS_STARTED.inc(entrypoint="new")
     events.emit("agent", "run_started", run_id=run.id, entrypoint="new", model=model.name)
-    result = run_agent(model, api, message, run.id, limits=limits)
+    result = run_agent(model, api, message, run.id, limits=limits,
+                       cancelled=lambda: store.cancel_requested(run.id))
+    _withdraw_if_cancelled(api, result)
     _save(store, run, result, 0)
     _record(run.id, "new", result, started)
     return view(run, result.answer), True
@@ -157,14 +180,63 @@ def continue_run(
     # run is not silently reopened; the client starts a new one.
     if run.status != AWAITING_CLARIFICATION:
         raise RunNotOpen(run_id)
+    run.status = RUNNING
+    store.save(run)
     started = time.monotonic()
     catalog.AGENT_RUNS_STARTED.inc(entrypoint="follow_up")
     events.emit("agent", "run_started", run_id=run.id, entrypoint="follow_up", model=model.name)
     result = run_agent(model, api, message, run.id, history=run.messages, limits=limits,
-                       first_call_number=run.tool_calls)
+                       first_call_number=run.tool_calls, cancelled=lambda: store.cancel_requested(run.id))
+    _withdraw_if_cancelled(api, result)
     _save(store, run, result, run.tool_calls)
     _record(run.id, "follow_up", result, started)
     return view(run, result.answer)
+
+
+def _withdraw_if_cancelled(api: ExecutionApi, result: AgentResult) -> None:
+    """
+        A proposal made before the cancel is withdrawn (its workflow is
+        cancelled in the API), so it cannot be approved later by mistake. If
+        the user already decided it, that decision stands and is reported.
+    """
+    if result.status != CANCELLED or not result.proposal_id:
+        return
+    try:
+        workflow_id = str(api.get_proposal(result.proposal_id).get("workflow_id"))
+        api.cancel_workflow(workflow_id)
+        line = f"Proposal {result.proposal_id} was withdrawn. Nothing was saved."
+    except ApiError as exc:
+        line = f"Proposal {result.proposal_id} could not be withdrawn ({exc.code}); check it before approving anything."
+    result.answer = f"{result.answer}\n\n{line}"
+
+
+def cancel_run(store: RunStore, api: ExecutionApi, run_id: str) -> dict[str, Any]:
+    """
+        Cancel a run. A run that is working stops before its next model or
+        tool call; one waiting for the user's answer ends now. A run that has
+        already ended cannot be cancelled: a waiting proposal is rejected in
+        the CLI or Slack instead.
+    """
+    user_id = api.whoami()
+    run = store.get(run_id, user_id)
+    if run is None:
+        raise RunNotFound(run_id)
+    if run.status == CANCELLED:
+        return view(run)
+    if run.status == AWAITING_CLARIFICATION:
+        run.status, run.stop_reason, run.cancel_requested = CANCELLED, "cancelled", True
+        run.messages = run.messages + [{"role": "assistant", "tool_calls": [],
+                                        "text": "Cancelled. Nothing else will run."}]
+        store.save(run)
+        catalog.AGENT_RUNS_FINISHED.inc(outcome=CANCELLED, stop_reason="cancelled")
+        events.emit("agent", "run_cancelled", run_id=run.id, outcome=CANCELLED)
+        return view(run)
+    if run.status != RUNNING:
+        raise RunFinished(run.status)
+    store.request_cancel(run.id, user_id)
+    events.emit("agent", "run_cancel_requested", run_id=run.id)
+    run.cancel_requested = True
+    return view(run, "Cancel requested. The run stops before its next step; read the run for what had already happened.")
 
 
 def get_run(store: RunStore, api: ExecutionApi, run_id: str) -> dict[str, Any]:
@@ -181,4 +253,5 @@ def get_run(store: RunStore, api: ExecutionApi, run_id: str) -> dict[str, Any]:
     return view(run, proposal_status=status)
 
 
-__all__ = ["ApiError", "RunNotFound", "RunNotOpen", "continue_run", "get_run", "start_run", "view"]
+__all__ = ["AWAITING_APPROVAL", "ApiError", "RunFinished", "RunNotFound", "RunNotOpen", "cancel_run", "continue_run",
+           "get_run", "start_run", "view"]

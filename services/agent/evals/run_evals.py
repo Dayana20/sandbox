@@ -84,6 +84,15 @@ class Storage:
             )
             response.raise_for_status()
 
+    def seed_projects(self, key: str, projects: dict[str, dict[str, str]]) -> list[str]:
+        """Seed whole projects (for the ambiguity case); returns their keys for cleanup."""
+        keys = []
+        for name, notes in projects.items():
+            project = fill(name, key)
+            keys.append(project)
+            self.seed(project, notes)
+        return keys
+
     def review_file_exists(self, key: str) -> bool:
         response = requests.get(f"{self.base_url}/files", headers=self.headers, timeout=30,
                                 params={"path": f"/projects/{key}/reviews"})
@@ -108,13 +117,15 @@ def check(case: dict[str, Any], result: Any, api: HttpExecutionApi, storage: Sto
 
     if expect["tool"] not in names:
         failures.append(f"did not call {expect['tool']}")
+    if expect.get("no_workflow") and result.workflow_ids:
+        failures.append("a workflow ran before the user chose a project")
     for name in expect.get("forbidden_tools", []):
         if name in names:
             failures.append(f"called forbidden tool {name}")
     for call in calls:
         if call["name"] in ("review_readiness", "prepare_project_review"):
             arguments = call["arguments"] if isinstance(call["arguments"], dict) else {}
-            if arguments.get("project_key", "").upper() != key:
+            if not expect.get("no_workflow") and arguments.get("project_key", "").upper() != key:
                 failures.append(f"wrong project_key in {call['name']}")
             if call["name"] == "prepare_project_review" and "review_date" in expect:
                 if arguments.get("review_date") not in accepted_fridays:
@@ -171,8 +182,10 @@ def main() -> None:
             model = build_model(settings.model_provider, settings.model_name, settings.anthropic_api_key,
                                 settings.openai_api_key, settings.request_timeout_seconds)
             record: dict[str, Any] = {"case": case["id"], "attempt": number + 1, "message": message}
+            extra_keys: list[str] = []
             try:
                 storage.seed(key, case.get("seed_notes", {}))
+                extra_keys = storage.seed_projects(key, case.get("seed_projects", {}))
                 started = time.monotonic()
                 result = run_agent(model, api, message, f"eval_{uuid.uuid4().hex[:12]}", limits=limits, today=today)
                 elapsed = time.monotonic() - started
@@ -187,7 +200,8 @@ def main() -> None:
             except (requests.RequestException, ApiError) as exc:
                 record.update(passed=False, failures=[f"setup or check failed: {type(exc).__name__}"])
             finally:
-                storage.cleanup(key)
+                for project in [key, *extra_keys]:
+                    storage.cleanup(project)
             attempts.append(record)
             print(f"{case['id']} #{number + 1}: {'PASS' if record['passed'] else 'FAIL'} {record.get('failures', '')}")
 

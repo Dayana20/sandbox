@@ -29,6 +29,8 @@ class StoredRun:
     tool_version: str
     input_tokens: int
     output_tokens: int
+    # Set by a cancel request while the run is working; the loop checks it.
+    cancel_requested: bool = False
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -37,6 +39,10 @@ class RunStore(Protocol):
     def get(self, run_id: str, user_id: str) -> StoredRun | None: ...
 
     def save(self, run: StoredRun) -> None: ...
+
+    def request_cancel(self, run_id: str, user_id: str) -> bool: ...
+
+    def cancel_requested(self, run_id: str) -> bool: ...
 
 
 class InMemoryRunStore:
@@ -53,7 +59,22 @@ class InMemoryRunStore:
 
     def save(self, run: StoredRun) -> None:
         run.updated_at = datetime.now(timezone.utc)
+        existing = self.runs.get(run.id)
+        # A cancel that arrived while the run was working is never lost.
+        if existing is not None and existing.cancel_requested:
+            run.cancel_requested = True
         self.runs[run.id] = copy.deepcopy(run)
+
+    def request_cancel(self, run_id: str, user_id: str) -> bool:
+        run = self.runs.get(run_id)
+        if run is None or run.user_id != user_id:
+            return False
+        run.cancel_requested = True
+        return True
+
+    def cancel_requested(self, run_id: str) -> bool:
+        run = self.runs.get(run_id)
+        return bool(run and run.cancel_requested)
 
 
 class SqlRunStore:
@@ -75,6 +96,7 @@ class SqlRunStore:
                 workflow_ids=list(row.workflow_ids), tool_calls=row.tool_calls, model=row.model,
                 prompt_version=row.prompt_version, tool_version=row.tool_version,
                 input_tokens=row.input_tokens, output_tokens=row.output_tokens,
+                cancel_requested=row.cancel_requested,
                 created_at=row.created_at, updated_at=row.updated_at,
             )
 
@@ -98,4 +120,26 @@ class SqlRunStore:
             row.tool_version = run.tool_version
             row.input_tokens = run.input_tokens
             row.output_tokens = run.output_tokens
+            # Never clears a cancel that another request set meanwhile.
+            row.cancel_requested = bool(row.cancel_requested) or run.cancel_requested
             session.commit()
+
+    def request_cancel(self, run_id: str, user_id: str) -> bool:
+        from sqlalchemy import update
+
+        from app.db.models import AgentRun
+
+        with self.sessionmaker() as session:
+            changed = session.execute(
+                update(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user_id)
+                .values(cancel_requested=True)
+            ).rowcount
+            session.commit()
+            return bool(changed)
+
+    def cancel_requested(self, run_id: str) -> bool:
+        from app.db.models import AgentRun
+
+        with self.sessionmaker() as session:
+            row = session.get(AgentRun, run_id)
+            return bool(row and row.cancel_requested)

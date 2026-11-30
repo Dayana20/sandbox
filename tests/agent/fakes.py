@@ -57,6 +57,7 @@ class FakeApi:
         self.whoami_error = whoami_error
         self.calls: list[tuple[str, Any]] = []
         self.proposal_status = "awaiting_approval"
+        self.projects = ["ATLAS", "ORION-API", "ORION-WEB", "ZEUS"]
 
     def whoami(self) -> str:
         if self.whoami_error:
@@ -80,3 +81,16 @@ class FakeApi:
         if self.error:
             raise self.error
         return {**PROPOSAL, "status": self.proposal_status}
+
+    def list_projects(self) -> list[str]:
+        self.calls.append(("list_projects", None))
+        if self.error:
+            raise self.error
+        return list(self.projects)
+
+    def cancel_workflow(self, workflow_id: str) -> dict[str, Any]:
+        self.calls.append(("cancel_workflow", workflow_id))
+        if self.proposal_status != "awaiting_approval":
+            raise ApiError(409, "conflict", f"Workflow is {self.proposal_status} and can no longer be cancelled")
+        self.proposal_status = "cancelled"
+        return {"workflow_id": workflow_id, "status": "cancelled"}
