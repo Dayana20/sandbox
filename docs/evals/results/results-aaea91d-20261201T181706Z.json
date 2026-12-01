@@ -1,0 +1,38 @@
+{
+  "meta": {
+    "label": "smoke",
+    "commit": "aaea91d",
+    "date": "2026-12-01T18:17:06+00:00",
+    "model_provider": "openai",
+    "model": "gpt-6-luna",
+    "prompt_version": "2026-12-01.1",
+    "tool_version": "2026-12-01.1",
+    "limits": {
+      "max_steps": 6,
+      "max_seconds": 60,
+      "max_total_tokens": 30000
+    },
+    "attempts_per_case": 1
+  },
+  "attempts": [
+    {
+      "case": "S2-readiness",
+      "attempt": 1,
+      "message": "What is missing for my EV7NKWG6 project review?",
+      "passed": false,
+      "failures": [
+        "did not call review_readiness",
+        "status failed, expected completed"
+      ],
+      "status": "failed",
+      "stop_reason": "model_error",
+      "tools": [],
+      "steps": 1,
+      "seconds": 0.67,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "answer": "The language model could not be reached (model returned HTTP 400 (type=invalid_request_error, param=reasoning_effort)). Nothing was changed."
+    }
+  ]
+}

@@ -163,3 +163,101 @@ def test_a_user_cancels_a_working_run_by_its_client_request_id():
     assert http.post(f"/v1/agent/runs/{body['run_id']}/cancel", headers=ALICE).status_code == 200
     done = http.post("/v1/agent/runs", json={"message": "hi"}, headers=ALICE).json()
     assert http.post(f"/v1/agent/runs/{done['run_id']}/cancel", headers=ALICE).status_code == 409
+
+
+def cookie_client():
+    apis: list[FakeApi] = []
+
+    def api_factory(authorization):
+        api = FakeApi(user=authorization.removeprefix("Bearer dev:"))
+        apis.append(api)
+        return api
+
+    def session_api_factory(credential):
+        # The session cookie "sess-<name>" belongs to <name>.
+        api = FakeApi(user=credential.session_cookie.removeprefix("sess-"))
+        apis.append(api)
+        return api
+
+    http = TestClient(create_app(settings(), store=InMemoryRunStore(), api_factory=api_factory,
+                                 session_api_factory=session_api_factory, model_factory=script))
+    return http, apis
+
+
+def test_a_browser_post_without_the_csrf_token_is_refused_before_any_work():
+    http, apis = cookie_client()
+    http.cookies.set("local_slack_session", "sess-alice")
+
+    refused = http.post("/v1/agent/runs", json={"message": "Atlas?"})
+    wrong = http.post("/v1/agent/runs", json={"message": "Atlas?"}, headers={"X-CSRF-Token": "csrf-bob"})
+
+    assert refused.status_code == wrong.status_code == 403
+    assert refused.json()["error"]["code"] == "csrf_failed"
+    assert not [name for api in apis for name, _ in api.calls if name != "csrf_token"]
+
+
+def test_a_browser_post_with_the_token_runs_as_the_cookies_user():
+    http, apis = cookie_client()
+    http.cookies.set("local_slack_session", "sess-alice")
+
+    created = http.post("/v1/agent/runs", json={"message": "Atlas?"}, headers={"X-CSRF-Token": "csrf-alice"})
+    assert created.status_code == 201
+    run_id = created.json()["run_id"]
+
+    # Reading needs no CSRF token; another user's cookie sees nothing.
+    assert http.get(f"/v1/agent/runs/{run_id}").status_code == 200
+    http.cookies.set("local_slack_session", "sess-bob")
+    assert http.get(f"/v1/agent/runs/{run_id}").status_code == 404
+
+
+def test_an_api_factory_that_takes_the_authorization_string_still_works():
+    # Callers that pass their own api_factory (the CLI's test stack) give it
+    # the Authorization string, as before the cookie support was added.
+    received = []
+
+    def api_factory(authorization):
+        assert isinstance(authorization, str)
+        received.append(authorization)
+        return FakeApi(user="alice")
+
+    http = TestClient(create_app(settings(), store=InMemoryRunStore(), api_factory=api_factory, model_factory=script))
+    assert http.post("/v1/agent/runs", json={"message": "Atlas?"}, headers=ALICE).status_code == 201
+    assert received and received[0] == "Bearer dev:alice"
+
+
+def test_a_retry_of_an_accepted_run_is_not_refused_when_the_agent_is_saturated(tmp_path, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_model():
+        def wait(messages):
+            entered.set()
+            release.wait(timeout=10)
+            return ModelTurn(text="done")
+        return FakeModel([wait])
+
+    http = make(limit=1, model_factory=slow_model)
+    results = {}
+    thread = threading.Thread(target=lambda: results.update(first=http.post(
+        "/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"}, headers=ALICE)))
+    thread.start()
+    assert entered.wait(timeout=10)
+
+    # The only slot is busy: a retry of job-1 gets its run back, a new request gets 429.
+    retry = http.post("/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"}, headers=ALICE)
+    new = http.post("/v1/agent/runs", json={"message": "two", "client_request_id": "job-2"}, headers=ALICE)
+    assert retry.status_code == 200 and retry.json()["status"] == "running"
+    assert new.status_code == 429
+
+    # While paused, the retry is still answered; new work is refused.
+    flag = tmp_path / "agent.paused"
+    monkeypatch.setenv("AGENT_PAUSE_FILE", str(flag))
+    flag.touch()
+    assert http.post("/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"},
+                     headers=ALICE).status_code == 200
+    flag.unlink()
+
+    release.set()
+    thread.join(timeout=10)
+    assert results["first"].status_code == 201
+    done = http.post("/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"}, headers=ALICE)
+    assert done.status_code == 200 and done.json()["status"] == "completed"

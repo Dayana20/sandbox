@@ -52,7 +52,9 @@ def test_the_same_client_request_id_returns_the_same_run_without_running_again()
 
     assert (created_first, created_second) == (True, False)
     assert first["run_id"] == second["run_id"]
-    assert len(api.calls) == 1
+    # One workflow only: the retry did not run the agent again.
+    assert [name for name, _ in api.calls].count("start_workflow") == 1
+    assert len(api.calls) == 2  # the project-key check and that one workflow
 
 
 def test_the_same_client_request_id_from_two_users_gives_two_runs():
