@@ -10,7 +10,7 @@
 | **Status** | In review (Milestone 2, due Dec 2, 2026) |
 | **Last updated** | Nov 30, 2026 |
 | **Plan this replaces** | The team's Nov 24 design proposal (v4). Section A7 records what changed and why |
-| **Detail documents** | Workflow API: [docs/WORKFLOW_API.md](docs/WORKFLOW_API.md). Agent: [docs/AGENT.md](docs/AGENT.md). Operations and SLOs: [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md). Contract capabilities: [docs/CONTRACT_INVENTORY.md](docs/CONTRACT_INVENTORY.md) (#60). Database and recovery: `docs/HW3-M2-DATABASE.md` (branch `shini/hw3-db-infra`, in review) |
+| **Detail documents** | Workflow API: [docs/WORKFLOW_API.md](docs/WORKFLOW_API.md). Agent: [docs/AGENT.md](docs/AGENT.md). Operations and SLOs: [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md). Contract capabilities: [docs/CONTRACT_INVENTORY.md](docs/CONTRACT_INVENTORY.md) (#60). Database and recovery: [docs/HW3-M2-DATABASE.md](docs/HW3-M2-DATABASE.md). Deployment: [docs/HW3-M2-RELEASE-ENGINEERING.md](docs/HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract). Client contracts: [docs/HW3-M2-API-CONTRACTS.md](docs/HW3-M2-API-CONTRACTS.md) |
 
 ## A1. What it does
 
@@ -79,7 +79,8 @@ Live run of steps 3–7 with a server crash in the middle: [docs/evidence/m2-app
 | --- | --- |
 | Approval rules and restart survival, live (7.4, 9.5) | [docs/evidence/m2-approval-safety.md](docs/evidence/m2-approval-safety.md), 11/11 checks; tests in `tests/test_v1_workflows.py` |
 | Three verticals, configuration swap, dependency failure (M1) | [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md) |
-| Backup and restore into a disposable database | `docs/evidence/phase3-db-recovery.json` on `shini/hw3-db-infra` (in review) |
+| Backup and restore into a disposable database | [docs/evidence/phase3-db-recovery.json](docs/evidence/phase3-db-recovery.json) |
+| Integrated stack built and run locally, releases and rollbacks (providers and model controlled) | [docs/HW3-M2-INTEGRATION.md](docs/HW3-M2-INTEGRATION.md), `tests/stack/` |
 | Agent tests and evaluations | `tests/agent/`, [docs/evals/README.md](docs/evals/README.md); real-model runs pending (Annie, needs the key) |
 | SLOs and load | [docs/SLO-RESULTS.md](docs/SLO-RESULTS.md), [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
 
@@ -91,18 +92,23 @@ Live run of steps 3–7 with a server crash in the middle: [docs/evidence/m2-app
 | Issues "for the project" | Open issues whose title mentions the project key | `Issue` has only `id` and `title` (mismatch 3) |
 | Endpoint names were proposals | `/v1/workflows`, `/v1/workflows/{id}/cancel`, `/v1/proposals/{id}`, `/v1/proposals/{id}/decision`, `/v1/whoami`; agent `/v1/agent/runs` | Fixed when implemented (#61, #62) |
 | Tables `sessions`, `provider_connections`, `oauth_transactions` | Not in the database; sign-in and connections are in memory | Dayana's #59 is a local prototype. **Pending** (Dayana): persistent, per-user connections |
-| One database role for services | `docstore_owner`, `docstore_app`, `docstore_agent` | Least privilege; the agent reaches only `agent_runs` (migration 0004, in review) |
+| One database role for services | `docstore_owner`, `docstore_app`, `docstore_agent` | Least privilege; the agent reaches only `agent_runs` (migration 0004) |
 | Per-user Trello credentials | One shared test Trello account | Team 4's package reads credentials only from the environment (mismatch 2); launch restriction |
 | Agent may "approve after confirmation" (implicit) | Agent has no approve tool | Approval is enforced by the API only |
 | Proposal statuses | Added `uncertain` and `partially_completed` | Needed for lost replies and multi-action proposals |
 
 ## A8. Open items
 
+Done in Stage 1F: the agent runs as its own service with the `docstore_agent`
+role (`compose.production.yaml`; the database is `compose.data.yaml`). Nothing is
+deployed.
+
 | Item | Owner | Blocks |
 | --- | --- | --- |
 | Persistent per-user provider connections and a complete sign-in that works through the agent | Dayana | Multi-user launch |
-| Nginx forwarding `Authorization` to the agent | Yashwanth, Dayana | Agent behind the gateway |
-| Agent service in `compose.yaml` with the `docstore_agent` URL | Yashwanth | Deployed agent |
+| Production sign-in (Slack sign-in is on `hw3-production-auth`, unmerged), and which credential clients send the agent ([options](docs/HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway-undecided-and-blocking)) | Dayana, with Annie, Laya, Yashwanth | Any user on the deployed product |
+| Gateway forwarding that credential (the `/agent/` route exists; `Authorization` is still removed) | Yashwanth | Agent behind the gateway |
+| Image publication, protected environments and workflow registration | Dayana (owner), Yashwanth | Deployment |
 | Real-model evaluations (5 runs per case) | Annie | Level 3 evidence |
 | CLI / Slack client | Laya | Level 2 |
 | Product brief, security self-review, launch decision | Whole team | Milestone 2 |

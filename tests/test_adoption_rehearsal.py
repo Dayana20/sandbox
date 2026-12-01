@@ -264,7 +264,7 @@ class Lab:
                     lab.api.requests.append((self.command, path))
                     self.reply(401, {"code": "NotAuthenticated", "message": "revoked"})
                 else:
-                    original.answer(self)
+                    original.answer(self)  # type: ignore[attr-defined]
 
             def reply(self, status: int, body: Any) -> None:
                 data = json.dumps(body).encode()

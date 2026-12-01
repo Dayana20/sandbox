@@ -41,6 +41,14 @@ B_SHA = "e" * 40
 B_IMAGE_ID = "sha256:" + "7" * 64
 B_DIGEST = "sha256:" + "f" * 64
 B_REFERENCE = REPOSITORY + "@" + B_DIGEST
+APP_DATABASE_URL = "postgresql+psycopg://docstore_app:synthetic-app-password@db:5432/docstore"
+AGENT_DATABASE_URL = "postgresql+psycopg://docstore_agent:synthetic-agent-password@db:5432/docstore"
+REVISIONS = ["0001", "0002", "0003", "0004", "0005", "0006"]
+RUNTIME_ENV = (
+    "DROPBOX_ACCESS_TOKEN=synthetic-not-real\nCALENDAR_IMPL=fake\nTRACKER_IMPL=fake\n"
+    f"DATABASE_URL={APP_DATABASE_URL}\n"
+)
+AGENT_ENV = f"DATABASE_URL={AGENT_DATABASE_URL}\nAGENT_MODEL_PROVIDER=fake\n"
 
 
 class FakeDockerRunner:
@@ -60,7 +68,14 @@ class FakeDockerRunner:
             "DROPBOX_ACCESS_TOKEN=synthetic-not-real",
             "CALENDAR_IMPL=fake",
             "TRACKER_IMPL=fake",
+            f"DATABASE_URL={APP_DATABASE_URL}",
         ]
+        # The agent container, absent until a release starts it.
+        self.agent_reference: str | None = None
+        self.agent_changes: dict[str, object] = {}
+        self.schema_state = "current"
+        self.schema_revisions = list(REVISIONS)
+        self.schema_unavailable = False
         self.backup_identity_mismatch = False
         self.rollback_error: str | None = None
         self.inspect_error: str | None = None
@@ -130,6 +145,28 @@ class FakeDockerRunner:
         value.update(self.running_changes)
         return value
 
+    def _agent(self) -> dict[str, object]:
+        reference = self.agent_reference
+        image_id, revision = (B_IMAGE_ID, B_SHA) if reference == B_REFERENCE else (IMAGE_ID, SHA)
+        value: dict[str, object] = {
+            "Id": f"agent-{image_id[-8:]}",
+            "Image": image_id,
+            "Config": {
+                "Image": reference,
+                "User": "10001:10001",
+                "Labels": {
+                    "com.docker.compose.project": "document-storage-production",
+                    "com.docker.compose.service": "agent",
+                    "com.docker.compose.oneoff": "False",
+                    "org.opencontainers.image.revision": revision,
+                },
+            },
+            "State": {"Running": True},
+            "NetworkSettings": {"Ports": {"8001/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18001"}]}},
+        }
+        value.update(self.agent_changes)
+        return value
+
     def _image(self, reference: str) -> dict[str, object]:
         legacy = reference == LEGACY_IMAGE_ID or reference.startswith(
             "document-storage-rollback:"
@@ -178,11 +215,25 @@ class FakeDockerRunner:
                 "target": "/app/secrets",
                 "read_only": True,
             }],
-            "mem_limit": 681574400,
+            "environment": {"ENV": "production", "AUTH_MODE": "session"},
+            "mem_limit": 536870912,
+            "pids_limit": 128,
+        }
+        agent: dict[str, object] = {
+            "image": REFERENCE,
+            "pull_policy": "never",
+            "container_name": "document-storage-agent",
+            "user": "10001:10001",
+            "ports": [{
+                "mode": "ingress", "target": 8001, "published": "18001",
+                "protocol": "tcp", "host_ip": "127.0.0.1",
+            }],
+            "environment": {"ENV": "production", "AUTH_MODE": "session"},
+            "mem_limit": 201326592,
             "pids_limit": 128,
         }
         service.update(self.rendered_changes)
-        return {"services": {"api": service}}
+        return {"services": {"api": service, "agent": agent}}
 
     def run(
         self,
@@ -248,13 +299,24 @@ class FakeDockerRunner:
             rendered = self._rendered()
             service = rendered["services"]["api"]  # type: ignore[index]
             service["image"] = self.compose_image  # type: ignore[index]
+            rendered["services"]["agent"]["image"] = self.compose_image  # type: ignore[index]
             service["volumes"][0]["source"] = next(  # type: ignore[index]
                 line.split("=", 1)[1]
                 for line in self.interpolation_contents.splitlines()
                 if line.startswith("DOCSTORE_SECRETS_DIR=")
             )
             return CommandResult(0, json.dumps(rendered), "")
+        if "compose" in command and "run" in command and "app.db.schema" in command:
+            if self.schema_unavailable:
+                return CommandResult(
+                    1, json.dumps({"head": self.schema_revisions[-1], "revisions": self.schema_revisions,
+                                   "error": "OperationalError"}), "")
+            return CommandResult(0, json.dumps({
+                "head": self.schema_revisions[-1], "revisions": self.schema_revisions,
+                "database": self.schema_revisions[-1], "state": self.schema_state,
+            }), "")
         if "compose" in command and "up" in command:
+            started = [name for name in command[command.index("up") + 1:] if not name.startswith("-")]
             if self.interrupt_next_rollback_up and (
                 self.compose_image == REFERENCE
                 or self.compose_image.startswith("document-storage-rollback:")
@@ -264,18 +326,28 @@ class FakeDockerRunner:
             if self.fail_next_up:
                 self.fail_next_up = False
                 raise DeploymentError("synthetic candidate startup failure")
-            self.container_kind = (
-                "legacy_restored"
-                if self.compose_image.startswith("document-storage-rollback:")
-                else "candidate"
-            )
-            self.running_image_reference = self.compose_image
+            if "api" in started:
+                self.container_kind = (
+                    "legacy_restored"
+                    if self.compose_image.startswith("document-storage-rollback:")
+                    else "candidate"
+                )
+                self.running_image_reference = self.compose_image
+            if "agent" in started:
+                self.agent_reference = self.compose_image
             return CommandResult(0, "started", "")
         if "container" in command and "stop" in command:
             return CommandResult(0, "", "")
         if "container" in command and "rm" in command:
-            self.container_kind = "absent"
+            if command[-1].startswith("agent-"):
+                self.agent_reference = None
+            else:
+                self.container_kind = "absent"
             return CommandResult(0, "", "")
+        if "container" in command and "inspect" in command and command[-1] == "document-storage-agent":
+            if self.agent_reference is None:
+                return CommandResult(1, "", f"Error response from daemon: No such container: {command[-1]}")
+            return CommandResult(0, json.dumps([self._agent()]), "")
         if "container" in command and "inspect" in command:
             if self.inspect_error:
                 result = CommandResult(1, "", self.inspect_error)
@@ -295,9 +367,12 @@ class FakeDockerRunner:
 @pytest.fixture
 def deployment(tmp_path: Path) -> DeploymentConfig:
     manifest, origin = write_evidence(tmp_path)
+    agent_env = tmp_path / "agent.env"
+    agent_env.write_text(AGENT_ENV, encoding="utf-8")
+    agent_env.chmod(0o600)
     runtime = tmp_path / "runtime.env"
     runtime.write_text(
-        "DROPBOX_ACCESS_TOKEN=synthetic-not-real\nCALENDAR_IMPL=fake\nTRACKER_IMPL=fake\n",
+        RUNTIME_ENV,
         encoding="utf-8",
     )
     runtime.chmod(0o600)
@@ -309,6 +384,8 @@ def deployment(tmp_path: Path) -> DeploymentConfig:
         manifest_path=manifest,
         origin_path=origin,
         compose_path=ROOT / "compose.production.yaml",
+        agent_env_path=agent_env,
+        agent_port=18001,
         runtime_env_path=runtime,
         secrets_dir=secrets,
         state_dir=state,
@@ -887,5 +964,5 @@ def test_production_compose_has_no_build_and_rejects_missing_image():
     assert '"127.0.0.1:${DOCSTORE_HOST_PORT:-8000}:8000"' in text
     assert "read_only: true" in text
     assert 'user: "10001:10001"' in text
-    assert "mem_limit: 650m" in text
+    assert "mem_limit: 512m" in text and "mem_limit: 192m" in text
     assert "pids_limit: 128" in text

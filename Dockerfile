@@ -42,8 +42,15 @@ COPY scripts/observability ./scripts/observability
 # Database migrations, run with: docker compose exec api alembic upgrade head
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations
+# The database scripts and the release checks call `alembic` by name. Packages
+# are installed with --target, which puts no command on PATH.
+RUN printf '%s\n' '#!/bin/sh' 'exec python -m alembic "$@"' > /usr/local/bin/alembic \
+    && chmod 0755 /usr/local/bin/alembic
 
 RUN useradd --system --uid 10001 appuser
+# The alert checker appends its history here by default
+# (docs/OBSERVABILITY.md). It lasts only as long as the container.
+RUN install -d -o appuser /app/docs/evidence/observability
 USER appuser
 
 EXPOSE 8000

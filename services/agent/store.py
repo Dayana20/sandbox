@@ -83,6 +83,15 @@ class SqlRunStore:
     def __init__(self, sessionmaker: Any):
         self.sessionmaker = sessionmaker
 
+    def ping(self) -> None:
+        """Fail unless this role can read its table (readiness)."""
+        from sqlalchemy import select
+
+        from app.db.models import AgentRun
+
+        with self.sessionmaker() as session:
+            session.execute(select(AgentRun.id).limit(1))
+
     def get(self, run_id: str, user_id: str) -> StoredRun | None:
         from app.db.models import AgentRun
 

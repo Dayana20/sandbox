@@ -1,4 +1,12 @@
-"""Deploy one verified API image by digest without rebuilding it."""
+"""Deploy one verified image by digest, as the API and agent, without rebuilding it.
+
+One release is two containers of the same image (compose.production.yaml): the
+execution API and the agent. They are replaced, verified and rolled back
+together. The database is a separate stack (compose.data.yaml) that this script
+only reads: a release is refused, before anything is replaced, unless the
+database is exactly at the schema revision the image expects. Migrations are a
+separate, earlier step (scripts/release_data.sh) and nothing here downgrades.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +24,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -126,6 +135,46 @@ class DeploymentConfig:
     registry_auth: tuple[str, str] | None = None
     allow_unknown_memory: bool = False
     docker_storage_path: Path | None = None
+    # The agent's own environment file: its database role and model key.
+    agent_env_path: Path | None = None
+    agent_service_name: str = "agent"
+    agent_container_name: str = "document-storage-agent"
+    agent_port: int = 8001
+
+
+@dataclass(frozen=True)
+class Service:
+    name: str
+    container_name: str
+    host_port: int
+    container_port: int
+    mem_limit_bytes: int
+
+
+# These must equal the limits in compose.production.yaml.
+API_MEMORY_BYTES = 512 * 1024 * 1024
+AGENT_MEMORY_BYTES = 192 * 1024 * 1024
+
+
+def api_service(config: DeploymentConfig) -> Service:
+    return Service(config.service_name, config.container_name, config.host_port, 8000, API_MEMORY_BYTES)
+
+
+def agent_service(config: DeploymentConfig) -> Service:
+    return Service(
+        config.agent_service_name, config.agent_container_name, config.agent_port, 8001, AGENT_MEMORY_BYTES
+    )
+
+
+def release_services(config: DeploymentConfig) -> tuple[Service, ...]:
+    return (api_service(config), agent_service(config))
+
+
+def target_services(config: DeploymentConfig, target: Mapping[str, Any]) -> tuple[Service, ...]:
+    """The Milestone 1 baseline is the API alone."""
+    if target.get("kind") == "legacy_compose_baseline":
+        return (api_service(config),)
+    return release_services(config)
 
 
 DEPLOYMENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -145,7 +194,25 @@ CREDENTIAL_KEYS = {
     "DROPBOX_APP_SECRET",
     "TRELLO_API_KEY",
     "TRELLO_TOKEN",
+    "TRELLO_APP_SECRET",
+    "DATABASE_URL",
+    "TOKEN_ENCRYPTION_KEY",
+    "SLACK_CLIENT_SECRET",
+    "SLACK_SESSION_SECRET",
+    "GOOGLE_CLIENT_SECRET",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
 }
+LOCAL_ONLY_FLAGS = (
+    "LOCAL_DROPBOX_OAUTH",
+    "LOCAL_SLACK_SIGN_IN",
+    "LOCAL_AUTH_DATABASE",
+    "LOCAL_USER_DROPBOX_OAUTH",
+    "LOCAL_USER_CALENDAR_OAUTH",
+    "LOCAL_USER_TRELLO_OAUTH",
+)
+# Never given to the agent: it calls the API as the user and no provider.
+PROVIDER_PREFIXES = ("DROPBOX_", "TRELLO_", "TEAM5_", "GOOGLE_", "SLACK_", "TOKEN_ENCRYPTION_KEY")
 FAILURE_KINDS = {
     "public_https",
     "gateway_enforcement",
@@ -293,6 +360,50 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def require_database_role(values: Mapping[str, str], role: str, whose: str) -> None:
+    url = values.get("DATABASE_URL", "")
+    if not url:
+        raise DeploymentError(f"{whose} environment has no DATABASE_URL")
+    parts = urllib.parse.urlsplit(url)
+    # Never quote the URL: it holds the password.
+    if parts.scheme != "postgresql+psycopg" or not parts.hostname:
+        raise DeploymentError(f"{whose} DATABASE_URL is not a postgresql+psycopg URL")
+    if parts.username != role:
+        raise DeploymentError(f"{whose} DATABASE_URL must use the {role} role")
+
+
+def refuse_unsafe_settings(values: Mapping[str, str], whose: str) -> None:
+    """Compose overrides these; a file that disagrees is still a mistake."""
+    if values.get("ENV", "production") != "production":
+        raise DeploymentError(f"{whose} environment sets ENV to something other than production")
+    if values.get("AUTH_MODE", "session") != "session":
+        raise DeploymentError(f"{whose} environment selects development sign-in")
+    enabled = [name for name in LOCAL_ONLY_FLAGS if values.get(name) == "1"]
+    if enabled:
+        raise DeploymentError(f"{whose} environment enables local-only features: {', '.join(enabled)}")
+    if "RELEASE" in values:
+        raise DeploymentError(f"{whose} environment sets RELEASE, which the release provides")
+
+
+def validate_agent_runtime(config: DeploymentConfig) -> dict[str, str]:
+    if config.agent_env_path is None:
+        raise DeploymentError("the agent environment file is required")
+    values = parse_env_file(config.agent_env_path)
+    refuse_unsafe_settings(values, "agent")
+    require_database_role(values, "docstore_agent", "agent")
+    leaked = sorted(name for name in values if name.startswith(PROVIDER_PREFIXES))
+    if leaked:
+        raise DeploymentError(f"agent environment holds provider settings: {', '.join(leaked)}")
+    provider = values.get("AGENT_MODEL_PROVIDER", "fake")
+    keys = {"fake": None, "anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+    if provider not in keys:
+        raise DeploymentError("agent environment selects an unsupported model provider")
+    key = keys[provider]
+    if key and not (values.get("AGENT_MODEL_NAME") and values.get(key)):
+        raise DeploymentError(f"agent environment needs AGENT_MODEL_NAME and {key}")
+    return values
+
+
 def validate_runtime(config: DeploymentConfig) -> dict[str, str]:
     values = parse_env_file(config.runtime_env_path)
     access_token = values.get("DROPBOX_ACCESS_TOKEN")
@@ -327,6 +438,8 @@ def validate_runtime(config: DeploymentConfig) -> dict[str, str]:
         missing = [name for name in ("TRELLO_API_KEY", "TRELLO_TOKEN", "TRELLO_LIST_ID") if not values.get(name)]
         if missing:
             raise DeploymentError("runtime environment has incomplete Trello configuration")
+    refuse_unsafe_settings(values, "runtime")
+    require_database_role(values, "docstore_app", "runtime")
     return values
 
 
@@ -378,14 +491,16 @@ def load_fingerprint_key(config: DeploymentConfig) -> bytes:
     return key
 
 
-def runtime_fingerprint(config: DeploymentConfig, runtime: Mapping[str, str]) -> str:
-    """Keyed digest over runtime values and referenced secret files.
+def runtime_fingerprint(
+    config: DeploymentConfig, runtime: Mapping[str, str], path: Path | None = None
+) -> str:
+    """Keyed digest over one environment file and the secret files it names.
 
     Comment and blank-line edits are ignored. Any other change to the file,
     including quoting or order, counts as a different configuration.
     """
     try:
-        text = config.runtime_env_path.read_text(encoding="utf-8")
+        text = (path or config.runtime_env_path).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise DeploymentError("runtime environment file is unreadable") from exc
     stripped = (line.strip() for line in text.splitlines())
@@ -409,34 +524,64 @@ def runtime_fingerprint(config: DeploymentConfig, runtime: Mapping[str, str]) ->
     return "hmac-sha256:" + digest.hexdigest()
 
 
+# Compared by their relationship (is the target's schema part of this release's
+# migration history?), not for equality.
+DATABASE_FIELDS = ("database_schema_version", "migration_version", "database_revisions")
+
+
+def compatibility_id(record: Mapping[str, Any]) -> str:
+    content = {key: value for key, value in record.items() if key != "compatibility_id"}
+    canonical = json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
+    return "sha256:" + hashlib.sha256(canonical).hexdigest()
+
+
 def compatibility_record(
-    config: DeploymentConfig, runtime: Mapping[str, str]
+    config: DeploymentConfig,
+    runtime: Mapping[str, str],
+    database: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Record non-secret controls required to run either release safely."""
+    """Record non-secret controls required to run either release safely.
+
+    `database` carries the release image's schema head and revision history,
+    which are known only once the image has been pulled.
+    """
+    agent = validate_agent_runtime(config)
+    assert config.agent_env_path is not None
+    head = database.get("database_schema_version") if database else None
     record: dict[str, Any] = {
-        "schema_version": 2,
-        "compose_contract_version": 1,
+        "schema_version": 3,
+        "compose_contract_version": 2,
         "compose_file_sha256": sha256_file(config.compose_path),
         "runtime_environment_path": str(config.runtime_env_path.resolve()),
         "runtime_variable_names": sorted(runtime),
         "runtime_configuration_fingerprint": runtime_fingerprint(config, runtime),
+        "agent_environment_path": str(config.agent_env_path.resolve()),
+        "agent_variable_names": sorted(agent),
+        "agent_configuration_fingerprint": runtime_fingerprint(config, agent, config.agent_env_path),
         "calendar_implementation": runtime.get("CALENDAR_IMPL", "fake"),
         "tracker_implementation": runtime.get("TRACKER_IMPL", "fake"),
+        "model_provider": agent.get("AGENT_MODEL_PROVIDER", "fake"),
         "secrets_directory": str(config.secrets_dir.resolve()),
         "project_name": config.project_name,
         "service_name": config.service_name,
         "container_name": config.container_name,
         "host_port": config.host_port,
         "container_port": 8000,
+        "agent_container_name": config.agent_container_name,
+        "agent_port": config.agent_port,
         "container_user": "10001:10001",
         "target_platform": "linux/amd64",
-        "database_schema_version": None,
-        "migration_version": None,
-        "services": ["api"],
+        "database_schema_version": head,
+        "migration_version": head,
+        "database_revisions": list(database.get("database_revisions", [])) if database else [],
+        "services": [service.name for service in release_services(config)],
     }
-    canonical = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
-    record["compatibility_id"] = "sha256:" + hashlib.sha256(canonical).hexdigest()
+    record["compatibility_id"] = compatibility_id(record)
     return record
+
+
+def database_fields(compatibility: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: compatibility[key] for key in DATABASE_FIELDS if key in compatibility}
 
 
 def verify_rollback_compatibility(
@@ -445,24 +590,28 @@ def verify_rollback_compatibility(
     recorded = target.get("compatibility")
     if not isinstance(recorded, dict):
         raise DeploymentError("known-good release has no rollback compatibility evidence")
-    for record in (recorded, current):
-        for key in ("database_schema_version", "migration_version"):
-            if key not in record or record[key] is not None:
-                raise DeploymentError(
-                    "database schema-changing releases are outside the supported rollback scope"
-                )
     if not recorded.get("runtime_configuration_fingerprint"):
         raise DeploymentError("known-good release has no runtime configuration value evidence")
+    # Rolling back leaves the schema as it is. That is only safe when the
+    # target's revision is an earlier point of the same additive history.
+    revisions = current.get("database_revisions") or []
+    for key in ("database_schema_version", "migration_version"):
+        if recorded.get(key) not in revisions:
+            raise DeploymentError(
+                "known-good release's schema revision is not part of this release's migration "
+                "history; schema-changing releases outside that history are not supported"
+            )
     differing = sorted(
         key
         for key in set(recorded) | set(current)
-        if key != "compatibility_id" and recorded.get(key) != current.get(key)
+        if key not in (*DATABASE_FIELDS, "compatibility_id") and recorded.get(key) != current.get(key)
     )
-    if differing or recorded.get("compatibility_id") != current.get("compatibility_id"):
-        detail = ", ".join(differing) or "compatibility_id"
+    if recorded.get("compatibility_id") != compatibility_id(recorded):
+        differing = differing or ["compatibility_id"]
+    if differing:
         raise DeploymentError(
             "known-good release is incompatible with current runtime configuration "
-            f"(differs: {detail})"
+            f"(differs: {', '.join(differing)})"
         )
 
 
@@ -484,7 +633,10 @@ def validate_compose_source(path: Path) -> None:
     code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
     if re.search(r"^\s*build\s*:", code, re.MULTILINE):
         raise DeploymentError("production Compose must not contain a build configuration")
-    required = ("${DOCSTORE_IMAGE:?", "pull_policy: never", 'user: "10001:10001"', "read_only: true")
+    required = (
+        "${DOCSTORE_IMAGE:?", "pull_policy: never", 'user: "10001:10001"', "read_only: true",
+        "${DOCSTORE_AGENT_ENV_FILE:?", "ENV: production", "AUTH_MODE: session",
+    )
     if any(item not in text for item in required):
         raise DeploymentError("production Compose is missing a required safety control")
 
@@ -565,7 +717,7 @@ def object_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def capture_container(docker: Docker, name: str) -> dict[str, Any]:
+def capture_container(docker: Docker, name: str, container_port: int = 8000) -> dict[str, Any]:
     result = docker.run("container", "inspect", name, check=False)
     if result.returncode != 0:
         match = NO_SUCH_CONTAINER_RE.search(result.stderr + result.stdout)
@@ -588,7 +740,7 @@ def capture_container(docker: Docker, name: str) -> dict[str, Any]:
         "compose_service": labels.get("com.docker.compose.service"),
         "compose_oneoff": labels.get("com.docker.compose.oneoff"),
         "user": config.get("User"),
-        "port_bindings": ports.get("8000/tcp"),
+        "port_bindings": ports.get(f"{container_port}/tcp"),
     }
 
 
@@ -597,12 +749,14 @@ def validate_container_ownership(
     observed: dict[str, Any],
     *,
     require_running: bool = True,
+    service_name: str | None = None,
 ) -> str:
     if not observed.get("present"):
         return "absent"
     if require_running and not observed.get("running"):
         raise DeploymentError("existing application container is not running")
-    if observed.get("compose_service") != config.service_name or observed.get("compose_oneoff") == "True":
+    expected_service = service_name or config.service_name
+    if observed.get("compose_service") != expected_service or observed.get("compose_oneoff") == "True":
         raise DeploymentError("existing container has unexpected Compose service ownership")
     project = observed.get("compose_project")
     if project == config.project_name:
@@ -663,7 +817,7 @@ def validate_docker_storage(
 
 
 def write_compose_interpolation(
-    config: DeploymentConfig, image_reference: str, path: Path
+    config: DeploymentConfig, image_reference: str, path: Path, release: str = "unknown"
 ) -> None:
     values = {
         "DOCSTORE_IMAGE": image_reference,
@@ -671,6 +825,10 @@ def write_compose_interpolation(
         "DOCSTORE_SECRETS_DIR": str(config.secrets_dir.resolve()),
         "DOCSTORE_HOST_PORT": str(config.host_port),
         "DOCSTORE_CONTAINER_NAME": config.container_name,
+        "DOCSTORE_AGENT_ENV_FILE": str(config.agent_env_path.resolve()) if config.agent_env_path else "",
+        "DOCSTORE_AGENT_PORT": str(config.agent_port),
+        "DOCSTORE_AGENT_CONTAINER_NAME": config.agent_container_name,
+        "DOCSTORE_RELEASE": release,
     }
     if any("\n" in value or "\r" in value or "\x00" in value for value in values.values()):
         raise DeploymentError("Compose interpolation value is malformed")
@@ -698,21 +856,27 @@ def validate_rendered_compose(
     if not isinstance(rendered, dict):
         raise DeploymentError("Docker Compose returned invalid rendered configuration")
     services = object_dict(rendered.get("services"))
-    service = object_dict(services.get(config.service_name))
-    if not service or "build" in service:
-        raise DeploymentError("rendered Compose service is missing or contains a build")
-    if service.get("image") != image_reference or service.get("pull_policy") != "never":
-        raise DeploymentError("rendered Compose image identity is not immutable")
-    if service.get("container_name") != config.container_name or str(service.get("user")) != "10001:10001":
-        raise DeploymentError("rendered Compose container identity or user is unsafe")
-    ports = service.get("ports")
-    expected_port = {
-        "mode": "ingress", "target": 8000, "published": str(config.host_port),
-        "protocol": "tcp", "host_ip": "127.0.0.1",
-    }
-    if not isinstance(ports, list) or expected_port not in ports:
-        raise DeploymentError("rendered Compose port is not loopback-only")
-    volumes = service.get("volumes")
+    for spec in release_services(config):
+        service = object_dict(services.get(spec.name))
+        if not service or "build" in service:
+            raise DeploymentError("rendered Compose service is missing or contains a build")
+        if service.get("image") != image_reference or service.get("pull_policy") != "never":
+            raise DeploymentError("rendered Compose image identity is not immutable")
+        if service.get("container_name") != spec.container_name or str(service.get("user")) != "10001:10001":
+            raise DeploymentError("rendered Compose container identity or user is unsafe")
+        expected_port = {
+            "mode": "ingress", "target": spec.container_port, "published": str(spec.host_port),
+            "protocol": "tcp", "host_ip": "127.0.0.1",
+        }
+        if service.get("ports") != [expected_port]:
+            raise DeploymentError("rendered Compose port is not loopback-only")
+        environment = object_dict(service.get("environment"))
+        if environment.get("ENV") != "production" or environment.get("AUTH_MODE") != "session":
+            raise DeploymentError("rendered Compose does not force production sign-in settings")
+        limit = spec.mem_limit_bytes
+        if service.get("pids_limit") != 128 or service.get("mem_limit") not in {limit, str(limit)}:
+            raise DeploymentError("rendered Compose resource limits are missing")
+    volumes = object_dict(services.get(config.service_name)).get("volumes")
     expected_source = str(config.secrets_dir.resolve())
     if not isinstance(volumes, list) or not any(
         isinstance(item, dict)
@@ -723,13 +887,8 @@ def validate_rendered_compose(
         for item in volumes
     ):
         raise DeploymentError("rendered Compose secret mount is not read-only")
-    if service.get("pids_limit") != 128 or service.get("mem_limit") not in {
-        681574400,
-        "681574400",
-        "650m",
-        "650M",
-    }:
-        raise DeploymentError("rendered Compose resource limits are missing")
+    if object_dict(services.get(config.agent_service_name)).get("volumes"):
+        raise DeploymentError("rendered Compose gives the agent a volume")
 
 
 def verify_running_target(
@@ -739,68 +898,155 @@ def verify_running_target(
     image_reference: str,
     image_id: str,
     revision: str | None,
+    service: Service | None = None,
 ) -> dict[str, Any]:
-    data = docker_json(docker.run("container", "inspect", config.container_name), "running container inspection")
+    spec = service or api_service(config)
+    data = docker_json(docker.run("container", "inspect", spec.container_name), "running container inspection")
     state = object_dict(data.get("State"))
     container_config = object_dict(data.get("Config"))
     labels = object_dict(container_config.get("Labels"))
     ports = object_dict(object_dict(data.get("NetworkSettings")).get("Ports"))
-    expected_binding = {"HostIp": "127.0.0.1", "HostPort": str(config.host_port)}
+    expected_binding = {"HostIp": "127.0.0.1", "HostPort": str(spec.host_port)}
     checks = (
         (state.get("Running") is True, "candidate container is not running"),
         (data.get("Image") == image_id, "running container image ID does not match the tested image"),
         (container_config.get("Image") == image_reference, "running container was not created from the expected image reference"),
         (labels.get("com.docker.compose.project") == config.project_name, "running container has unexpected Compose project ownership"),
-        (labels.get("com.docker.compose.service") == config.service_name, "running container has unexpected Compose service ownership"),
+        (labels.get("com.docker.compose.service") == spec.name, "running container has unexpected Compose service ownership"),
         (str(container_config.get("User", "")).split(":", 1)[0] == "10001", "running container is not configured as uid 10001"),
-        (ports.get("8000/tcp") == [expected_binding], "application port is not bound only to the expected loopback address"),
+        (ports.get(f"{spec.container_port}/tcp") == [expected_binding], "application port is not bound only to the expected loopback address"),
     )
     for passed, message in checks:
         if not passed:
-            raise DeploymentError(message)
+            raise DeploymentError(f"{spec.name}: {message}")
     if revision is not None and labels.get("org.opencontainers.image.revision") != revision:
-        raise DeploymentError("running container revision label does not match the release")
+        raise DeploymentError(f"{spec.name}: running container revision label does not match the release")
     return {
         "container_id": data.get("Id"), "image_id": data.get("Image"),
         "image_reference": container_config.get("Image"),
         "revision": labels.get("org.opencontainers.image.revision"),
         "compose_project": labels.get("com.docker.compose.project"),
         "compose_service": labels.get("com.docker.compose.service"),
-        "host_port": config.host_port, "running": True,
+        "host_port": spec.host_port, "running": True,
     }
+
+
+def verify_running_services(
+    docker: Docker,
+    config: DeploymentConfig,
+    services: Sequence[Service],
+    *,
+    image_reference: str,
+    image_id: str,
+    revision: str | None,
+) -> dict[str, Any]:
+    """Every service of the release. The API's facts stay at the top level."""
+    found = {
+        spec.name: verify_running_target(
+            docker, config, image_reference=image_reference, image_id=image_id,
+            revision=revision, service=spec,
+        )
+        for spec in services
+    }
+    primary = dict(found[config.service_name])
+    if len(found) > 1:
+        primary["companions"] = {name: value for name, value in found.items() if name != config.service_name}
+    return primary
 
 
 def verify_running_container(
     docker: Docker, config: DeploymentConfig, manifest: ReleaseManifest
 ) -> dict[str, Any]:
-    return verify_running_target(
+    return verify_running_services(
         docker,
         config,
+        release_services(config),
         image_reference=manifest.image_reference,
         image_id=manifest.image_id,
         revision=manifest.git_commit_sha,
     )
 
 
-def http_json(url: str, timeout: float) -> dict[str, Any]:
+def database_report(
+    docker: Docker, config: DeploymentConfig, base: Sequence[str]
+) -> dict[str, Any]:
+    """Ask a one-off container of the release image about its schema and database."""
+    result = docker.run(
+        *base, "run", "--rm", "--no-deps", "-T", config.service_name,
+        "python", "-m", "app.db.schema", "--database",
+        env=sanitized_compose_process_environment(), check=False,
+    )
+    lines = result.stdout.strip().splitlines()
+    try:
+        report: Any = json.loads(lines[-1]) if lines else None
+    except json.JSONDecodeError:
+        report = None
+    if not isinstance(report, dict) or not isinstance(report.get("revisions"), list):
+        raise DeploymentError("the release image could not report its database schema")
+    if result.returncode != 0 or "state" not in report:
+        raise DeploymentError("the database is not reachable from the release image")
+    return report
+
+
+def require_database_at(report: Mapping[str, Any], allowed: Sequence[str]) -> None:
+    state = str(report.get("state"))
+    if state not in allowed:
+        raise DeploymentError(
+            f"the database schema is {state} for this release; prepare it first "
+            "(scripts/release_data.sh)"
+        )
+
+
+def database_of(report: Mapping[str, Any]) -> dict[str, Any]:
+    head = report.get("head")
+    return {
+        "database_schema_version": head,
+        "migration_version": head,
+        "database_revisions": list(report["revisions"]),
+    }
+
+
+def http_probe(url: str, timeout: float) -> tuple[int, dict[str, Any]]:
+    """Status and JSON body. A 404 is an answer, not a failure."""
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
             body: Any = json.load(response)
+            return response.status, body if isinstance(body, dict) else {}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return 404, {}
+        raise DeploymentError(f"readiness request failed for {url.rsplit('/', 1)[-1] or 'root'}") from exc
     except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
         raise DeploymentError(f"readiness request failed for {url.rsplit('/', 1)[-1] or 'root'}") from exc
-    if not isinstance(body, dict):
-        raise DeploymentError("readiness response was not a JSON object")
+
+
+def http_json(url: str, timeout: float) -> dict[str, Any]:
+    status, body = http_probe(url, timeout)
+    if status != 200:
+        raise DeploymentError(f"readiness request failed for {url.rsplit('/', 1)[-1] or 'root'}")
     return body
 
 
 def wait_for_readiness(host_port: int, timeout: int) -> None:
+    """Liveness, readiness and the root route of one service on loopback.
+
+    404 is accepted for `/health/ready` and `/` only: the Milestone 1 image has
+    no readiness route and the agent has no root route. Which image is running
+    is verified separately, by its identity.
+    """
     deadline = time.monotonic() + timeout
     last_error: DeploymentError | None = None
     while time.monotonic() < deadline:
         try:
-            health = http_json(f"http://127.0.0.1:{host_port}/health", 3)
-            root = http_json(f"http://127.0.0.1:{host_port}/", 3)
-            if health == {"status": "ok"} and root.get("status") == "ok":
+            base = f"http://127.0.0.1:{host_port}"
+            health = http_json(f"{base}/health", 3)
+            ready_status, ready = http_probe(f"{base}/health/ready", 12)
+            root_status, root = http_probe(f"{base}/", 3)
+            if (
+                health == {"status": "ok"}
+                and (ready_status == 404 or ready.get("status") == "ok")
+                and (root_status == 404 or root.get("status") == "ok")
+            ):
                 return
             last_error = DeploymentError("readiness endpoints returned unexpected JSON")
         except DeploymentError as exc:
@@ -935,6 +1181,28 @@ def verify_observed_known_good(
     for passed, message in checks:
         if not passed:
             raise DeploymentError(message)
+
+
+def verify_observed_companions(
+    config: DeploymentConfig,
+    companions: Mapping[str, Mapping[str, Any]],
+    known_good: Mapping[str, Any] | None,
+) -> None:
+    """The agent must be exactly what the recorded known-good release runs."""
+    expected = bool(known_good) and len(target_services(config, known_good or {})) > 1
+    for name, observed in companions.items():
+        if not expected:
+            if observed.get("present"):
+                raise DeploymentError(f"a {name} container exists that no known-good release recorded")
+            continue
+        assert known_good is not None
+        if (
+            observed.get("running") is not True
+            or observed.get("image_id") != known_good.get("image_id")
+            or observed.get("image_reference") != rollback_image_reference(known_good)
+            or observed.get("compose_project") != config.project_name
+        ):
+            raise DeploymentError(f"running {name} container does not match known-good state")
 
 
 def verify_legacy_baseline(
@@ -1366,9 +1634,11 @@ def perform_rollback(
         rollback["target"] = target
         runtime = validate_runtime(config)
         if isinstance(runner, CommandRunner):
-            for key in CREDENTIAL_KEYS:
-                runner.add_secret(runtime.get(key, ""))
-        verify_rollback_compatibility(target, compatibility_record(config, runtime))
+            register_secrets(runner, runtime, validate_agent_runtime(config))
+        failed_release = object_dict(attempt.get("compatibility"))
+        verify_rollback_compatibility(
+            target, compatibility_record(config, runtime, database_fields(failed_release))
+        )
     except DeploymentError as exc:
         raise failed("manual_recovery_required", exc) from exc
 
@@ -1399,7 +1669,9 @@ def perform_rollback(
             reference, image_source = verify_rollback_image(docker, target)
             rollback["image_source"] = image_source
             interpolation = history_dir(config) / "rollback.interpolation.env"
-            write_compose_interpolation(config, reference, interpolation)
+            legacy = target.get("kind") == "legacy_compose_baseline"
+            revision = None if legacy else str(target["git_commit_sha"])
+            write_compose_interpolation(config, reference, interpolation, revision or "legacy")
             base = compose_args(config, interpolation)
             rendered = docker.run(
                 *base,
@@ -1410,48 +1682,58 @@ def perform_rollback(
                 env=sanitized_compose_process_environment(),
             )
             validate_rendered_compose(config, reference, rendered)
-            current = capture_container(docker, config.container_name)
-            already_target = False
-            if current.get("present"):
-                validate_container_ownership(config, current, require_running=False)
-                already_target = (
-                    current.get("image_id") == target.get("image_id")
-                    and current.get("image_reference") == reference
-                    and current.get("running") is True
-                )
-                if not already_target:
-                    if current.get("running"):
-                        docker.run(
-                            "container",
-                            "stop",
-                            "--time",
-                            "30",
-                            str(current["container_id"]),
-                        )
-                    docker.run("container", "rm", str(current["container_id"]))
-            if not already_target:
+            if not legacy:
+                # The schema stays as it is. A newer one is served; an older or
+                # unreachable one is not.
+                require_database_at(database_report(docker, config, base), ("current", "ahead"))
+            wanted = target_services(config, target)
+            pending: list[Service] = []
+            for spec in release_services(config):
+                current = capture_container(docker, spec.container_name, spec.container_port)
+                keep = spec in wanted
+                already_target = False
+                if current.get("present"):
+                    validate_container_ownership(
+                        config, current, require_running=False, service_name=spec.name
+                    )
+                    already_target = (
+                        keep
+                        and current.get("image_id") == target.get("image_id")
+                        and current.get("image_reference") == reference
+                        and current.get("running") is True
+                    )
+                    if not already_target:
+                        if current.get("running"):
+                            docker.run(
+                                "container",
+                                "stop",
+                                "--time",
+                                "30",
+                                str(current["container_id"]),
+                            )
+                        docker.run("container", "rm", str(current["container_id"]))
+                if keep and not already_target:
+                    pending.append(spec)
+            if pending:
                 docker.run(
                     *base,
                     "up",
                     "--detach",
                     "--no-build",
                     "--no-deps",
-                    config.service_name,
+                    *(spec.name for spec in pending),
                     env=sanitized_compose_process_environment(),
                 )
-            revision = (
-                str(target["git_commit_sha"])
-                if target.get("kind") != "legacy_compose_baseline"
-                else None
-            )
-            running = verify_running_target(
+            running = verify_running_services(
                 docker,
                 config,
+                wanted,
                 image_reference=reference,
                 image_id=str(target["image_id"]),
                 revision=revision,
             )
-            readiness(config.host_port, config.readiness_timeout)
+            for spec in wanted:
+                readiness(spec.host_port, config.readiness_timeout)
     except (DeploymentError, ManifestError) as exc:
         raise failed("rollback_failed", exc) from exc
 
@@ -1524,6 +1806,7 @@ def deploy_release(
             phase = "runtime_configuration"
             validate_compose_source(config.compose_path)
             runtime = validate_runtime(config)
+            agent_runtime = validate_agent_runtime(config)
             compatibility = compatibility_record(config, runtime)
             candidate["kind"] = "registry_release"
             candidate["compatibility"] = compatibility
@@ -1531,8 +1814,7 @@ def deploy_release(
             write_json_atomic(config.state_dir / "candidate.json", candidate)
             write_json_atomic(attempt_path, attempt)
             if isinstance(active_runner, CommandRunner):
-                for key in CREDENTIAL_KEYS:
-                    active_runner.add_secret(runtime.get(key, ""))
+                register_secrets(active_runner, runtime, agent_runtime)
             validate_host_resources(config)
 
             with isolated_docker_config(manifest.image_repository, config.registry_auth, active_runner) as docker_config:
@@ -1541,6 +1823,17 @@ def deploy_release(
                 observed = capture_container(docker, config.container_name)
                 ownership = validate_container_ownership(config, observed)
                 observed.update({"ownership": ownership, "recorded_at": utc_now()})
+                companion = agent_service(config)
+                companions = {
+                    companion.name: capture_container(
+                        docker, companion.container_name, companion.container_port
+                    )
+                }
+                if companions[companion.name].get("present") and validate_container_ownership(
+                    config, companions[companion.name], service_name=companion.name
+                ) != "production":
+                    raise DeploymentError("existing agent container has unexpected Compose project ownership")
+                observed["companions"] = companions
                 write_json_atomic(history_dir(config) / "observed-before.json", observed)
                 write_json_atomic(config.state_dir / "observed.json", observed)
 
@@ -1555,7 +1848,9 @@ def deploy_release(
                 verify_image(docker, manifest)
 
                 interpolation = history_dir(config) / "compose.interpolation.env"
-                write_compose_interpolation(config, manifest.image_reference, interpolation)
+                write_compose_interpolation(
+                    config, manifest.image_reference, interpolation, manifest.git_commit_sha
+                )
                 base = compose_args(config, interpolation)
                 phase = "compose_validation"
                 rendered = docker.run(
@@ -1564,8 +1859,20 @@ def deploy_release(
                 )
                 validate_rendered_compose(config, manifest.image_reference, rendered)
 
+                # Before anything is replaced: the database must already be at
+                # exactly this release's schema head.
+                phase = "database"
+                report = database_report(docker, config, base)
+                require_database_at(report, ("current",))
+                compatibility = compatibility_record(config, runtime, database_of(report))
+                candidate["compatibility"] = compatibility
+                attempt["compatibility"] = compatibility
+                write_json_atomic(config.state_dir / "candidate.json", candidate)
+                write_json_atomic(attempt_path, attempt)
+
                 known_good_path = config.state_dir / "known-good.json"
                 known_good = read_json_object(known_good_path, "known-good release") if known_good_path.exists() else None
+                verify_observed_companions(config, companions, known_good)
                 if known_good is None and ownership == "legacy":
                     phase = "preserve_legacy"
                     baseline_verification = verify_legacy_baseline(
@@ -1620,20 +1927,26 @@ def deploy_release(
                 attempt.update({"status": "replacement_started", "phase": phase, "replacement_started": True, "updated_at": utc_now()})
                 write_json_atomic(attempt_path, attempt)
                 update_reservation(config, reservation, "replacement_started")
-                if observed.get("present"):
-                    current = capture_container(docker, config.container_name)
-                    if current.get("container_id") != observed.get("container_id"):
+                existing = {config.service_name: observed, **companions}
+                for spec in release_services(config):
+                    before = existing[spec.name]
+                    if not before.get("present"):
+                        continue
+                    current = capture_container(docker, spec.container_name, spec.container_port)
+                    if current.get("container_id") != before.get("container_id"):
                         raise DeploymentError("existing container changed after pre-replacement verification")
-                    docker.run("container", "stop", "--time", "30", str(observed["container_id"]))
-                    docker.run("container", "rm", str(observed["container_id"]))
+                    docker.run("container", "stop", "--time", "30", str(before["container_id"]))
+                    docker.run("container", "rm", str(before["container_id"]))
                 docker.run(
-                    *base, "up", "--detach", "--no-build", "--no-deps", config.service_name,
+                    *base, "up", "--detach", "--no-build", "--no-deps",
+                    *(spec.name for spec in release_services(config)),
                     env=sanitized_compose_process_environment(),
                 )
                 phase = "running_identity"
                 running = verify_running_container(docker, config, manifest)
                 phase = "readiness"
-                readiness(config.host_port, config.readiness_timeout)
+                for spec in release_services(config):
+                    readiness(spec.host_port, config.readiness_timeout)
 
             candidate.update({"status": "host_verified_pending_external_checks", "running": running, "updated_at": utc_now()})
             write_json_atomic(config.state_dir / "candidate.json", candidate)
@@ -1739,9 +2052,10 @@ def finalize_rollback(
             if target.get("kind") != "legacy_compose_baseline"
             else None
         )
-        running = verify_running_target(
+        running = verify_running_services(
             docker,
             config,
+            target_services(config, target),
             image_reference=reference,
             image_id=str(target.get("image_id")),
             revision=revision,
@@ -1788,7 +2102,10 @@ def complete_candidate_finalization(
         )
         running = verify_running_container(docker, config, manifest)
     expected_running = object_dict(candidate.get("running"))
-    if running.get("container_id") != expected_running.get("container_id"):
+    if (
+        running.get("container_id") != expected_running.get("container_id")
+        or running.get("companions") != expected_running.get("companions")
+    ):
         raise DeploymentError("running container changed after host verification")
     candidate.update(
         {"status": "succeeded", "running": running, "updated_at": utc_now()}
@@ -1981,14 +2298,115 @@ def recover_release(
         )
 
 
+def register_secrets(
+    runner: CommandRunner, *environments: Mapping[str, str]
+) -> None:
+    for values in environments:
+        for key in CREDENTIAL_KEYS:
+            runner.add_secret(values.get(key, ""))
+
+
+def rebaseline_release(
+    config: DeploymentConfig,
+    confirm: str,
+    *,
+    runner: Runner | None = None,
+    readiness: Callable[[int, int], None] = wait_for_readiness,
+) -> dict[str, Any]:
+    """Recreate the known-good release with the current configuration.
+
+    The authorized way to change runtime settings, secrets or the Compose file
+    once a release is recorded. The operator names the compatibility evidence
+    being replaced. The record changes only after the recreated containers are
+    verified; if they are not, restore the previous files and run it again.
+    """
+    active_runner = runner or CommandRunner()
+    config.state_dir.mkdir(parents=True, exist_ok=True)
+    with DeploymentLock(config.state_dir / "deployment.lock"):
+        ensure_no_reservation(config)
+        path = config.state_dir / "known-good.json"
+        if not path.exists():
+            raise DeploymentError("there is no known-good release to re-baseline")
+        known_good = read_json_object(path, "known-good release")
+        previous = object_dict(known_good.get("compatibility"))
+        if not confirm or confirm != previous.get("compatibility_id"):
+            raise DeploymentError(
+                "confirmation does not name the recorded compatibility id; nothing was changed"
+            )
+        validate_compose_source(config.compose_path)
+        runtime = validate_runtime(config)
+        agent_runtime = validate_agent_runtime(config)
+        if isinstance(active_runner, CommandRunner):
+            register_secrets(active_runner, runtime, agent_runtime)
+        legacy = known_good.get("kind") == "legacy_compose_baseline"
+        revision = None if legacy else str(known_good["git_commit_sha"])
+        with isolated_docker_config(
+            config.authorized_repository, config.registry_auth, active_runner
+        ) as docker_config:
+            docker = Docker(active_runner, docker_config, sudo=config.docker_sudo, timeout=config.command_timeout)
+            reference, _source = verify_rollback_image(docker, known_good)
+            interpolation = history_dir(config) / "rebaseline.interpolation.env"
+            write_compose_interpolation(config, reference, interpolation, revision or "legacy")
+            base = compose_args(config, interpolation)
+            rendered = docker.run(
+                *base, "config", "--no-env-resolution", "--format", "json",
+                env=sanitized_compose_process_environment(),
+            )
+            validate_rendered_compose(config, reference, rendered)
+            database = database_fields(previous)
+            if not legacy:
+                report = database_report(docker, config, base)
+                require_database_at(report, ("current", "ahead"))
+                database = database_of(report)
+            compatibility = compatibility_record(config, runtime, database)
+            wanted = target_services(config, known_good)
+            for spec in wanted:
+                current = capture_container(docker, spec.container_name, spec.container_port)
+                if current.get("present"):
+                    validate_container_ownership(config, current, require_running=False, service_name=spec.name)
+                    if current.get("compose_project") != config.project_name:
+                        raise DeploymentError("re-baselining applies only to containers a release created")
+            write_json_once(
+                history_dir(config) / "rebaseline.json",
+                {
+                    "deployment_id": config.deployment_id, "image_reference": reference,
+                    "previous_compatibility": previous, "new_compatibility": compatibility,
+                    "recorded_at": utc_now(),
+                },
+            )
+            docker.run(
+                *base, "up", "--detach", "--no-build", "--no-deps", "--force-recreate",
+                *(spec.name for spec in wanted), env=sanitized_compose_process_environment(),
+            )
+            running = verify_running_services(
+                docker, config, wanted, image_reference=reference,
+                image_id=str(known_good["image_id"]), revision=revision,
+            )
+            for spec in wanted:
+                readiness(spec.host_port, config.readiness_timeout)
+        known_good.update(
+            {"compatibility": compatibility, "running": running, "rebaselined_by": config.deployment_id,
+             "updated_at": utc_now()}
+        )
+        write_json_atomic(path, known_good)
+        write_json_atomic(config.state_dir / "current.json", known_good)
+        return {"deployment_id": config.deployment_id, "result": "rebaselined",
+                "compatibility_id": compatibility["compatibility_id"]}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("deploy", "finalize", "fail", "recover"))
-    parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--trusted-origin", type=Path, required=True)
+    parser.add_argument("mode", choices=("deploy", "finalize", "fail", "recover", "rebaseline"))
+    # Required for every mode except rebaseline, which uses the known-good record.
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--trusted-origin", type=Path)
     parser.add_argument("--compose-file", type=Path, required=True)
     parser.add_argument("--runtime-env", type=Path, required=True)
     parser.add_argument("--secrets-dir", type=Path, required=True)
+    parser.add_argument("--agent-env", type=Path, required=True)
+    parser.add_argument("--agent-container-name", default="document-storage-agent")
+    parser.add_argument("--agent-port", type=int, default=8001)
+    parser.add_argument("--confirm", help="rebaseline: the compatibility id being replaced")
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--authorized-image-repository", required=True)
     parser.add_argument("--deployment-id", required=True)
@@ -2010,8 +2428,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
     auth = read_registry_auth_stdin() if args.registry_auth_stdin else None
-    if args.host_port < 1 or args.host_port > 65535:
+    if any(port < 1 or port > 65535 for port in (args.host_port, args.agent_port)):
         raise DeploymentError("host port is invalid")
+    if args.host_port == args.agent_port:
+        raise DeploymentError("the API and agent need different ports")
+    if args.mode != "rebaseline" and not (args.manifest and args.trusted_origin):
+        raise DeploymentError(f"{args.mode} needs --manifest and --trusted-origin")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.agent_container_name):
+        raise DeploymentError("container name is invalid")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.container_name):
         raise DeploymentError("container name is invalid")
     for attribute in ("project_name", "legacy_project_name"):
@@ -2021,7 +2445,9 @@ def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
         if getattr(args, name) < 1:
             raise DeploymentError(f"{name.replace('_', ' ')} must be positive")
     return DeploymentConfig(
-        manifest_path=args.manifest, origin_path=args.trusted_origin, compose_path=args.compose_file,
+        manifest_path=args.manifest or Path(), origin_path=args.trusted_origin or Path(),
+        compose_path=args.compose_file, agent_env_path=args.agent_env,
+        agent_container_name=args.agent_container_name, agent_port=args.agent_port,
         runtime_env_path=args.runtime_env, secrets_dir=args.secrets_dir, state_dir=args.state_dir,
         authorized_repository=args.authorized_image_repository, deployment_id=args.deployment_id,
         project_name=args.project_name, legacy_project_name=args.legacy_project_name,
@@ -2046,6 +2472,10 @@ def main() -> int:
             if args.failure_kind:
                 raise DeploymentError("finalization does not accept a failure kind")
             outcome = finalize_release(config)
+        elif args.mode == "rebaseline":
+            if args.failure_kind or not args.confirm:
+                raise DeploymentError("rebaseline needs --confirm and no failure kind")
+            outcome = rebaseline_release(config, args.confirm)
         elif args.mode == "fail":
             if not args.failure_kind:
                 raise DeploymentError("failure recording requires a failure kind")

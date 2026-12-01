@@ -94,6 +94,15 @@ jobs:
       - name: Build Docker image
         run: docker build -t document-storage-api:ci .
 
+      # A build that succeeds can still fail to start: the API and the agent
+      # run from this image, and migrations are applied with it.
+      - name: Check the image can start both services
+        run: |
+          docker run --rm document-storage-api:ci alembic heads
+          docker run --rm document-storage-api:ci python -c \
+            "import app.main, services.agent.app, scripts.observability.status, scripts.observability.alerts"
+          docker build -f infra/db/Dockerfile.tools -t document-storage-db-tools:ci .
+
   conformance:
     name: Shared conformance suite (real Dropbox)
     runs-on: ubuntu-latest

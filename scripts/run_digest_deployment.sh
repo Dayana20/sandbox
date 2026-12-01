@@ -42,6 +42,7 @@ exec python3 -m scripts.deploy_release "$mode" \
   --trusted-origin trusted-origin.json \
   --compose-file compose.production.yaml \
   --runtime-env "$HOME/sandbox/.env" \
+  --agent-env "$HOME/sandbox/agent.env" \
   --secrets-dir "$HOME/sandbox/secrets" \
   --state-dir "$HOME/sandbox/.release-state" \
   --authorized-image-repository "$repository" \

@@ -214,6 +214,11 @@ def verify_running(container: str, expected_id: str, port: int) -> dict[str, Any
 
 
 def main() -> int:
+    # Superseded in Stage 1F: this builds a single-service release, which the
+    # script no longer deploys. tests/stack/host/run.sh rehearses the releases
+    # of the API and agent against real Docker, PostgreSQL and a registry.
+    print("superseded by tests/stack/host/run.sh; see docs/HW3-M2-RELEASE-ENGINEERING.md")
+    return 2
     parser = argparse.ArgumentParser()
     parser.add_argument("--confirm-local-demo", action="store_true")
     parser.add_argument("--release-a-image", default="document-storage-api:stage1a2-local")

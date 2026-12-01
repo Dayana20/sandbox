@@ -9,6 +9,132 @@ implementation does not deploy, change the OCI VM, change the `deploy-oci-*`
 trigger, publish a package, or implement authentication, databases, agents,
 clients or automatic rollback. The existing OCI workflow remains unchanged.
 
+## Stage 1F: the API and agent release (current contract)
+
+Added 2026-12-01. **Where later sections describe a single `api` service, an
+empty database record or no re-baselining, this section replaces them.** Nothing
+here has been published or deployed. Evidence is in
+[HW3-M2-INTEGRATION.md](HW3-M2-INTEGRATION.md).
+
+### What a release is
+
+| Part | File | Changes with a release |
+| --- | --- | --- |
+| API and agent: one image digest, two containers | `compose.production.yaml` | Yes, together |
+| PostgreSQL, database tools | `compose.data.yaml` (reuses Shini's `compose.yaml` services) | No: long-lived |
+| Schema | `migrations/`, applied by `scripts/release_data.sh` | Only forward, before the release |
+
+On the host: `~/sandbox/.env` (API), `~/sandbox/agent.env` (agent,
+[example](../agent.env.example)), `~/sandbox/db.env` (database), `secrets/`,
+`.release-state/`. The three env files are mode 600.
+
+### Gates
+
+| Refused before anything is replaced | |
+| --- | --- |
+| Env files | The API must use the `docstore_app` role and the agent `docstore_agent`; the agent file may hold no provider credential; neither may select development sign-in, a local-only prototype, another `ENV`, or set `RELEASE` |
+| Rendered Compose | Both services: exact digest, loopback ports, uid 10001, memory and process limits, `ENV=production` and `AUTH_MODE=session`; the agent has no volume |
+| Database | A one-off container of the new image must find the database exactly at its schema head |
+| Rollback target | Same configuration fingerprints (both env files, secret files, Compose file), and its schema revision part of the new image's migration history |
+| Containers | The running API and agent must be what the known-good record says |
+
+After replacement each container's image identity is verified, then `/health`,
+`/health/ready` and `/` for each service. A failure rolls both back. A rollback
+never changes the database: the older release runs against the newer schema,
+which is why **only additive migrations may be released**. That is a review rule;
+no tool checks a migration's contents. The Milestone 1 baseline is the API alone,
+so rolling back to it removes the agent.
+
+### First release: moving from Milestone 1
+
+The first release records the running Milestone 1 container as its rollback
+target, and requires that container's environment to equal `.env`. So the
+configuration changes **first**, with Milestone 1 still running:
+
+1. Back up: boot volume, `.env`, `/etc/nginx`.
+2. In `~/sandbox`, fetch the release commit **without checking it out**; copy
+   `.env` to a safe place.
+3. Add to `.env`: `DATABASE_URL=postgresql+psycopg://docstore_app:<password>@db:5432/docstore`.
+   Do not add `RELEASE`, `ENV` or `AUTH_MODE`: the release sets them.
+4. Recreate the Milestone 1 container without building:
+   `sudo docker compose up -d --no-build --force-recreate api`, then check
+   `/health`. Milestone 1 ignores the new variable.
+5. Create `db.env` and `agent.env` from the examples, and a backup recipient key
+   ([HW3-M2-DATABASE.md](HW3-M2-DATABASE.md#8-production-checklist-for-oci-yashwanth), steps 1 and 2).
+6. Check out the release commit, then prepare the database (next section) and
+   release.
+
+Once a release is recorded, the old Milestone 1 deploy workflow must not be used.
+
+### Every release
+
+```bash
+# On the host, in ~/sandbox at the release commit. The image must be pullable:
+# for a private package, `sudo docker login ghcr.io` first and log out after.
+sudo scripts/release_data.sh <repository>@sha256:<digest>   # backup if needed, migrate, health
+```
+
+Then run the deployment (the workflow, or `scripts/deploy_release.py deploy` as
+`run_digest_deployment.sh` does). The workflow does not run the data step: until
+it has run, the release is refused with the message naming this script.
+
+### Changing configuration: re-baselining
+
+Any change to `.env`, `agent.env`, a secret file or `compose.production.yaml`
+blocks later releases until it is re-baselined:
+
+```bash
+python3 -m scripts.deploy_release rebaseline --compose-file compose.production.yaml \
+  --runtime-env ~/sandbox/.env --agent-env ~/sandbox/agent.env \
+  --secrets-dir ~/sandbox/secrets --state-dir ~/sandbox/.release-state \
+  --authorized-image-repository <repository> --deployment-id rebaseline-<date> \
+  --confirm <compatibility_id in .release-state/known-good.json> --docker-sudo
+```
+
+It recreates the known-good release with the new files, verifies it, and only
+then records the new fingerprints; both sets stay in the history. If it fails,
+restore the previous files and run it again with the same `--confirm`. It does
+not roll back by itself, and the service is down while it fails.
+
+### Publishing and registering the workflows
+
+Read from GitHub on 2026-12-01 (public API):
+
+- `publish-image.yml` and `deploy-image-oci.yml` are **not registered**: `main`
+  holds only `ci.yml`.
+- The environments `ghcr-publishing` and `oci-m2-digest-deployment` **do not
+  exist**. GitHub creates a missing environment **without protection** on first
+  use. The only environment, `production`, has no protection rules.
+- `main` and `hw3-milestone2` are not protected. The repository is public and
+  owned by a personal account, so only its owner can configure these.
+
+In this order, each by the person named:
+
+1. Owner (Dayana): create both environments with required reviewers, limited to
+   `hw3-milestone2`. Protect `hw3-milestone2`.
+2. Team: merge this work into `hw3-milestone2` after review.
+3. Team agrees the exception to the frozen `main`, then a PR that adds only the
+   two workflow files:
+   ```bash
+   git switch -c register-m2-workflows origin/main
+   git checkout origin/hw3-milestone2 -- .github/workflows/publish-image.yml .github/workflows/deploy-image-oci.yml
+   git commit -m "Register the Milestone 2 publish and deploy workflows"
+   ```
+4. Owner: add `OCI_HOST`, `OCI_USER`, `OCI_SSH_PRIVATE_KEY`, `OCI_KNOWN_HOSTS`,
+   `GHCR_READ_USERNAME` and `GHCR_READ_TOKEN` to the deployment environment.
+5. Dispatch publication from `hw3-milestone2`.
+
+`main` was not changed, and the branch above was not created.
+
+### Releasing to the disposable host
+
+The workflow targets production, and the disposable host accepts SSH from one
+address only, so run the scripts there by hand. `~/sandbox` already holds
+`secrets/` and `.release-state/`: use `git init` and fetch. Without a published
+image, load one over SSH into a registry on the host and build the manifest as
+[`tests/stack/host/releases.sh`](../tests/stack/host/releases.sh) does. That
+exercises the release code, **not** publication or the trusted origin.
+
 ## Existing pipeline audit
 
 | Area | Reusable behavior | Weakness before Stage 1A |

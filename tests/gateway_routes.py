@@ -28,6 +28,8 @@ PROTECTED_ROUTES = {
     # Calls Dropbox, so it is not a plain liveness check
     ("GET", "/health/provider"),
     ("GET", "/health/storage"),
+    # Database and schema readiness; releases and alerts read it on loopback
+    ("GET", "/health/ready"),
     # Calendar, issue tracker and storage in one request
     ("POST", "/workflows/meeting"),
     # Project Review workflows and approvals (C1, C5); also require sign-in

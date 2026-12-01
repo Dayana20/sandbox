@@ -318,14 +318,17 @@ jobs:
             "http://$OCI_HOST/health" || true)"
           [ "$code" = 301 ] || \
             fail_external gateway_enforcement "HTTP did not redirect to HTTPS"
-          set +e
-          code="$(curl --silent --max-time 5 --output /dev/null \
-            --write-out '%{http_code}' "http://$OCI_HOST:8000/health")"
-          curl_status=$?
-          set -e
-          if [ "$code" != 000 ] || { [ "$curl_status" -ne 7 ] && [ "$curl_status" -ne 28 ]; }; then
-            fail_external public_port_exposure "Private application port answered publicly"
-          fi
+          # The API (8000) and the agent (8001) answer on loopback only.
+          for private_port in 8000 8001; do
+            set +e
+            code="$(curl --silent --max-time 5 --output /dev/null \
+              --write-out '%{http_code}' "http://$OCI_HOST:$private_port/health")"
+            curl_status=$?
+            set -e
+            if [ "$code" != 000 ] || { [ "$curl_status" -ne 7 ] && [ "$curl_status" -ne 28 ]; }; then
+              fail_external public_port_exposure "Private application port answered publicly"
+            fi
+          done
 
       - name: Finalize verified release state
         id: finalize
@@ -479,14 +482,17 @@ jobs:
             "http://$OCI_HOST/health" || true)"
           [ "$code" = 301 ] || \
             fail_external gateway_enforcement "HTTP did not redirect to HTTPS"
-          set +e
-          code="$(curl --silent --max-time 5 --output /dev/null \
-            --write-out '%{http_code}' "http://$OCI_HOST:8000/health")"
-          curl_status=$?
-          set -e
-          if [ "$code" != 000 ] || { [ "$curl_status" -ne 7 ] && [ "$curl_status" -ne 28 ]; }; then
-            fail_external public_port_exposure "Private application port answered publicly"
-          fi
+          # The API (8000) and the agent (8001) answer on loopback only.
+          for private_port in 8000 8001; do
+            set +e
+            code="$(curl --silent --max-time 5 --output /dev/null \
+              --write-out '%{http_code}' "http://$OCI_HOST:$private_port/health")"
+            curl_status=$?
+            set -e
+            if [ "$code" != 000 ] || { [ "$curl_status" -ne 7 ] && [ "$curl_status" -ne 28 ]; }; then
+              fail_external public_port_exposure "Private application port answered publicly"
+            fi
+          done
 
       - name: Finalize automatic rollback
         id: recovery_finalize

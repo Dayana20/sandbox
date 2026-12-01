@@ -54,6 +54,7 @@ TESTING_STATUS.md
 local.db
 backups/
 db.env
+agent.env
 *.dump
 *.dump.age
 .restore-*/

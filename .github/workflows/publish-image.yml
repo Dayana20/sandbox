@@ -257,6 +257,31 @@ jobs:
             "http://127.0.0.1:${port}/" > root.json
           python -c 'import json; body=json.load(open("root.json")); assert body["status"] == "ok"'
 
+          # The same image runs the migrations and the agent, so both must work.
+          docker run --rm "$IMAGE" alembic heads | grep -q '(head)'
+          docker run --rm "$IMAGE" python -c \
+            "import services.agent.app, scripts.observability.status, scripts.observability.alerts"
+          agent="$(docker run --detach --rm --name "${name}-agent" \
+            --env AGENT_MODEL_PROVIDER=fake \
+            --publish 127.0.0.1::8001 \
+            "$IMAGE" python -m uvicorn services.agent.app:create_app --factory \
+              --host 0.0.0.0 --port 8001 --no-access-log)"
+          trap 'docker rm --force "$container" "$agent" >/dev/null 2>&1 || true' EXIT
+          agent_port="$(docker port "$agent" 8001/tcp | sed -n 's/^127\.0\.0\.1://p')"
+          ready=false
+          for _attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 2 "http://127.0.0.1:${agent_port}/health" > agent-health.json; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            docker logs "$agent"
+            exit 1
+          fi
+          python -c 'import json; assert json.load(open("agent-health.json")) == {"status": "ok"}'
+
           [ "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$IMAGE_ID" ] || {
             echo "::error::Image ID changed during smoke testing"
             exit 1

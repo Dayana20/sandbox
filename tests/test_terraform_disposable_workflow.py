@@ -551,7 +551,7 @@ def test_an_unreadable_answer_is_not_taken_for_a_missing_limit_or_cost(tmp_path:
         raise checks.OutputError("encoding fault")
 
     with pytest.raises(checks.OutputError):
-        checks.limits_of(oci, {"compartment_ocid": TENANCY, "availability_domain": AD}, str(tmp_path / "names.json"))
+        checks.limits_of(oci, {"compartment_ocid": TENANCY, "availability_domain": AD}, str(tmp_path / "names.json"))  # type: ignore[arg-type]
 
 
 def test_a_check_that_cannot_run_leaves_no_earlier_pass(

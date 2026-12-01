@@ -7,6 +7,14 @@
 !main.py
 !scripts/
 !scripts/verify_partner_provenance.py
+!scripts/__init__.py
+!scripts/observability/
+!scripts/observability/**
+!services/
+!services/**
+!alembic.ini
+!migrations/
+!migrations/**
 
 # Explicit defense in depth for credentials, even if the allowlist changes.
 .git

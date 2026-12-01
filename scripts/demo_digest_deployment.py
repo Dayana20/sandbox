@@ -79,6 +79,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    # Superseded in Stage 1F: this builds a single-service release, which the
+    # script no longer deploys. tests/stack/host/run.sh rehearses the releases
+    # of the API and agent against real Docker, PostgreSQL and a registry.
+    print("superseded by tests/stack/host/run.sh; see docs/HW3-M2-RELEASE-ENGINEERING.md")
+    return 2
     args = parse_args()
     if not args.confirm_local_demo:
         raise SystemExit("refusing to start containers without --confirm-local-demo")
