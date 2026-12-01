@@ -1,0 +1,24 @@
+# State and plans contain identifiers, addresses and instance metadata.
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan*
+*plan*.json
+.terraform/
+crash.log
+crash.*.log
+
+# Real values stay local. Only the *.example files are committed.
+*.tfvars
+*.tfvars.json
+*.local.*
+# Import blocks are copied from imports.tf.example only during an approved adoption.
+imports.tf
+
+# Keys never belong here.
+*.pem
+*.key
+.oci/
+
+# Lock files are committed.
+!.terraform.lock.hcl

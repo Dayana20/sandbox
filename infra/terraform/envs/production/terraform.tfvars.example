@@ -1,0 +1,22 @@
+# Copy to terraform.tfvars (ignored by Git) and fill in real values.
+# Everything below is a placeholder.
+
+region             = "us-ashburn-1"
+oci_config_profile = "DEFAULT"
+oci_auth           = "APIKey"
+
+compartment_ocid    = "ocid1.tenancy.oc1..REPLACE_ME"
+availability_domain = "xxxx:US-ASHBURN-AD-2"
+fault_domain        = "FAULT-DOMAIN-1"
+source_image_ocid   = "ocid1.image.oc1.iad.REPLACE_ME"
+
+expected_public_ip  = "203.0.113.10"
+expected_private_ip = "10.0.1.10"
+
+# Decide these two from the console. They have no defaults on purpose.
+# network_ownership_confirmed  = true
+# security_list_is_vcn_default = true
+
+# Only if the existing rules have descriptions.
+# ingress_rule_descriptions = { https = "..." }
+# egress_rule_description   = "..."

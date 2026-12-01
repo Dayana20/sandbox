@@ -183,13 +183,22 @@ def create_app(
 
     @app.get("/health/ready")
     def ready() -> JSONResponse:
+        # The API's readiness covers the database and schema it depends on.
         try:
-            response = requests.get(f"{settings.execution_api_url}/health", timeout=5)
+            response = requests.get(f"{settings.execution_api_url}/health/ready", timeout=10)
             api_ok = response.status_code == 200
         except requests.RequestException:
             api_ok = False
         if not api_ok:
-            return error(503, "not_ready", "The execution API is not reachable")
+            return error(503, "not_ready", "The execution API is not ready")
+        # This process has its own database role and URL, so check them too.
+        ping = getattr(store, "ping", None)
+        if ping is not None:
+            try:
+                ping()
+            except Exception as exc:
+                logger.error("readiness_failed reason=run_store error=%s", type(exc).__name__)
+                return error(503, "not_ready", "The agent's run store is not reachable")
         return JSONResponse({"status": "ok", "model_provider": settings.model_provider})
 
     @app.get("/metrics", include_in_schema=False)

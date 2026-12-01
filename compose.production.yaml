@@ -1,0 +1,103 @@
+# The application release: the execution API and the agent, one image, two
+# processes. scripts/deploy_release.py replaces, verifies and rolls back both
+# together. The database is a separate, long-lived stack (compose.data.yaml)
+# that a release never creates, recreates or removes.
+name: document-storage-production
+
+services:
+  api:
+    # This must be repository@sha256:... . The deployment validator rejects
+    # tags and Compose itself rejects a missing value before touching a service.
+    image: ${DOCSTORE_IMAGE:?DOCSTORE_IMAGE must be an immutable digest reference}
+    pull_policy: never
+    container_name: ${DOCSTORE_CONTAINER_NAME:-document-storage-api}
+    restart: unless-stopped
+    user: "10001:10001"
+    env_file:
+      - ${DOCSTORE_ENV_FILE:?DOCSTORE_ENV_FILE must name the host runtime environment file}
+    # Set here, over anything in the env file, so no host setting can turn on
+    # development sign-in or a local-only prototype in production. RELEASE
+    # comes from the release, so it is never part of the env file.
+    environment:
+      ENV: production
+      AUTH_MODE: session
+      LOCAL_DROPBOX_OAUTH: "0"
+      LOCAL_SLACK_SIGN_IN: "0"
+      LOCAL_AUTH_DATABASE: "0"
+      LOCAL_USER_DROPBOX_OAUTH: "0"
+      LOCAL_USER_CALENDAR_OAUTH: "0"
+      LOCAL_USER_TRELLO_OAUTH: "0"
+      RELEASE: ${DOCSTORE_RELEASE:-unknown}
+    ports:
+      - "127.0.0.1:${DOCSTORE_HOST_PORT:-8000}:8000"
+    volumes:
+      - type: bind
+        source: ${DOCSTORE_SECRETS_DIR:?DOCSTORE_SECRETS_DIR must name the host secrets directory}
+        target: /app/secrets
+        read_only: true
+    networks:
+      - default
+      - backend
+    # Liveness only. Readiness (/health/ready) is what the release checks.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Measured peak 329 MiB with two 150 MiB uploads, 115 MiB idle
+    # (docs/HW3-M2-INTEGRATION.md, resource consumption).
+    mem_limit: 512m
+    pids_limit: 128
+
+  agent:
+    image: ${DOCSTORE_IMAGE:?DOCSTORE_IMAGE must be an immutable digest reference}
+    pull_policy: never
+    container_name: ${DOCSTORE_AGENT_CONTAINER_NAME:-document-storage-agent}
+    restart: unless-stopped
+    user: "10001:10001"
+    command: ["python", "-m", "uvicorn", "services.agent.app:create_app", "--factory",
+              "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log"]
+    # Its own file: the agent's database role and model key, and none of the
+    # API's provider credentials.
+    env_file:
+      - ${DOCSTORE_AGENT_ENV_FILE:?DOCSTORE_AGENT_ENV_FILE must name the agent's environment file}
+    environment:
+      ENV: production
+      AUTH_MODE: session
+      EXECUTION_API_URL: http://api:8000
+      RELEASE: ${DOCSTORE_RELEASE:-unknown}
+    ports:
+      - "127.0.0.1:${DOCSTORE_AGENT_PORT:-8001}:8001"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - default
+      - backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Measured peak 102 MiB across the functional and load checks.
+    mem_limit: 192m
+    pids_limit: 128
+
+networks:
+  default: {}
+  # Created by compose.data.yaml, which must be running first.
+  backend:
+    external: true
+    name: ${DOCSTORE_BACKEND_NETWORK:-docstore-backend}
