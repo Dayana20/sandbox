@@ -6,6 +6,7 @@ file name or issue title containing [brackets] can't restyle the output.
 
 from typing import Any
 
+from rich import box
 from rich.console import Group, RenderableType
 from rich.panel import Panel
 from rich.table import Table
@@ -61,6 +62,33 @@ OVERALL: dict[str, tuple[str, str, str]] = {
     "expired": ("expired", "yellow", "It expired before anyone approved it. Run the workflow again."),
     "executing": ("working", "cyan", "Saving now."),
 }
+
+
+# The owl's face for each mood. It reacts to results; the words stay the same.
+FACES = {"happy": "(^,^)", "worried": "(o,O)", "thinking": "(-,-)", "calm": "(O,O)"}
+HAPPY = {"completed", "verified_completed"}
+WORRIED = {"failed", "uncertain", "partially_completed", "stopped", "expired"}
+
+
+def mood_for(status: str) -> str:
+    if status in HAPPY:
+        return "happy"
+    if status in WORRIED:
+        return "worried"
+    return "calm"
+
+
+def owl(mood: str, message: RenderableType) -> Table:
+    """A small owl whose face shows the mood, saying the message in a bubble."""
+    border = {"happy": "green", "worried": "red", "thinking": "cyan"}.get(mood, "magenta")
+    body = Text(f" ,___,\n {FACES.get(mood, FACES['calm'])}\n /)__)", style="bold yellow")
+    scene = Table.grid(padding=(0, 1))
+    scene.add_column()
+    scene.add_column(vertical="middle")
+    scene.add_column()
+    scene.add_row(body, Text("<", style="dim"),
+                  Panel(message, box=box.ROUNDED, border_style=border, padding=(0, 1), expand=False))
+    return scene
 
 
 def tag(label: str, style: str) -> Text:

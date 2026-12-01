@@ -25,8 +25,9 @@ class ApiClient:
     def base_url(self) -> str:
         return self.http.base_url
 
-    def health(self) -> dict[str, Any]:
-        result: dict[str, Any] = self.http.request("GET", "/health")
+    def health(self, timeout: float | None = None) -> dict[str, Any]:
+        extra: dict[str, Any] = {"timeout": timeout} if timeout else {}
+        result: dict[str, Any] = self.http.request("GET", "/health", **extra)
         return result
 
     def list_files(self, path: str = "/") -> list[dict[str, Any]]:

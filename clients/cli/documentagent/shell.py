@@ -8,6 +8,7 @@ The shell only shows what the services report. Sign-in, authorization,
 approval checks and every change happen on the server.
 """
 
+import random
 import re
 import shlex
 import time
@@ -19,13 +20,14 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
+from rich import box
 from rich.console import Console, RenderableType
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from documentagent import __version__
 from documentagent.agent_client import RUN_TIMEOUT_SECONDS, AgentClient
 from documentagent.api_client import ApiClient
 from documentagent.config import Config
@@ -35,7 +37,9 @@ from documentagent.formatter import (
     error_block,
     failed_step_block,
     files_table,
+    mood_for,
     outcome_lines,
+    owl,
     proposal_panel,
     readiness_summary,
     status_line,
@@ -43,6 +47,28 @@ from documentagent.formatter import (
 )
 from documentagent.http import HttpService
 from documentagent.session import Session, SessionStore
+
+OWL = r"""
+  ,___,
+  (O,O)
+  /)__)
+ --"-"--
+"""
+
+TIPS = [
+    "Press Enter any time to see the menu again.",
+    "Nothing is saved until you approve the exact change.",
+    "Ctrl+C stops the agent mid-thought; finished steps are kept.",
+    "Type \"l\" at an approval to decide later; it waits for you.",
+    "You can also just ask, e.g. \"What's missing for ATLAS?\"",
+]
+
+# Menu label -> icon.
+ICONS = {
+    "Sign in": "🔑", "Check the services": "🔌", "Help": "📖", "What's missing?": "🔍",
+    "Prepare a review": "📝", "Ask in plain English": "💬", "Approve or reject": "✅",
+    "Check progress": "📊", "Browse files": "📂", "Sign out": "🚪",
+}
 
 DEV_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -143,9 +169,8 @@ class Shell:
         self.show_menu()
         _enable_line_editing(["/" + name for name in self.commands])
         while not self.quit_requested:
-            prompt = "\n[bold yellow]answer ›[/] " if self.clarifying_run else "\n[bold cyan]›[/] "
             try:
-                line = self.ui.ask(prompt).strip()
+                line = self.ui.ask(self.prompt_text()).strip()
             except EOFError:
                 self.ui.print()
                 return 0
@@ -162,7 +187,7 @@ class Shell:
             self.handle(line)
             if not self.clarifying_run and not self.quit_requested and not self.menu_shown:
                 self.ui.print("[dim]Press Enter for the menu, or type a number, a /command or a question.[/]")
-        self.ui.print("[dim]Bye![/]")
+        self.ui.print("[magenta]🦉 Bye! Good luck with the review.[/]")
         return 0
 
     def handle(self, line: str) -> int:
@@ -203,7 +228,7 @@ class Shell:
             self.store.clear(self.config.api_url)
             self.session = None
         url = self.config.agent_url if self.config.agent_url in error.message else self.config.api_url
-        self.ui.print(error_block(error, url))
+        self.ui.print(owl("worried", error_block(error, url)))
 
     def usage(self, name: str) -> int:
         self.ui.print(Text(f"Usage: {self.commands[name].usage}", style="yellow"))
@@ -212,21 +237,47 @@ class Shell:
     # --- display --------------------------------------------------------------
 
     def print_banner(self) -> None:
-        greeting = (
-            Text.assemble(("Welcome back, ", "bold"), (self.session["email"] or "there", "bold green"), ("!", "bold"))
-            if self.session
-            else Text("Welcome to DocumentAgent!", style="bold")
-        )
-        body = Text.assemble(
-            greeting, "\n\n",
-            "I prepare your project reviews from your ",
-            ("notes", "cyan"), " (Dropbox), ", ("open issues", "cyan"), " (Trello) and ",
-            ("meetings", "cyan"), " (Google Calendar).\n",
-            ("Nothing is saved until you approve the exact change.", "yellow"), "\n\n",
-            (f"v{__version__} · API {self.config.api_url} · Agent {self.config.agent_url}", "dim"),
-        )
-        self.ui.print(Panel(body, title="[bold cyan] DocumentAgent [/]", subtitle="Project Review Agent",
-                            title_align="left", subtitle_align="right", border_style="cyan", padding=(1, 2)))
+        """The owl says hello, how the services are doing (a real check) and a tip."""
+        name = self.session["email"] if self.session and self.session["email"] else None
+        bubble = Text()
+        bubble.append(f"{part_of_day(datetime.now().hour)}, ", style="bold")
+        bubble.append(name or "there", style="bold green" if name else "bold")
+        bubble.append("!\n" if name else "! Sign in to get started.\n", style="bold")
+        bubble.append_text(self.service_mood())
+        bubble.append(f"\nTip: {random.choice(TIPS)}", style="dim italic")
+
+        scene = Table.grid(padding=(0, 1))
+        scene.add_column(style="bold yellow")
+        scene.add_column(vertical="middle")
+        scene.add_column()
+        scene.add_row(Text(OWL.strip("\n")), Text("<", style="dim"),
+                      Panel(bubble, box=box.ROUNDED, border_style="magenta", padding=(0, 1)))
+        self.ui.print()
+        self.ui.print(scene)
+        self.ui.print(Text.assemble(("\n  DocumentAgent", "bold magenta"), (" · your project review helper", "dim")))
+
+    def service_mood(self) -> Text:
+        """Check both services quickly and say how they are, in plain words."""
+        down: list[str] = []
+        services: tuple[tuple[str, ApiClient | AgentClient], ...] = (("the API", self.api), ("the agent", self.agent))
+        for label, service in services:
+            try:
+                service.health(timeout=3.0)
+            except ApiError as error:
+                down.append(f"{label} ({error.code})")
+        if not down:
+            return Text("Everything's awake and ready. ✨", style="green")
+        if len(down) == 1 and down[0].startswith("the agent"):
+            return Text(f"Heads up: {down[0]} isn't answering, but\n/readiness and /review still work.",
+                        style="yellow")
+        return Text(f"Hmm, I can't reach {' or '.join(down)}.\nIs local_stack.py running? (see README)", style="yellow")
+
+    def prompt_text(self) -> str:
+        if self.clarifying_run:
+            return "\n[bold yellow]answer ›[/] "
+        user = escape(self.session["email"]) if self.session and self.session["email"] else "guest"
+        colour = "green" if self.session else "dim"
+        return f"\n[bold {colour}]{user}[/] [magenta]✦[/] "
 
     # --- the menu ---------------------------------------------------------------
 
@@ -252,12 +303,13 @@ class Shell:
 
     def show_menu(self) -> None:
         table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 2))
-        table.add_column(style="bold cyan", justify="right")
+        table.add_column(style="bold magenta", justify="right")
+        table.add_column()
         table.add_column(style="bold")
         table.add_column(style="dim")
         for number, (label, description, _) in enumerate(self.menu(), start=1):
-            table.add_row(str(number), label, description)
-        table.add_row("q", "Quit", "")
+            table.add_row(str(number), ICONS.get(label, "•"), label, description)
+        table.add_row("q", "👋", "Quit", "")
         self.ui.print()
         self.ui.print(Text("What would you like to do?", style="bold"))
         self.ui.print(table)
@@ -278,7 +330,7 @@ class Shell:
             self.ui.print(Text(f"Pick a number from 1 to {len(items)}, or q to quit.", style="yellow"))
             return 2
         label, _, action = items[index]
-        self.ui.print(Text(f"\n── {label} ──", style="bold cyan"))
+        self.ui.print(Text(f"\n{ICONS.get(label, '•')}  {label}", style="bold magenta"))
         return action()
 
     # --- guided actions: ask for what's needed, then run the same handlers ----------
@@ -438,7 +490,7 @@ class Shell:
 
     def run_workflow(self, scenario: str, inputs: dict[str, Any], title: str) -> int:
         self.ui.print(Text.assemble((title, "bold"), (" (fixed workflow, no AI)", "dim")))
-        with self.ui.working("Reading notes, issues and meetings..."):
+        with self.ui.working("(-,-) reading notes, issues and meetings..."):
             workflow = self.api.start_workflow(scenario, inputs, idempotency_key=f"cli:{uuid.uuid4()}")
         return self.show_workflow(workflow, decide=True)
 
@@ -450,7 +502,7 @@ class Shell:
         status = str(workflow.get("status"))
 
         if status == "failed" and workflow.get("error"):
-            self.ui.print(failed_step_block(workflow))
+            self.ui.print(owl("worried", failed_step_block(workflow)))
             return 1
         if workflow.get("scenario") == "review_readiness" and workflow.get("result"):
             self.ui.print(readiness_summary(workflow["result"]))
@@ -459,7 +511,7 @@ class Shell:
                 return self.review_proposal(str(workflow["proposal_id"]))
             self.ui.print(Text(f"Decide with /approve {workflow['proposal_id']} or /reject {workflow['proposal_id']}",
                                style="yellow"))
-        self.ui.print(status_line(status, f"Workflow {workflow_id}"))
+        self.ui.print(owl(self.workflow_mood(workflow), status_line(status, f"Workflow {workflow_id}")))
         return 0 if status in GOOD_ENDINGS or status == "cancelled" else 1
 
     # --- approvals ---------------------------------------------------------------
@@ -498,7 +550,7 @@ class Shell:
         for line in outcome_lines(proposal):
             self.ui.print(line)
         status = str(proposal.get("status"))
-        self.ui.print(status_line(status, f"Proposal {proposal.get('proposal_id')}"))
+        self.ui.print(owl(mood_for(status), status_line(status, f"Proposal {proposal.get('proposal_id')}")))
         return 0 if status in GOOD_ENDINGS else 1
 
     def cmd_approve(self, args: list[str]) -> int:
@@ -526,7 +578,7 @@ class Shell:
         client_request_id = f"cli:{uuid.uuid4()}"
         answering = self.clarifying_run
         try:
-            with self.ui.working("Working on it... (Ctrl+C to cancel)"):
+            with self.ui.working("(-,-) the owl is thinking... (Ctrl+C to cancel)"):
                 if answering:
                     run = self.agent.answer(answering, message)
                 else:
@@ -571,13 +623,22 @@ class Shell:
                 return self.review_proposal(str(run["proposal_id"]))
             self.ui.print(Text(f"Decide with /approve {run['proposal_id']}", style="yellow"))
             return 0
-        self.ui.print(status_line(status, f"Run {run_id}"))
+        said = status_line(status, f"Run {run_id}")
         if status == "failed":
-            self.ui.print(Text("        What to do: try again in a minute, or use the fixed workflow "
-                               "(/readiness, /review), which doesn't need the agent.", style="dim"))
+            said.append("\nWhat to do: try again in a minute, or use the fixed workflow (/readiness, /review), "
+                        "which doesn't need the agent.", style="dim")
         elif status == "stopped":
-            self.ui.print(Text("        What to do: ask something narrower, or use /readiness or /review.", style="dim"))
+            said.append("\nWhat to do: ask something narrower, or use /readiness or /review.", style="dim")
+        self.ui.print(owl(mood_for(status), said))
         return 0 if status in GOOD_ENDINGS or status == "running" else 1
+
+    @staticmethod
+    def workflow_mood(workflow: dict[str, Any]) -> str:
+        """Readiness with something missing is a calm 'heads up', not a celebration."""
+        result = workflow.get("result") or {}
+        if workflow.get("status") == "completed" and isinstance(result, dict) and result.get("missing"):
+            return "calm"
+        return mood_for(str(workflow.get("status")))
 
     def cmd_quit(self, args: list[str]) -> int:
         self.quit_requested = True
@@ -613,13 +674,13 @@ class Shell:
         if item_id.startswith("run_"):
             self.clarifying_run = None
             run = self.agent.cancel_run(item_id)
-            self.ui.print(status_line(str(run.get("status")), f"Run {item_id}"))
+            self.ui.print(owl("calm", status_line(str(run.get("status")), f"Run {item_id}")))
             return 0
         if item_id.startswith("pr_"):
             self.ui.print("A proposal isn't cancelled; reject it instead: /reject " + item_id)
             return 2
         workflow = self.api.cancel_workflow(item_id)
-        self.ui.print(status_line(str(workflow.get("status")), f"Workflow {item_id}"))
+        self.ui.print(owl("calm", status_line(str(workflow.get("status")), f"Workflow {item_id}")))
         return 0
 
     # --- other ------------------------------------------------------------------------
@@ -696,3 +757,11 @@ def _enable_line_editing(words: list[str]) -> None:
 def next_friday(today: date) -> date:
     """The coming Friday (a week ahead if today is Friday)."""
     return today + timedelta(days=(4 - today.weekday()) % 7 or 7)
+
+
+def part_of_day(hour: int) -> str:
+    if hour < 12:
+        return "Good morning"
+    if hour < 17:
+        return "Good afternoon"
+    return "Good evening"

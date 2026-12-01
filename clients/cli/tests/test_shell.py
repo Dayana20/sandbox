@@ -373,10 +373,19 @@ def test_welcome_screen_and_quit(cli: Cli) -> None:
     cli.terminal.answers.extend(["q"])
     assert cli.shell.repl() == 0
     out = cli.terminal.read()
-    assert "Welcome to DocumentAgent!" in out
-    assert "Nothing is saved until you approve" in out
-    assert re.search(r"1 +Sign in", out)
+    assert "(O,O)" in out                                 # the owl
+    assert "Sign in to get started" in out
+    assert "Everything's awake and ready" in out          # both services really answered
+    assert "Tip:" in out
+    assert re.search(r"1 +🔑 +Sign in", out)
+    assert "guest[/] [magenta]✦" in cli.terminal.prompts[0]
     assert "Bye!" in out
+
+
+def test_part_of_day() -> None:
+    from documentagent.shell import part_of_day
+
+    assert (part_of_day(9), part_of_day(14), part_of_day(20)) == ("Good morning", "Good afternoon", "Good evening")
 
 
 def test_next_friday() -> None:
@@ -386,3 +395,49 @@ def test_next_friday() -> None:
 
     assert next_friday(date(2026, 12, 1)) == date(2026, 12, 4)   # Tuesday
     assert next_friday(date(2026, 12, 4)) == date(2026, 12, 11)  # Friday -> next week
+
+
+def test_owl_warns_when_the_agent_is_down(stack: Stack) -> None:
+    api = Cli(stack, []).shell.api.http._http._transport
+
+    def agent_down(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "agent.test":
+            raise httpx.ConnectError("refused", request=request)
+        return api.handle_request(request)
+
+    terminal = Terminal()
+    shell = Shell(Config("http://api.test", "http://agent.test"), MemoryStore(), ui=terminal.ui,
+                  transport=httpx.MockTransport(agent_down))
+    shell.print_banner()
+    out = terminal.read()
+    assert "the agent (connection_failed) isn't answering" in out
+    assert "/review still work" in out
+
+
+def test_prompt_shows_who_is_signed_in(cli: Cli) -> None:
+    cli.login()
+    assert "alice[/] [magenta]✦" in cli.shell.prompt_text()
+
+
+def test_owl_is_happy_when_saved_and_worried_when_a_step_fails(tmp_path: Any) -> None:
+    for stack in make_stack(tmp_path):
+        cli = Cli(stack, [])
+        cli.login()
+        _, out = cli.run("/review ATLAS 2026-12-05", answers=["a"])
+        assert "(^,^)" in out and "Saved, and checked" in out
+
+    down = ServiceError(IssueCode.PROVIDER_ERROR, "Trello is down", provider_involved=True)
+    (tmp_path / "down").mkdir()
+    for stack in make_stack(tmp_path / "down", issue_failures={"list_issues": down}):
+        cli = Cli(stack, [])
+        cli.login()
+        _, out = cli.run("/review ATLAS 2026-12-05")
+        assert "(o,O)" in out and "What to do:" in out
+
+
+def test_owl_is_calm_when_something_is_missing_or_rejected(cli: Cli) -> None:
+    cli.login()
+    _, out = cli.run("/readiness ATLAS")  # no meeting yet
+    assert "(O,O)" in out and "(^,^)" not in out
+    _, out = cli.run("/review ATLAS 2026-12-05", answers=["r"])
+    assert "(O,O)" in out and "Nothing was saved" in out
