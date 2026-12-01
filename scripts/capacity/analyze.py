@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import summarize as S  # noqa: E402
+import summarize as S  # type: ignore[import-not-found]  # noqa: E402
 
 # Upload windows: the size, in MiB, of what was sent in them. Concurrent windows add up.
 UPLOADS = {

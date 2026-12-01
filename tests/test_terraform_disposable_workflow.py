@@ -639,7 +639,7 @@ def test_the_bootstrap_checks_are_unchanged():
 
 
 def test_the_deployed_expectations_are_the_compose_files():
-    import yaml
+    import yaml  # type: ignore[import-untyped]
 
     root = SCRIPTS.parents[2]
     production = yaml.safe_load((root / "compose.production.yaml").read_text(encoding="utf-8"))["services"]
@@ -683,7 +683,7 @@ def test_the_deployed_state_needs_its_release_and_an_unknown_state_is_refused(se
 
 
 # The outside of the deployed host: what a caller on the internet sees.
-def judge_outside(monkeypatch: pytest.MonkeyPatch, *, open_ports: set[int] = frozenset({22, 80, 443}), statuses: dict[str, int] | None = None,
+def judge_outside(monkeypatch: pytest.MonkeyPatch, *, open_ports: set[int] | frozenset[int] = frozenset({22, 80, 443}), statuses: dict[str, int] | None = None,
                   oversize: str = "HTTP/1.1 413 Request Entity Too Large", redirect: tuple[int, str] = (301, "https://x/health"),
                   context: Any = object(), body: str = '{"status":"ok"}') -> list[str]:
     statuses = {"/health": 200, "/health/provider": 401, "/agent/health": 401} | (statuses or {})
