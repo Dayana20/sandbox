@@ -299,6 +299,7 @@ compared with the record taken before the first test
 | From outside | health 200, `/health/provider` and `/agent/` 401 without a login, `http` redirects to `https`, an announced 151 MiB + 1 body gets 413; ports 8000, 8001, 5432 and 5000 closed |
 | Containers over the whole run | 0 restarts, 0 OOM kills |
 | Production | not contacted |
+| **Deployed-host verification** (`disposable.ps1 -Action verify -State deployed`, after the run) | **100 of 100 checks passed, 0 failed** at 22:40 UTC: the three expected containers only, each healthy with 0 restarts; the release record, image, commit and registry digest equal the recorded rehearsal; production mode and no local-only switch; secret files readable only by the deploy user; API and agent on loopback only, gateway and SSH public, nothing else listening; TLS verified against the host's own certificate; `/health` 200, protected routes 401, redirect 301, 413 on an oversize announcement; ports 8000, 8001, 5432, 5000 and 111 closed from outside; production `/health` 200. [Record](evidence/capacity/deployed-host-verification.json), [output](evidence/capacity/deployed-host-verification.txt) |
 
 A schema hash could not be compared: `pg_dump` output differs between two
 consecutive runs. The pre-test row counts were captured once and I overwrote that
@@ -351,8 +352,9 @@ before the watchdog stopped it; and every step is one run.
 
 ## 14. Evidence and reproduction
 
-Everything is in [docs/evidence/capacity/](evidence/capacity/): the result of
-every step (JSON and Markdown; the per-call arrays are kept only for the launch
+Everything is in [docs/evidence/capacity/](evidence/capacity/): the deployed-host
+verification ([the two states and what each checks](HW3-M2-DISPOSABLE-RUNBOOK.md#two-states-bootstrap-and-deployed)),
+the result of every step (JSON and Markdown; the per-call arrays are kept only for the launch
 run), the per-window resource analysis, the upload logs, the safety stops, the
 identity before and after, and the raw samples (`samples.txt.gz`, `marks.txt`).
 They hold counts, timings and verdicts, with no credentials, addresses or

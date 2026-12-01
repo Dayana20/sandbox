@@ -9,7 +9,8 @@ Subcommands:
     gate           re-judge a plan immediately before it is applied
     verify-state   the state holds only this environment
     verify-cloud   read-only OCI view of the environment and of production
-    verify-host    checks on the new VM over SSH, and from outside
+    verify-host    checks on the VM over SSH, and from outside. --state bootstrap (the default) is a
+                   freshly provisioned VM; --state deployed is the VM with a release on it
     verify-destroyed  nothing of this environment is left
     evidence       write a summary without identifiers or addresses
 
@@ -40,9 +41,10 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
-sys.path[:0] = [str(SCRIPTS), str(SCRIPTS / "adoption")]
+sys.path[:0] = [str(HERE), str(SCRIPTS), str(SCRIPTS / "adoption")]
 
 import adoption_checks  # type: ignore[import-not-found]  # noqa: E402
+import pinned_tls  # type: ignore[import-not-found]  # noqa: E402
 import check_disposable_plan as guard  # type: ignore[import-not-found]  # noqa: E402
 from adoption_checks import ConfigError, Report, sha256  # type: ignore[import-not-found]  # noqa: E402
 
@@ -601,25 +603,189 @@ def parse_host_report(text: str) -> dict[str, str]:
     return dict(line.split("=", 1) for line in text.splitlines() if re.match(r"^[a-z0-9_]+=", line))
 
 
-def judge_host(report: Report, host: dict[str, str]) -> None:
-    def number(key: str) -> int:
-        return int(host.get(key, "0") or 0) if host.get(key, "0").isdigit() else 0
+def number(host: dict[str, str], key: str) -> int:
+    return int(host.get(key, "0") or 0) if host.get(key, "0").isdigit() else 0
 
+
+def words(host: dict[str, str], key: str) -> list[str]:
+    return host.get(key, "").split()
+
+
+def judge_shared(report: Report, host: dict[str, str]) -> None:
+    """What holds on a fresh VM and on one with a release: the platform, the firewall, the SSH policy."""
     exact = {
         "cloud_init": "done", "os": "ubuntu 24.04", "arch": "x86_64", "docker": "29.9.3", "compose": "5.7.1",
-        "docker_run": "ok", "containers_running": "0", "docker_service": "active", "nginx_service": "active",
-        "cron_service": "active", "nginx_config": "valid", "certbot": "5.10.0", "firewall_80": "accept",
-        "firewall_443": "accept", "firewall_8000_rules": "0", "dir_sandbox": "ubuntu:750", "dir_secrets": "root:711",
-        "dir_release_state": "ubuntu:700", "dir_m2": "ubuntu:700", "env_file": "absent",
+        "docker_service": "active", "nginx_service": "active", "cron_service": "active", "nginx_config": "valid",
+        "certbot": "5.10.0", "firewall_80": "accept", "firewall_443": "accept", "firewall_8000_rules": "0",
+        "dir_sandbox": "ubuntu:750", "dir_secrets": "root:711", "dir_release_state": "ubuntu:700", "dir_m2": "ubuntu:700",
         "password_authentication": "no", "gateway_script": "present",
     }
     for key, wanted in exact.items():
         report.check(f"{key} = {wanted} (got {host.get(key) or 'nothing'})", host.get(key) == wanted)
     for key, least in (("memory_total_mib", 900), ("swap_mib", 2000), ("root_disk_gib", 45), ("root_free_gib", 35)):
-        report.check(f"{key} at least {least} (got {host.get(key) or 'nothing'})", number(key) >= least)
+        report.check(f"{key} at least {least} (got {host.get(key) or 'nothing'})", number(host, key) >= least)
+
+
+def judge_host(report: Report, host: dict[str, str]) -> None:
+    """The bootstrap state: a new VM with nothing deployed on it."""
+    judge_shared(report, host)
+    exact = {"docker_run": "ok", "containers_running": "0", "env_file": "absent"}
+    for key, wanted in exact.items():
+        report.check(f"{key} = {wanted} (got {host.get(key) or 'nothing'})", host.get(key) == wanted)
     listening = set(host.get("listening", "").split())
     report.check("SSH listens; nothing listens on 80, 443 or 8000",
                  "22" in listening and not listening & {"80", "443", "8000"})
+
+
+STATES = ("bootstrap", "deployed")
+MIB = 1024 * 1024
+# The deployed layout: compose.production.yaml (api, agent) and compose.yaml (db). A test ties these to the files.
+DEPLOYED_CONTAINERS: dict[str, dict[str, Any]] = {
+    "api": {"name": "document-storage-api", "user": "10001:10001", "memory": 512 * MIB, "pids": 128,
+            "published": ["127.0.0.1:8000->8000/tcp"], "mounts": ["/app/secrets"]},
+    "agent": {"name": "document-storage-agent", "user": "10001:10001", "memory": 192 * MIB, "pids": 128,
+              "published": ["127.0.0.1:8001->8001/tcp"], "mounts": []},
+    "db": {"name": "document-storage-db", "user": "", "memory": 192 * MIB, "pids": 64, "published": [], "mounts": None},
+}
+LOCAL_ONLY_FLAGS = ("LOCAL_AUTH_DATABASE", "LOCAL_DROPBOX_OAUTH", "LOCAL_SLACK_SIGN_IN", "LOCAL_USER_CALENDAR_OAUTH",
+                    "LOCAL_USER_DROPBOX_OAUTH", "LOCAL_USER_TRELLO_OAUTH")
+# Listening on every address: the gateway and SSH, and rpcbind that the image ships with. Loopback: the two
+# services behind the gateway, and the resolver.
+PUBLIC_PORTS, ALLOWED_PUBLIC_PORTS = {22, 80, 443}, {22, 80, 443, 111}
+LOOPBACK_PORTS, ALLOWED_LOOPBACK_PORTS = {8000, 8001}, {53, 8000, 8001}
+# Never reachable from outside: the two services, the database, the temporary registry, rpcbind.
+PRIVATE_PORTS = (8000, 8001, 5432, 5000, 111)
+
+
+def load_release_expectation(path: Path) -> dict[str, str]:
+    """The release the host must be running: the commit and image of the recorded rehearsal (a sanitized file)."""
+    release = read_json(path).get("release") or {}
+    expect = {"commit": release.get("git_commit_sha", ""), "image_id": release.get("image_id_config_digest", ""),
+              "manifest_digest": release.get("registry_manifest_digest", "")}
+    require(re.fullmatch(r"[0-9a-f]{40}", expect["commit"]), "the release evidence has no commit")
+    require(re.fullmatch(r"sha256:[0-9a-f]{64}", expect["image_id"]), "the release evidence has no image id")
+    require(re.fullmatch(r"sha256:[0-9a-f]{64}", expect["manifest_digest"]), "the release evidence has no manifest digest")
+    return expect
+
+
+def judge_deployed(report: Report, host: dict[str, str], release: dict[str, str]) -> None:
+    """The deployed state: the host runs exactly the intended release, privately, behind the gateway.
+
+    Nothing from the bootstrap list is dropped without a replacement that checks the deployment: no containers
+    becomes exactly these three, no environment file becomes files that only their owner can read, SSH alone
+    listening becomes the gateway and SSH on every address and the services on loopback only.
+    """
+    judge_shared(report, host)
+    check = report.check
+
+    # A value the host did not report is not a value of nothing: an empty list of mounts must be printed to count.
+    required = ["state", "docker_driver", "containers_running_names", "backend_network_internal", "ctr_api_revision", "ctr_api_env",
+                "ctr_agent_env", "release_record", "release_checkout_commit", "file_env", "file_agent_env", "file_db_env",
+                "file_gateway_password", "file_htpasswd", "htpasswd_users", "file_tls_key", "gateway_login_files",
+                "gateway_body_limit", "gateway_agent_route", "gateway_proxy_targets", "gateway_cert_valid_24h", "ready_api",
+                "ready_agent", "listening", "loopback_listening", "firewall_private_rules"]
+    required += [f"ctr_{key}_{field}" for key in DEPLOYED_CONTAINERS for field in (
+        "state", "health", "restarts", "oom", "image", "user", "memory", "pids", "restart_policy", "published", "networks", "mounts")]
+    if host.get("release_record") == "readable":
+        required += [f"release_{field}" for field in ("deployment", "status", "kind", "rehearsal", "commit", "image_id", "manifest_digest",
+                                                      "api_image", "agent_image", "current_is_known_good", "last_outcome")]
+    missing = [key for key in required if key not in host]
+    check(f"the host reported every value the deployed checks need (missing: {', '.join(missing) or 'none'})", not missing)
+
+    # The containers: exactly these three, healthy, unrestarted, limited, and bound only where intended.
+    expected_names = {spec["name"] for spec in DEPLOYED_CONTAINERS.values()}
+    running = set(words(host, "containers_running_names"))
+    check(f"exactly the three expected containers run (got {' '.join(sorted(running)) or 'none'})", running == expected_names)
+    check(f"docker uses the classic image store (got {host.get('docker_driver') or 'nothing'})", host.get("docker_driver") == "overlay2")
+    for key, spec in DEPLOYED_CONTAINERS.items():
+        prefix, label = f"ctr_{key}_", spec["name"]
+        got = lambda name: host.get(prefix + name, "")  # noqa: E731
+        check(f"{label} is running and healthy (got {got('state') or 'nothing'}, {got('health') or 'nothing'})",
+              got("state") == "running" and got("health") == "healthy")
+        check(f"{label} has not restarted or been killed for memory (restarts {got('restarts') or '?'}, oom {got('oom') or '?'})",
+              got("restarts") == "0" and got("oom") == "false")
+        check(f"{label} runs as user {spec['user'] or '(the image default)'} (got {got('user') or '(the image default)'})",
+              got("user") == spec["user"])
+        check(f"{label} has its memory limit {spec['memory'] // MIB} MiB and {spec['pids']} processes "
+              f"(got {number(host, prefix + 'memory') // MIB} MiB, {got('pids') or '?'})",
+              got("memory") == str(spec["memory"]) and got("pids") == str(spec["pids"]))
+        check(f"{label} restarts unless stopped (got {got('restart_policy') or 'nothing'})", got("restart_policy") == "unless-stopped")
+        published = sorted(words(host, prefix + "published"))
+        check(f"{label} publishes only {spec['published'] or 'nothing'} (got {published or 'nothing'})", published == spec["published"])
+        mounts = words(host, prefix + "mounts")
+        check(f"{label} has no Docker socket and no test directory mounted (mounts {mounts or 'none'})",
+              "/var/run/docker.sock" not in mounts and "/app/tests" not in mounts)
+        if spec["mounts"] is not None:
+            check(f"{label} mounts only {spec['mounts'] or 'nothing'} (got {mounts or 'nothing'})", sorted(mounts) == sorted(spec["mounts"]))
+        check(f"{label} is on the internal backend network", "docstore-backend" in words(host, prefix + "networks"))
+    check(f"the backend network is internal (got {host.get('backend_network_internal') or 'nothing'})",
+          host.get("backend_network_internal") == "true")
+
+    # The release: the host's own record, the expected release, and what is running must all be one thing.
+    check("the release record is readable", host.get("release_record") == "readable")
+    check(f"the release record is a successful rehearsal deployment (got {host.get('release_deployment') or 'nothing'}, "
+          f"{host.get('release_status') or 'nothing'}, rehearsal {host.get('release_rehearsal') or 'nothing'})",
+          bool(host.get("release_deployment")) and host.get("release_status") == "succeeded"
+          and host.get("release_kind") == "registry_release" and host.get("release_rehearsal") == "True"
+          and host.get("release_last_outcome") == "succeeded")
+    check("the known-good record is the current record", host.get("release_current_is_known_good") == "yes")
+    check(f"the known-good commit is the expected {release['commit'][:12]} (got {host.get('release_commit', 'nothing')[:12]})",
+          host.get("release_commit") == release["commit"])
+    check("the checkout the scripts came from is at that commit", host.get("release_checkout_commit") == release["commit"])
+    check(f"the known-good image is the expected {release['image_id'][:19]}... (got {host.get('release_image_id', 'nothing')[:19]}...)",
+          host.get("release_image_id") == release["image_id"])
+    check("the known-good registry digest is the expected one", host.get("release_manifest_digest") == release["manifest_digest"])
+    check("the API and the agent run that image, and the record says so",
+          {host.get("ctr_api_image"), host.get("ctr_agent_image"), host.get("release_api_image"),
+           host.get("release_agent_image")} == {release["image_id"]})
+    check("the image was built from that commit (its revision label)", host.get("ctr_api_revision") == release["commit"])
+
+    # Runtime configuration: production mode, no development switch, and controlled providers on this disposable host.
+    api = dict(item.split("=", 1) for item in words(host, "ctr_api_env"))
+    agent = dict(item.split("=", 1) for item in words(host, "ctr_agent_env"))
+    check(f"the API runs ENV=production, AUTH_MODE=session, release {release['commit'][:12]} "
+          f"(got {api.get('ENV')}, {api.get('AUTH_MODE')}, {str(api.get('RELEASE'))[:12]})",
+          api.get("ENV") == "production" and api.get("AUTH_MODE") == "session" and api.get("RELEASE") == release["commit"])
+    check("the agent runs ENV=production, AUTH_MODE=session, the same release, and reaches the API on the internal network",
+          agent.get("ENV") == "production" and agent.get("AUTH_MODE") == "session" and agent.get("RELEASE") == release["commit"]
+          and agent.get("EXECUTION_API_URL") == "http://api:8000")
+    check("every local-only sign-in switch is off", all(api.get(flag) == "0" for flag in LOCAL_ONLY_FLAGS))
+    check("the calendar, the issue tracker and the model are the controlled implementations (disposable host: no real providers)",
+          api.get("CALENDAR_IMPL") == "fake" and api.get("TRACKER_IMPL") == "fake" and agent.get("AGENT_MODEL_PROVIDER") == "fake")
+
+    # Secrets and the gateway login: who can read them, never what they say.
+    for key, label in (("file_env", "the runtime environment file"), ("file_agent_env", "the agent environment file"),
+                       ("file_db_env", "the database environment file"), ("file_gateway_password", "the gateway password file")):
+        check(f"{label} is readable only by the deploy user (got {host.get(key) or 'nothing'})", host.get(key) == "ubuntu:600")
+    check(f"the gateway login file is root:www-data 640 with at least one login (got {host.get('file_htpasswd') or 'nothing'})",
+          host.get("file_htpasswd") == "root:www-data:640" and number(host, "htpasswd_users") >= 1)
+    check(f"the TLS private key is readable only by root (got {host.get('file_tls_key') or 'nothing'})", host.get("file_tls_key") == "root:600")
+
+    # The gateway as loaded: a login on everything not listed public, the upload limit, and only loopback upstreams.
+    check("Nginx loads a login file", number(host, "gateway_login_files") >= 1)
+    check(f"the gateway's upload limit is 151m (got {host.get('gateway_body_limit', '').strip() or 'nothing'})",
+          words(host, "gateway_body_limit") == ["151m"])
+    check("the gateway has the agent route and proxies only to the two loopback services",
+          number(host, "gateway_agent_route") >= 1 and sorted(words(host, "gateway_proxy_targets")) == ["127.0.0.1:8000", "127.0.0.1:8001"])
+    check("the gateway certificate is valid for at least another day", host.get("gateway_cert_valid_24h") == "yes")
+
+    # Listeners and the firewall: the gateway and SSH are public, the services are loopback-only, nothing else listens.
+    public = {int(port) for port in words(host, "listening") if port.isdigit()}
+    loopback = {int(port) for port in words(host, "loopback_listening") if port.isdigit()}
+    check(f"SSH and the gateway listen on every address and nothing unexpected does (got {sorted(public)})",
+          PUBLIC_PORTS <= public <= ALLOWED_PUBLIC_PORTS)
+    check(f"the API and the agent listen on loopback only and nothing else does (got {sorted(loopback)})",
+          LOOPBACK_PORTS <= loopback <= ALLOWED_LOOPBACK_PORTS)
+    check(f"the firewall has no rule for 8000, 8001, 5432 or 5000 (got {host.get('firewall_private_rules') or 'nothing'})",
+          host.get("firewall_private_rules") == "0")
+
+    # Readiness, from the host itself.
+    try:
+        api_ready, agent_ready = json.loads(host.get("ready_api") or "{}"), json.loads(host.get("ready_agent") or "{}")
+    except ValueError:
+        api_ready, agent_ready = {}, {}
+    check("the API is ready and its schema is current", api_ready.get("status") == "ok" and api_ready.get("schema") == "current")
+    check("the agent is ready on the controlled model", agent_ready.get("status") == "ok" and agent_ready.get("model_provider") == "fake")
 
 
 def reachable(address: str, port: int, timeout: float = 6) -> bool:
@@ -669,7 +835,36 @@ def health_over_tls(url: str) -> tuple[bool, str]:
     return (True, "HTTP 200, status ok") if status == "ok" else (False, "HTTP 200 without status ok")
 
 
-def verify_host(settings: dict[str, Any], name: str, wait_minutes: float) -> int:
+def judge_gateway_from_outside(report: Report, address: str, pem_b64: str) -> None:
+    """The deployed host as a caller sees it. Every request is a read; the upload probe sends headers only."""
+    check = report.check
+    for port in (22, 80, 443):
+        check(f"from outside: port {port} answers", reachable(address, port))
+    for port in PRIVATE_PORTS:
+        check(f"from outside: nothing answers on {port}", not reachable(address, port))
+    context = pinned_tls.pinned_tls(pem_b64)
+    check("the host published a certificate that can be used to verify its gateway", context is not None)
+    if context is None:
+        return
+    status, detail = pinned_tls.get(address, context, "/health")
+    check(f"GET /health over verified TLS answers 200 with status ok ({detail if status != 200 else detail.split(', ')[0]})",
+          status == 200 and '"status":"ok"' in detail.replace(" ", ""))
+    for path in ("/health/provider", "/agent/health"):
+        status, detail = pinned_tls.get(address, context, path)
+        check(f"GET {path} without a login is refused with 401 (got {status or detail})", status == 401)
+    redirected, got = pinned_tls.redirects_to_https(address)
+    check(f"http redirects to https with 301 (got {got})", redirected)
+    line = pinned_tls.announced_oversize(address, context)
+    check(f"a body announced as 151 MiB + 1 byte is refused by the gateway with 413 (got {line})", " 413 " in line)
+
+
+def verify_host(settings: dict[str, Any], name: str, wait_minutes: float, state: str = "bootstrap",
+                release_evidence: str | None = None) -> int:
+    require(state in STATES, f"unknown state {state!r}")
+    release = None
+    if state == "deployed":
+        require(release_evidence, "deployed verification needs the release evidence (--release-evidence)")
+        release = load_release_expectation(Path(str(release_evidence)))
     paths = environment_paths(settings, name)
     address = state_attributes(paths)["module.compute.oci_core_instance.this"]["public_ip"]
     require(address != settings["public_ip"], "that is production's address; refusing to connect")
@@ -682,22 +877,32 @@ def verify_host(settings: dict[str, Any], name: str, wait_minutes: float) -> int
         require(time.time() < deadline, f"SSH did not answer within {wait_minutes:g} minutes")
         print("waiting for SSH...", flush=True)
         time.sleep(15)
-    print("SSH answers; waiting for cloud-init and checking the host...", flush=True)
+    print(f"SSH answers; checking the host ({state} state)...", flush=True)
     script = (HERE / "host-verify.sh").read_bytes().replace(b"\r\n", b"\n")
-    done = subprocess.run([*command, "sh -s"], input=script, capture_output=True, check=False, timeout=1800)
+    done = subprocess.run([*command, "sh -s" if state == "bootstrap" else f"sh -s -- {state}"], input=script,
+                          capture_output=True, check=False, timeout=1800)
     text = done.stdout.decode("utf-8", errors="replace")
-    Path(paths["host_report"]).write_text(text, encoding="utf-8")
+    # Local files hold addresses and the public certificate; the bootstrap record is kept next to the deployed one.
+    report_path = Path(paths["host_report"])
+    Path(report_path if state == "bootstrap" else report_path.with_name(f"host-verify-{state}.txt")).write_text(text, encoding="utf-8")
     report = Report()
     report.check("host checks ran to the end", done.returncode == 0 and "end=reached" in text)
     host = parse_host_report(text)
-    judge_host(report, host)
-    report.check("from outside: SSH answers", reachable(address, 22))
-    for port in (80, 443, 8000):
-        report.check(f"from outside: nothing answers on {port}", not reachable(address, port))
+    certificate = host.pop("gateway_cert_b64", "")
+    if state == "bootstrap":
+        judge_host(report, host)
+        report.check("from outside: SSH answers", reachable(address, 22))
+        for port in (80, 443, 8000):
+            report.check(f"from outside: nothing answers on {port}", not reachable(address, port))
+    else:
+        judge_deployed(report, host, release or {})
+        judge_gateway_from_outside(report, address, certificate)
     healthy, detail = health_over_tls(f"https://{settings['public_ip']}/health")
     report.check(f"production /health answers over verified TLS ({detail})", healthy)
     host.pop("end", None)
-    return record_checks(paths, "host", report, {"observed": host, "production_health": detail})
+    # The bootstrap record (taken when the VM was made) is kept; the deployed one is a section of its own.
+    return record_checks(paths, "host" if state == "bootstrap" else state, report,
+                         {"state": state, "observed": host, "production_health": detail})
 
 
 def verify_destroyed(settings: dict[str, Any], name: str) -> int:
@@ -750,7 +955,11 @@ def main(argv: list[str] | None = None) -> int:
     gated = sub.add_parser("gate")
     gated.add_argument("--kind", choices=("create", "destroy"), required=True)
     gated.add_argument("--approved-sha256", required=True)
-    sub.add_parser("verify-host").add_argument("--wait-minutes", type=float, default=10)
+    verify = sub.add_parser("verify-host")
+    verify.add_argument("--wait-minutes", type=float, default=10)
+    verify.add_argument("--state", choices=STATES, default="bootstrap",
+                        help="bootstrap: a new VM with nothing on it; deployed: the VM with a release")
+    verify.add_argument("--release-evidence", help="deployed: the sanitized evidence file that names the expected release")
     args = parser.parse_args(argv)
     # Never fail on printing: -I ignores PYTHONIOENCODING, and a pipe is cp1252.
     for stream in (sys.stdout, sys.stderr):
@@ -775,7 +984,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "verify-cloud":
             return verify_cloud(settings, args.name)
         elif args.command == "verify-host":
-            return verify_host(settings, args.name, args.wait_minutes)
+            return verify_host(settings, args.name, args.wait_minutes, args.state, args.release_evidence)
         elif args.command == "verify-destroyed":
             return verify_destroyed(settings, args.name)
         elif args.command == "evidence":

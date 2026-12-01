@@ -62,8 +62,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action plan
 # 2. Only after approval: create exactly that plan, then verify it.
 powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action apply -ApprovedSha256 <hash>
 
-# Repeat the verification at any time.
-powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action verify
+# Repeat the verification at any time. The state is named, never guessed:
+powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action verify                    # a new, empty VM (what apply checks)
+powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action verify -State deployed    # the VM with a release on it
 
 # Teardown, in two steps.
 powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action destroy-plan
@@ -143,10 +144,37 @@ Run by the script and recorded in `checks.json`:
 | --- | --- |
 | State | Six resources, own identity, a public address that is not production's |
 | OCI (read-only) | Instance `RUNNING`, shape, 50 GB volume, only the expected inbound rules; production instance `RUNNING` and its firewall rules unchanged |
-| Host, over SSH | cloud-init done, versions, Docker runs a container, services, Nginx configuration, swap, memory, disk, firewall, directories, no `.env`, SSH passwords off |
+| Host, over SSH (`bootstrap`) | cloud-init done, versions, Docker runs a container, services, Nginx configuration, swap, memory, disk, firewall, directories, no `.env`, SSH passwords off |
 | Outside | SSH answers; 80, 443 and 8000 do not; production `/health` is 200 with `status: ok` over verified TLS |
 
 The SSH host key is accepted on first use.
+
+### Two states: bootstrap and deployed
+
+`verify-host` judges the host against one of two states, chosen with `-State`
+(default `bootstrap`; `apply` always uses it). It is never detected, so a deployed
+host cannot pass as an empty one, and an empty one cannot pass as deployed.
+
+| | `bootstrap` (a new VM) | `deployed` (a release on it) |
+| --- | --- | --- |
+| Shared | cloud-init, versions, services, Nginx configuration, certbot, swap, memory, disk, firewall for 80 and 443 and none for 8000, directories, SSH passwords off | the same |
+| Containers | none running; Docker runs `hello-world` once | exactly `document-storage-api`, `-agent` and `-db`; each running and healthy, never restarted or killed for memory, with its user, memory and process limit, `unless-stopped`, published only where intended (API and agent on `127.0.0.1`, the database on nothing), on the internal backend network, with no Docker socket and no test directory mounted. Docker uses the classic image store. Nothing is started, stopped or run |
+| Release | | the host's known-good record equals its current record and names a successful rehearsal; its commit, image ID and registry digest equal those of the **release evidence file** (`-ReleaseEvidence`, default `docs/evidence/phase1-disposable-deployment.json`); the API and agent run that image; the image was built from that commit; the checkout is at it |
+| Configuration | no `.env` | production mode and session sign-in; every local-only sign-in switch off; the calendar, issue tracker and model are the controlled implementations; the three environment files and the gateway password are readable only by the deploy user; the login file is `root:www-data 640`; the TLS key `root:600` (modes, never contents) |
+| Listeners | SSH listens; 80, 443 and 8000 do not | SSH, 80 and 443 on every address; 8000 and 8001 on loopback only; nothing else but rpcbind and the resolver; no firewall rule for 8000, 8001, 5432 or 5000 |
+| Gateway | | Nginx loads a login file, the 151m upload limit and only the two loopback upstreams; the certificate is valid for another day; the API reports `schema: current` and the agent reports ready |
+| From outside | SSH answers; 80, 443 and 8000 do not | SSH, 80 and 443 answer; 8000, 8001, 5432, 5000 and 111 do not; TLS verifies against **the certificate the host published** (signature, validity, the address it names, TLS 1.2 or newer), `GET /health` is 200, `/health/provider` and `/agent/health` are 401 without a login, `http` redirects with 301, a body announced as 151 MiB + 1 byte gets 413 |
+| Production | `/health` is 200 over verified TLS | the same |
+
+Each value the deployed judge reads must be *printed* by the host; an absent
+value fails, so a silent script cannot pass an empty list of mounts. The
+deployed record is kept in `checks.json` as its own section, next to the
+bootstrap one, and in `evidence.json`.
+
+The gateway's certificate on a disposable host is a test certificate, so it is
+verified against itself and nothing else (`pinned_tls.py`): never `verify=False`
+and never the operating system's store. An empty or malformed certificate
+is refused, because Python would otherwise fall back to that store.
 
 `evidence.json` is a summary without identifiers, addresses or keys. It is the
 only file meant for the repository.
@@ -296,7 +324,9 @@ refused. `test_teardown_still_passes_after_the_source_address_was_changed_by_han
 pins both facts. Teardown itself uses OCI, not SSH.
 
 **To confirm it yourself,** from your own window (each asks for the passphrase):
-`-Action verify` must end with every check passing, and `-Action destroy-plan`
+`-Action verify -State deployed` must end with every check passing (plain `-Action verify`
+checks for a new, empty VM and fails five checks on this host, by design; see
+[Two states](#two-states-bootstrap-and-deployed)), and `-Action destroy-plan`
 must list six deletes and, at most, a drift note on the security list.
 
 **Next time.** Check your address first: `curl https://checkip.amazonaws.com`.
