@@ -140,6 +140,8 @@ class DeploymentConfig:
     agent_service_name: str = "agent"
     agent_container_name: str = "document-storage-agent"
     agent_port: int = 8001
+    # A manual rehearsal with a registry on this host (release_manifest.py).
+    rehearsal: bool = False
 
 
 @dataclass(frozen=True)
@@ -164,6 +166,26 @@ def agent_service(config: DeploymentConfig) -> Service:
     return Service(
         config.agent_service_name, config.agent_container_name, config.agent_port, 8001, AGENT_MEMORY_BYTES
     )
+
+
+def load_release(config: DeploymentConfig) -> ReleaseManifest:
+    manifest, _origin = validate_release(
+        config.manifest_path, config.origin_path,
+        image_repository=config.authorized_repository, rehearsal=config.rehearsal,
+    )
+    return manifest
+
+
+def require_same_kind(config: DeploymentConfig, known_good: Mapping[str, Any]) -> None:
+    """A rehearsal release is never an official release's rollback target, or the reverse."""
+    if known_good.get("kind") == "legacy_compose_baseline":
+        return
+    if bool(known_good.get("rehearsal")) != config.rehearsal:
+        raise DeploymentError(
+            "the known-good release is a manual rehearsal; repeat with --rehearsal"
+            if known_good.get("rehearsal")
+            else "the known-good release is an official release; a rehearsal may not replace it"
+        )
 
 
 def release_services(config: DeploymentConfig) -> tuple[Service, ...]:
@@ -1791,9 +1813,7 @@ def deploy_release(
         if history_dir(config).exists():
             raise DeploymentError("deployment ID already has immutable history")
         try:
-            manifest, _origin = validate_release(
-                config.manifest_path, config.origin_path, image_repository=config.authorized_repository
-            )
+            manifest = load_release(config)
             reservation = create_reservation(config, manifest)
             candidate = candidate_record(manifest, config.deployment_id)
             attempt: dict[str, Any] = {
@@ -1809,6 +1829,9 @@ def deploy_release(
             agent_runtime = validate_agent_runtime(config)
             compatibility = compatibility_record(config, runtime)
             candidate["kind"] = "registry_release"
+            if config.rehearsal:
+                candidate["rehearsal"] = True
+                attempt["rehearsal"] = True
             candidate["compatibility"] = compatibility
             attempt["compatibility"] = compatibility
             write_json_atomic(config.state_dir / "candidate.json", candidate)
@@ -1872,6 +1895,8 @@ def deploy_release(
 
                 known_good_path = config.state_dir / "known-good.json"
                 known_good = read_json_object(known_good_path, "known-good release") if known_good_path.exists() else None
+                if known_good is not None:
+                    require_same_kind(config, known_good)
                 verify_observed_companions(config, companions, known_good)
                 if known_good is None and ownership == "legacy":
                     phase = "preserve_legacy"
@@ -2119,7 +2144,7 @@ def finalize_release(config: DeploymentConfig, *, runner: Runner | None = None) 
     active_runner = runner or CommandRunner()
     config.state_dir.mkdir(parents=True, exist_ok=True)
     with DeploymentLock(config.state_dir / "deployment.lock"):
-        manifest, _origin = validate_release(config.manifest_path, config.origin_path, image_repository=config.authorized_repository)
+        manifest = load_release(config)
         if not reservation_path(config).exists():
             return terminal_outcome(config)
         reservation, candidate, _attempt_path = load_bound_pending(
@@ -2163,7 +2188,7 @@ def record_external_failure(
     config.state_dir.mkdir(parents=True, exist_ok=True)
     active_runner = runner or CommandRunner()
     with DeploymentLock(config.state_dir / "deployment.lock"):
-        manifest, _origin = validate_release(config.manifest_path, config.origin_path, image_repository=config.authorized_repository)
+        manifest = load_release(config)
         if not reservation_path(config).exists():
             return terminal_outcome(config)
         reservation, candidate, attempt_path = load_bound_pending(
@@ -2243,11 +2268,7 @@ def recover_release(
         if not reservation_path(config).exists():
             return terminal_outcome(config)
 
-        manifest, _origin = validate_release(
-            config.manifest_path,
-            config.origin_path,
-            image_repository=config.authorized_repository,
-        )
+        manifest = load_release(config)
         reservation, candidate, attempt_path = load_bound_pending(
             config, manifest, require_external_verification=False
         )
@@ -2328,6 +2349,7 @@ def rebaseline_release(
         if not path.exists():
             raise DeploymentError("there is no known-good release to re-baseline")
         known_good = read_json_object(path, "known-good release")
+        require_same_kind(config, known_good)
         previous = object_dict(known_good.get("compatibility"))
         if not confirm or confirm != previous.get("compatibility_id"):
             raise DeploymentError(
@@ -2407,6 +2429,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--agent-container-name", default="document-storage-agent")
     parser.add_argument("--agent-port", type=int, default=8001)
     parser.add_argument("--confirm", help="rebaseline: the compatibility id being replaced")
+    parser.add_argument(
+        "--rehearsal", action="store_true",
+        help="manual rehearsal: accept a labelled rehearsal manifest from a registry on this host",
+    )
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--authorized-image-repository", required=True)
     parser.add_argument("--deployment-id", required=True)
@@ -2457,6 +2483,7 @@ def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
         min_available_memory_mb=args.min_available_memory_mb, docker_sudo=args.docker_sudo,
         registry_auth=auth, allow_unknown_memory=args.allow_unknown_memory,
         docker_storage_path=args.docker_storage_path,
+        rehearsal=args.rehearsal,
     )
 
 

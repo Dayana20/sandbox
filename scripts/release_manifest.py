@@ -27,6 +27,15 @@ PUBLISH_WORKFLOW: Final = ".github/workflows/publish-image.yml"
 AUTHORIZED_BRANCH: Final = "hw3-milestone2"
 MAX_JSON_BYTES: Final = 64 * 1024
 
+# A manual rehearsal: an image built by hand and served by a registry on the
+# host itself. Its origin says so instead of claiming a publishing run, and it
+# is accepted only when asked for, only for a loopback registry.
+REHEARSAL_WORKFLOW: Final = "manual-rehearsal"
+REHEARSAL_EVENT: Final = "manual_rehearsal"
+LOOPBACK_REPOSITORY_RE: Final = re.compile(
+    r"(?:localhost|127\.0\.0\.1):[1-9][0-9]{0,4}/[a-z0-9]+(?:[._/-][a-z0-9]+)*"
+)
+
 MANIFEST_FIELDS: Final = frozenset(
     {
         "schema_version",
@@ -120,7 +129,7 @@ class TrustedOrigin:
     artifact_name: str
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> TrustedOrigin:
+    def from_dict(cls, data: dict[str, Any], *, rehearsal: bool = False) -> TrustedOrigin:
         _require_exact_fields(data, ORIGIN_FIELDS, "trusted origin")
         if data.get("schema_version") != 1:
             raise ManifestError("unsupported trusted origin schema_version")
@@ -139,16 +148,23 @@ class TrustedOrigin:
         if artifact != expected_artifact:
             raise ManifestError("artifact_name does not match the publishing run")
         workflow = _string(data, "workflow_path")
-        if workflow != PUBLISH_WORKFLOW:
-            raise ManifestError("trusted origin is not the publishing workflow")
+        if workflow != (REHEARSAL_WORKFLOW if rehearsal else PUBLISH_WORKFLOW):
+            raise ManifestError(
+                "rehearsal origin does not declare a manual rehearsal"
+                if rehearsal else "trusted origin is not the publishing workflow"
+            )
         event = _string(data, "event")
-        if event != "workflow_dispatch":
-            raise ManifestError("publishing run was not manually dispatched")
+        if event != (REHEARSAL_EVENT if rehearsal else "workflow_dispatch"):
+            raise ManifestError(
+                "rehearsal origin does not declare a manual rehearsal"
+                if rehearsal else "publishing run was not manually dispatched"
+            )
         conclusion = _string(data, "conclusion")
         if conclusion != "success":
             raise ManifestError("publishing run did not succeed")
         branch = _string(data, "head_branch")
-        if branch != AUTHORIZED_BRANCH:
+        # A rehearsal records the branch it was built from; it authorizes nothing.
+        if not branch or (not rehearsal and branch != AUTHORIZED_BRANCH):
             raise ManifestError("publishing run used an unauthorized branch")
         return cls(
             github_repository=repository,
@@ -163,8 +179,8 @@ class TrustedOrigin:
         )
 
     @classmethod
-    def from_file(cls, path: Path) -> TrustedOrigin:
-        return cls.from_dict(_load_json_object(path, "trusted origin"))
+    def from_file(cls, path: Path, *, rehearsal: bool = False) -> TrustedOrigin:
+        return cls.from_dict(_load_json_object(path, "trusted origin"), rehearsal=rehearsal)
 
 
 @dataclass(frozen=True)
@@ -295,8 +311,11 @@ def validate_release(
     origin_path: Path,
     *,
     image_repository: str,
+    rehearsal: bool = False,
 ) -> tuple[ReleaseManifest, TrustedOrigin]:
+    if rehearsal and not LOOPBACK_REPOSITORY_RE.fullmatch(image_repository):
+        raise ManifestError("a rehearsal release must come from a registry on this host (localhost)")
     manifest = ReleaseManifest.from_file(manifest_path)
-    origin = TrustedOrigin.from_file(origin_path)
+    origin = TrustedOrigin.from_file(origin_path, rehearsal=rehearsal)
     manifest.authorize(image_repository=image_repository, origin=origin)
     return manifest, origin
