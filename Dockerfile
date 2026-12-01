@@ -1,18 +1,34 @@
-FROM python:3.14-slim
+FROM python:3.14.10-slim-trixie@sha256:080b4f1282edb604b21e61dfca35d1d215ed6cd1c17de27ccfc34e6fadc4ee49 AS dependency-builder
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-runtime.txt /tmp/requirements-runtime.txt
+COPY scripts/verify_partner_provenance.py /tmp/verify_partner_provenance.py
+
+RUN python /tmp/verify_partner_provenance.py \
+    --requirements /tmp/requirements-runtime.txt \
+    --remote-only
+
+RUN pip install --no-cache-dir \
+    --target /opt/site-packages \
+    -r /tmp/requirements-runtime.txt
+
+RUN PYTHONPATH=/opt/site-packages python /tmp/verify_partner_provenance.py \
+    --requirements /tmp/requirements-runtime.txt \
+    --output /opt/partner-provenance.json
+
+
+FROM python:3.14.10-slim-trixie@sha256:080b4f1282edb604b21e61dfca35d1d215ed6cd1c17de27ccfc34e6fadc4ee49 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# Git is required to install cloud-storage-api from GitHub
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY requirements.txt .
-
-RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=dependency-builder /opt/site-packages /usr/local/lib/python3.14/site-packages
+COPY --from=dependency-builder /opt/partner-provenance.json /usr/local/share/partner-provenance.json
 
 COPY app ./app
 # The agent service runs from the same image as a second process:
@@ -26,8 +42,15 @@ COPY scripts/observability ./scripts/observability
 # Database migrations, run with: docker compose exec api alembic upgrade head
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations
+# The database scripts and the release checks call `alembic` by name. Packages
+# are installed with --target, which puts no command on PATH.
+RUN printf '%s\n' '#!/bin/sh' 'exec python -m alembic "$@"' > /usr/local/bin/alembic \
+    && chmod 0755 /usr/local/bin/alembic
 
 RUN useradd --system --uid 10001 appuser
+# The alert checker appends its history here by default
+# (docs/OBSERVABILITY.md). It lasts only as long as the container.
+RUN install -d -o appuser /app/docs/evidence/observability
 USER appuser
 
 EXPOSE 8000

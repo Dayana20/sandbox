@@ -1,6 +1,6 @@
 # Observability, SLOs and operational controls (HW3 Milestone 2, Level 5)
 
-Owner: Annie Jain. Production installation: Yashwanth. Code: `app/observability/`, `scripts/observability/`. Tests: `tests/observability/`, `tests/agent/test_app_controls.py`. Runbook: [runbooks/observability.md](runbooks/observability.md). Measured results: [SLO-RESULTS.md](SLO-RESULTS.md).
+Owner: Annie Jain. Production installation: Yashwanth. Code: `app/observability/`, `scripts/observability/`. Tests: `tests/observability/`, `tests/agent/test_app_controls.py`. Runbook: [runbooks/observability.md](runbooks/observability.md). Measured results: [SLO-RESULTS.md](SLO-RESULTS.md). Capacity, rollout plan and launch decision: [LAUNCH-READINESS.md](LAUNCH-READINESS.md).
 
 This answers four questions for the two services (execution API on 8000, agent on 8001): did a user's task work, where did it fail, how long did it take and what did it cost, and what should a teammate do about it.
 

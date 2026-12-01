@@ -1,0 +1,53 @@
+# The data stack: PostgreSQL and its one-shot jobs, kept apart from the
+# application release so that deploying or rolling back never recreates the
+# database. The service definitions are Shini's, taken from compose.yaml.
+#
+# Her scripts work against this file unchanged:
+#   export COMPOSE_FILE=compose.data.yaml
+#   export DOCSTORE_IMAGE=<repository>@sha256:<digest>   # for migrate and health
+#   scripts/db/start.sh; scripts/db/backup.sh; scripts/db/migrate.sh
+# scripts/release_data.sh does those steps in order.
+name: docstore-data
+
+services:
+  db:
+    extends:
+      file: compose.yaml
+      service: db
+    networks:
+      - backend
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  db-tools:
+    extends:
+      file: compose.yaml
+      service: db-tools
+    networks:
+      - backend
+
+  # scripts/db/migrate.sh and health.sh run `compose run api alembic ...`. Here
+  # that is a one-off container of the released image, never a server.
+  api:
+    image: ${DOCSTORE_IMAGE:-document-storage-api:not-set}
+    pull_policy: never
+    profiles: ["release"]
+    user: "10001:10001"
+    env_file:
+      - ${DOCSTORE_ENV_FILE:-.env}
+    networks:
+      - backend
+
+networks:
+  # No route out and no published port: only containers that join it reach the
+  # database.
+  backend:
+    name: ${DOCSTORE_BACKEND_NETWORK:-docstore-backend}
+    internal: true
+
+volumes:
+  docstore-pgdata:
+    name: ${DB_VOLUME_NAME:-docstore-pgdata}

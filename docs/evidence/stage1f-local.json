@@ -1,0 +1,200 @@
+{
+  "stage": "1F",
+  "date": "2026-12-01",
+  "host": "Docker-in-Docker, capped at 952 MiB memory and 2 GiB swap, with a local registry",
+  "provenance": {
+    "releases_and_end_to_end": "tests/stack/host/run.sh",
+    "load_uploads_and_alert_drill": "the same stage scripts run by hand, before they were packaged as run.sh",
+    "incomplete": "run.sh was stopped during its load stage because the workstation ran low on memory; it has not completed as one command"
+  },
+  "real": [
+    "release image",
+    "PostgreSQL 17.12",
+    "Docker and Compose",
+    "local registry",
+    "Milestone 1 image of 483e58c"
+  ],
+  "controlled": [
+    "storage, calendar and issue providers (in memory)",
+    "scripted model",
+    "development sign-in for end-to-end checks"
+  ],
+  "not_verified": [
+    "real providers",
+    "real model",
+    "production sign-in",
+    "GHCR publication",
+    "GitHub workflows",
+    "OCI",
+    "VM CPU"
+  ],
+  "releases": {
+    "passed": 39,
+    "failed": 0,
+    "checks": [
+      "release is refused while the env file is still Milestone 1",
+      "Milestone 1 still serves with the Milestone 2 runtime file",
+      "release is refused before the data stack exists",
+      "M1 is still the running service",
+      "release_data.sh starts PostgreSQL and migrates an empty database",
+      "release A is deployed and host-verified",
+      "API and agent run release A",
+      "an external failure rolls back",
+      "rollback restored the Milestone 1 API",
+      "rollback removed the agent",
+      "Milestone 1 answers",
+      "rollback is finalised",
+      "release A is deployed",
+      "release A is finalised",
+      "known-good is release A",
+      "the release refuses a development token",
+      "the released agent refuses it too",
+      "broken release reports failure and host rollback",
+      "API and agent are back on release A",
+      "restored release is ready",
+      "rollback is finalised",
+      "a database behind the image refuses the release before replacement",
+      "release A kept running",
+      "readiness reports the stale schema",
+      "release B is deployed",
+      "release B is finalised",
+      "API and agent run release B",
+      "build_info carries release B's commit",
+      "a changed runtime file blocks the next release",
+      "re-baselining needs the recorded compatibility id",
+      "re-baseline recreates the known-good release with the new file",
+      "release A can be released after re-baselining",
+      "and finalised",
+      "create a backup key pair",
+      "encrypted backup",
+      "restore into a new, separate database",
+      "restored copy holds the same revision",
+      "remove the restore target",
+      "no password or token in release state"
+    ]
+  },
+  "end_to_end": {
+    "total": 49,
+    "failed": 0,
+    "checks": [
+      "startup: API ready (database migrated)",
+      "startup: agent ready (API and its table)",
+      "startup: schema is at 0006",
+      "startup: database publishes no host port",
+      "startup: document-storage-api bound to loopback only",
+      "startup: document-storage-api runs as uid 10001",
+      "startup: document-storage-agent bound to loopback only",
+      "startup: document-storage-agent runs as uid 10001",
+      "auth: no credential: API 401",
+      "auth: malformed token: API 401",
+      "auth: Basic header is not a user: 401",
+      "auth: dev:alice is alice",
+      "auth: agent without credential: 401",
+      "auth: workflow without credential: 401",
+      "workflow: S2 reads storage, issues and calendar",
+      "approval: S1 proposes and writes nothing before approval",
+      "approval: a different hash is refused",
+      "isolation: bob cannot read alice's proposal",
+      "isolation: bob cannot read alice's workflow",
+      "isolation: bob cannot approve alice's proposal",
+      "approval: approval writes and verifies",
+      "approval: a repeated approval writes once",
+      "agent: read-only run completes with no proposal",
+      "isolation: bob cannot read alice's agent run",
+      "agent: preparing run stops at the proposal",
+      "agent: the agent wrote nothing itself",
+      "agent: the user's approval saves it",
+      "observability: api build_info carries the release",
+      "observability: agent build_info carries the release",
+      "observability: one request id in agent events and API access lines",
+      "observability: no bearer token in either log",
+      "observability: operations view runs inside the API container",
+      "stop-switch: paused agent refuses new runs",
+      "stop-switch: paused agent still shows old runs",
+      "stop-switch: resumed agent accepts runs",
+      "stop-switch: paused writes refuse approval",
+      "stop-switch: the proposal stays pending",
+      "persistence: stack ready again after recreating the database and restarting",
+      "persistence: workflows survived",
+      "persistence: agent run survived",
+      "persistence: pending proposal can still be approved",
+      "failure: database down: liveness stays up",
+      "failure: database down: API not ready",
+      "failure: database down: workflows answer 503",
+      "failure: database down: agent not ready",
+      "failure: database back: ready again without restarts",
+      "failure: API down: agent not ready, still alive",
+      "failure: API down: a run fails clearly",
+      "failure: API back: ready"
+    ]
+  },
+  "load": {
+    "scenarios": [
+      "Planned: 180 s, 5.0 ordinary API req/s, 2 agent tasks/min, 10 users. Ran 180 s.",
+      "Planned: 120 s, 10.0 ordinary API req/s, 4 agent tasks/min, 10 users. Ran 120 s.",
+      "Planned: 60 s, 5.0 ordinary API req/s, 0 agent tasks/min, 10 users. Ran 60 s."
+    ],
+    "indicators": [
+      "| Ordinary API p95 | < 500 ms | 12.9 | 900 | pass |",
+      "| Ordinary API p99 | < 1000 ms | 16.9 | 900 | pass (only 900 samples; not reliable) |",
+      "| Unexpected API failures (5xx + no answer) | < 1 % | 0.0 | 900 | pass |",
+      "| First useful agent feedback p95 (backend: the run's answer) | < 5000 ms | 741.8 | 6 | pass (only 6 samples; not reliable) |",
+      "| Agent completion p95 (no approval wait in S2) | < 60000 ms | 741.8 | 6 | pass (only 6 samples; not reliable) |",
+      "| Correctly completed tasks | >= 95 % | 100.0 | 6 | pass (only 6 samples; not reliable) |",
+      "| Cross-user leaks and duplicate runs | 0 (hard gate) | 0 | 9 | pass |",
+      "| Ordinary API p95 | < 500 ms | 13.2 | 1200 | pass |",
+      "| Ordinary API p99 | < 1000 ms | 18.1 | 1200 | pass |",
+      "| Unexpected API failures (5xx + no answer) | < 1 % | 0.0 | 1200 | pass |",
+      "| First useful agent feedback p95 (backend: the run's answer) | < 5000 ms | 863.1 | 8 | pass (only 8 samples; not reliable) |",
+      "| Agent completion p95 (no approval wait in S2) | < 60000 ms | 863.1 | 8 | pass (only 8 samples; not reliable) |",
+      "| Correctly completed tasks | >= 95 % | 100.0 | 8 | pass (only 8 samples; not reliable) |",
+      "| Cross-user leaks and duplicate runs | 0 (hard gate) | 0 | 10 | pass |",
+      "| Ordinary API p95 | < 500 ms | 13.7 | 300 | pass |",
+      "| Ordinary API p99 | < 1000 ms | 18.0 | 300 | pass (only 300 samples; not reliable) |",
+      "| Unexpected API failures (5xx + no answer) | < 1 % | 0.0 | 300 | pass |",
+      "| First useful agent feedback p95 (backend: the run's answer) | < 5000 ms | 820.9 | 10 | pass (only 10 samples; not reliable) |",
+      "| Agent completion p95 (no approval wait in S2) | < 60000 ms | 820.9 | 10 | pass (only 10 samples; not reliable) |",
+      "| Correctly completed tasks (accepted only; overload) | >= 95 % | 100.0 | 10 | pass (only 10 samples; not reliable) |",
+      "| Cross-user leaks and duplicate runs | 0 (hard gate) | 0 | 10 | pass |"
+    ],
+    "overload_runs_refused": [
+      0,
+      0,
+      27
+    ],
+    "uploads_150mib": [
+      "HTTP 201 in 2.837640s",
+      "HTTP 201 in 2.476344s",
+      "HTTP 201 in 2.479913s"
+    ],
+    "containers_after": [
+      "document-storage-api restarts=0 oom=false",
+      "document-storage-agent restarts=0 oom=false",
+      "document-storage-db restarts=0 oom=false"
+    ]
+  },
+  "alert_drill": [
+    "  FIRING agent_unavailable delivered=False",
+    "  RESOLVED agent_unavailable delivered=False",
+    "2",
+    ""
+  ],
+  "memory_mib": {
+    "releases_and_end_to_end": [
+      "== mem-functional: 87 samples; host MiB max 844 of 952, anonymous max 350, swap max 0",
+      "   document-storage-agent     median   79.2  max   90.6",
+      "   document-storage-api       median  121.0  max  137.9",
+      "   document-storage-db        median   20.0  max   35.7",
+      "== mem-releases: 163 samples; host MiB max 952 of 952, anonymous max 412, swap max 0",
+      "   document-storage-agent     median   79.9  max   90.6",
+      "   document-storage-api       median  117.1  max  137.9",
+      "   document-storage-db        median   21.9  max   38.6"
+    ],
+    "load": [
+      "== mem-load: 125 samples; host MiB max 952 of 952, anonymous max 482, swap max 135",
+      "   document-storage-agent     median   77.8  max   93.8",
+      "   document-storage-api       median  117.6  max  329.2",
+      "   document-storage-db        median   20.3  max   35.8"
+    ]
+  }
+}

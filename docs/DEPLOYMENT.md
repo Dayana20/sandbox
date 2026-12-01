@@ -6,7 +6,7 @@ How the Document Storage API is run on Oracle Cloud (OCI), how to deploy a new v
 
 - **Verified on Nov 28, 2026** (on the VM, and from a laptop outside it): Nginx already serves HTTPS on port 443 with a Let's Encrypt certificate for the VM's IP address, forwards to the API container on `127.0.0.1:8000`, and renews the certificate through cron with a reload hook. This was the older deployment, before the changes below.
 - **Added by the revision that rewrote this file, not yet deployed:** the container's port 8000 is private again in `compose.yaml`, the Nginx configuration and the renewal files are kept in `infra/`, Nginx asks for a login on everything except a few public URLs, `GET /` exists, and the deploy workflow checks all of this. An operator has to install the Nginx part by hand before the next deploy ([Operator checklist](#operator-checklist-for-this-revision)). Until that is done, the live service behaves as it did on Nov 28.
-- **Not done:** the final milestone's per-user authentication ([Limits](#limits-of-this-setup)), and anything that is not mentioned in this file. There is no Terraform, no automatic rollback, no metrics and no tracing in this repository.
+- **Not done:** the final milestone's per-user authentication ([Limits](#limits-of-this-setup)), and anything that is not mentioned in this file. There is no Terraform and no automatic rollback in this repository. Metrics, structured logs and alerts are described in [OBSERVABILITY.md](OBSERVABILITY.md); there is no distributed tracing system.
 
 ## Quick answers
 
@@ -21,6 +21,13 @@ How the Document Storage API is run on Oracle Cloud (OCI), how to deploy a new v
 **How do I investigate a failure?** Work from the outside in: the public health check, then the listening ports, Nginx, the container, and last the logs ([Investigating a failure](#investigating-a-failure)).
 
 **How do I roll back or tear it down?** [Roll back](#roll-back) and [Teardown](#teardown). A rollback does not undo documents, events or cards that were already created.
+
+## Milestone 2 (not yet deployed)
+
+This guide describes what runs today: Milestone 1, one API container. Milestone 2
+adds the agent and PostgreSQL and is released by image digest. Its procedure,
+including the one-way move from this setup, is in
+[HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract).
 
 ## How it fits together
 
