@@ -24,6 +24,7 @@ from app.observability.http import metrics_text
 from app.observability.metrics import CONTENT_TYPE
 from services.agent.admission import Admission, Overloaded
 from services.agent.api_client import ApiError, ExecutionApi, HttpExecutionApi
+from services.agent.auth import Credential, CsrfFailed, check_csrf, credential_from
 from services.agent.config import AgentSettings, load_settings
 from services.agent.loop import RunLimits
 from services.agent.model import Model, build_model
@@ -72,7 +73,7 @@ def error(status: int, code: str, message: str) -> JSONResponse:
 def create_app(
     settings: AgentSettings | None = None,
     store: RunStore | None = None,
-    api_factory: Callable[[str], ExecutionApi] | None = None,
+    api_factory: Callable[[Credential], ExecutionApi] | None = None,
     model_factory: Callable[[], Model] | None = None,
 ) -> FastAPI:
     """Tests pass their own store, API and model; production builds them from settings."""
@@ -85,8 +86,8 @@ def create_app(
         store = SqlRunStore(get_sessionmaker())
 
     if api_factory is None:
-        def api_factory(authorization: str) -> ExecutionApi:
-            return HttpExecutionApi(settings.execution_api_url, authorization, settings.request_timeout_seconds)
+        def api_factory(credential: Credential) -> ExecutionApi:
+            return HttpExecutionApi(settings.execution_api_url, credential, settings.request_timeout_seconds)
 
     if model_factory is None:
         def model_factory() -> Model:
@@ -130,15 +131,24 @@ def create_app(
                         duration_ms=watch.ms())
             events.current_request_id.reset(token)
 
-    def caller_api(authorization: str | None = Header(default=None)) -> ExecutionApi:
-        if not authorization:
+    def caller_api(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_csrf_token: str | None = Header(default=None),
+    ) -> ExecutionApi:
+        # The CLI sends Authorization; a browser sends the API's session
+        # cookie, and on a POST also X-CSRF-Token (services/agent/auth.py).
+        credential = credential_from(authorization, request.cookies, x_csrf_token)
+        if credential is None:
             raise HTTPException(status_code=401)
-        return api_factory(authorization)
+        api = api_factory(credential)
+        check_csrf(credential, api, request.method)
+        return api
 
     @app.exception_handler(HTTPException)
     async def handle_http(request: Request, exc: HTTPException) -> JSONResponse:
         if exc.status_code == 401:
-            return error(401, "unauthenticated", "Sign in first: send your session as Authorization")
+            return error(401, "unauthenticated", "Sign in first: send your session cookie or Authorization")
         return error(exc.status_code, "http_error", str(exc.detail))
 
     @app.exception_handler(RequestValidationError)
@@ -164,6 +174,11 @@ def create_app(
     @app.exception_handler(Paused)
     async def handle_paused(request: Request, exc: Paused) -> JSONResponse:
         return error(503, "agent_paused", "The agent is paused by the operator. Existing runs can still be read.")
+
+    @app.exception_handler(CsrfFailed)
+    async def handle_csrf(request: Request, exc: CsrfFailed) -> JSONResponse:
+        return error(403, "csrf_failed",
+                     "Send X-CSRF-Token with the value GET /v1/me returns for your session.")
 
     @app.exception_handler(RunFinished)
     async def handle_finished(request: Request, exc: RunFinished) -> JSONResponse:

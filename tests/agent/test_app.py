@@ -19,9 +19,9 @@ SETTINGS = AgentSettings(
 )
 
 
-def users(authorization: str) -> FakeApi:
+def users(credential) -> FakeApi:
     # "Bearer dev:<name>" -> that user, like the API's dev sign-in.
-    return FakeApi(user=authorization.removeprefix("Bearer dev:"))
+    return FakeApi(user=credential.authorization.removeprefix("Bearer dev:"))
 
 
 def client(script=None):

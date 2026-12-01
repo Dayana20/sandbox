@@ -35,8 +35,8 @@ def script():
 def make(limit=4, model_factory=script, apis=None):
     apis = apis if apis is not None else []
 
-    def api_factory(authorization):
-        api = FakeApi(user=authorization.removeprefix("Bearer dev:"))
+    def api_factory(credential):
+        api = FakeApi(user=credential.authorization.removeprefix("Bearer dev:"))
         apis.append(api)
         return api
 
@@ -163,3 +163,45 @@ def test_a_user_cancels_a_working_run_by_its_client_request_id():
     assert http.post(f"/v1/agent/runs/{body['run_id']}/cancel", headers=ALICE).status_code == 200
     done = http.post("/v1/agent/runs", json={"message": "hi"}, headers=ALICE).json()
     assert http.post(f"/v1/agent/runs/{done['run_id']}/cancel", headers=ALICE).status_code == 409
+
+
+def cookie_client():
+    apis: list[FakeApi] = []
+
+    def api_factory(credential):
+        # The session cookie "sess-<name>" belongs to <name>; Bearer works as before.
+        if credential.authorization:
+            api = FakeApi(user=credential.authorization.removeprefix("Bearer dev:"))
+        else:
+            api = FakeApi(user=credential.session_cookie.removeprefix("sess-"))
+        apis.append(api)
+        return api
+
+    http = TestClient(create_app(settings(), store=InMemoryRunStore(), api_factory=api_factory, model_factory=script))
+    return http, apis
+
+
+def test_a_browser_post_without_the_csrf_token_is_refused_before_any_work():
+    http, apis = cookie_client()
+    http.cookies.set("local_slack_session", "sess-alice")
+
+    refused = http.post("/v1/agent/runs", json={"message": "Atlas?"})
+    wrong = http.post("/v1/agent/runs", json={"message": "Atlas?"}, headers={"X-CSRF-Token": "csrf-bob"})
+
+    assert refused.status_code == wrong.status_code == 403
+    assert refused.json()["error"]["code"] == "csrf_failed"
+    assert not [name for api in apis for name, _ in api.calls if name != "csrf_token"]
+
+
+def test_a_browser_post_with_the_token_runs_as_the_cookies_user():
+    http, apis = cookie_client()
+    http.cookies.set("local_slack_session", "sess-alice")
+
+    created = http.post("/v1/agent/runs", json={"message": "Atlas?"}, headers={"X-CSRF-Token": "csrf-alice"})
+    assert created.status_code == 201
+    run_id = created.json()["run_id"]
+
+    # Reading needs no CSRF token; another user's cookie sees nothing.
+    assert http.get(f"/v1/agent/runs/{run_id}").status_code == 200
+    http.cookies.set("local_slack_session", "sess-bob")
+    assert http.get(f"/v1/agent/runs/{run_id}").status_code == 404
