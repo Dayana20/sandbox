@@ -4,8 +4,10 @@ For the operator and the independent reviewer. Background is in
 [HW3-M2-TERRAFORM.md](HW3-M2-TERRAFORM.md), general Terraform instructions in
 [infra/terraform/README.md](../infra/terraform/README.md).
 
-**Nothing in this runbook has been executed on production**, apart from the
-public health checks (2026-11-30). The import needs explicit approval.
+**Nothing here has changed production.** Only read-only checks have run against
+it (2026-11-30). The import path was
+[rehearsed offline](HW3-M2-TERRAFORM.md#offline-adoption-rehearsal) with real
+Terraform against a fake API. The import needs explicit approval.
 
 The import writes Terraform state for six existing resources and changes nothing
 in OCI. The risks are a wrong state, and a later apply that acts on it.
@@ -273,12 +275,14 @@ To see the boot volume backup in the inventory that `check-oci.ps1` collected:
 | What you see | Action |
 | --- | --- |
 | `nothing was applied` | Safe. Fix the cause (often an old inventory or a mistyped passphrase) and start the step again |
-| `terraform apply failed` | Do not retry. Keep the log and the state backup. Run `terraform state list`, then [undo the import](#undoing-the-import) and start from a new preview |
+| `terraform apply failed` | Do not retry. Keep the log and the state backup. The state may list all six resources even so. [Undo the import](#undoing-the-import) and start from a new preview |
+| `State backup failed` | The import happened. Run nothing else, fix why the backup folder cannot be written, then [finish by hand](#finishing-by-hand) |
+| `The verification plan failed` | The state is imported and backed up. Restore access (key, network), then [finish by hand](#finishing-by-hand). Nothing needs undoing for this alone |
 | `Terraform could not save state` | Keep `errored.tfstate`; it is also copied to `backups`. Nothing in OCI changed. [Undo the import](#undoing-the-import) |
 | The apply summary is not as expected | Stop. Keep everything. Compare the log with OCI before any other command |
 | State verification fails | [Undo the import](#undoing-the-import) |
-| Strict check rejects the verification plan | Do **not** apply it. Keep `verify.tfplan`, find the difference, correct the configuration in review, or undo |
-| The script was interrupted (Ctrl+C, closed window, power loss) | Copy the state file, if there is one, before any other command. Then check `terraform state list`; undo unless it lists all six and a reviewed `terraform plan` shows no change |
+| Strict check rejects the verification plan | Do **not** apply it: it can propose reverting a change made in OCI after the plan, for example removing a firewall rule. Keep `verify.tfplan`, find out who changed what, then undo, or correct the configuration in review |
+| The script was interrupted (Ctrl+C, closed window, power loss) | If there is no state file, nothing was imported: start again. If there is one, the script made **no backup**: copy it first. Then [undo](#undoing-the-import), or [finish by hand](#finishing-by-hand) |
 | `Error acquiring the state lock` | Make sure no `terraform` process is running before `terraform force-unlock <ID>` |
 | A health check fails afterwards | The import writes nothing to OCI or the VM, so investigate it on its own: [DEPLOYMENT.md](DEPLOYMENT.md#investigating-a-failure) |
 | State file lost or damaged after success | `terraform state push <backup file>`, or undo and import again |
@@ -288,6 +292,44 @@ Restoring a boot volume does not by itself restore the service. A replacement
 instance gets a new ephemeral IP, which breaks the certificate, the Nginx
 `server_name` and the deploy secrets. Whether the existing instance's boot volume
 can be replaced while keeping its IP has not been checked.
+
+### Finishing by hand
+
+For an import that happened but whose backup or verification did not. From the
+repository root, with `$s` set as above. Every step must pass; if the state
+verification or the strict check fails, stop and undo or investigate.
+
+```powershell
+& {
+  $ErrorActionPreference = 'Stop'
+  . $s\common.ps1
+  $cfg = Get-AdoptionSettings
+  Assert-NoOverrides
+  $stamp = Get-Date -Format yyyyMMddTHHmmss
+
+  Invoke-Adoption backup-state "$($cfg.state_backups)/by-hand-$stamp.tfstate"
+  if ($LASTEXITCODE -ne 0) { throw 'No state backup. Stop.' }
+
+  $applied = Get-ChildItem "$($cfg.state_backups)/adopt-applied-*.tfplan" | Select-Object -Last 1
+  $plan = if (Test-Path $cfg.plan) { $cfg.plan } else { $applied.FullName }
+  Invoke-Adoption state --plan $plan
+  if ($LASTEXITCODE -ne 0) { throw 'State verification failed. Undo the import.' }
+
+  $imports = Join-Path $cfg.terraform_dir 'imports.tf'
+  if (Test-Path $imports) { Move-Item $imports $cfg.applied_imports }
+  if (Test-Path $cfg.plan) { Move-Item $cfg.plan "$($cfg.state_backups)/adopt-applied-$stamp.tfplan" }
+
+  $secure = Read-Host 'OCI API key passphrase' -AsSecureString
+  Invoke-WithPassphrase $secure $cfg.oci_key_file {
+    & terraform "-chdir=$($cfg.terraform_dir)" plan -input=false -no-color "-out=$($cfg.verify_plan)"
+  }
+  if ($LASTEXITCODE -ne 0) { throw 'The verification plan failed.' }
+  Invoke-Adoption check-plan $cfg.verify_plan
+  if ($LASTEXITCODE -ne 0) { throw 'Rejected. Do NOT apply verify.tfplan.' }
+  Remove-Item $cfg.verify_plan
+  'IMPORT VERIFIED BY HAND'
+}
+```
 
 ### Undoing the import
 
@@ -331,6 +373,11 @@ The automated gates run twice: before the confirmation, and again immediately
 before the apply. The comparison covers the main attributes of the six
 resources, the VNIC and the boot volume, not every field. The verification plan
 afterwards reads everything.
+
+**What the gates cannot see:** a change made in OCI after `check-oci.ps1` ran. The
+rehearsal showed the import then goes through, and only the verification plan
+rejects it. Keep the window closed to console changes, and run the commands below
+one straight after another.
 
 The passphrase is in the environment only while the commands that need it run.
 It is not written to disk or passed as an argument.

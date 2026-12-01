@@ -14,8 +14,11 @@ function Invoke-Adoption { & python -I $script:AdoptionPy @script:ConfigArgs @ar
 # Variables that would change what Terraform or the provider does, or log secrets.
 function Get-OverrideVariables {
     Get-ChildItem Env: | Where-Object {
-        $_.Name -match '^(TF_LOG|TF_CLI_ARGS|TF_CLI_CONFIG_FILE|TF_VAR_|TF_WORKSPACE|TF_DATA_DIR|CLIENT_HOST_OVERRIDES)' -or
-        $_.Name -match '^OCI_(?!CLI_)' -or $_.Name -match '^OCI_CLI_(CONFIG_FILE|ENDPOINT|AUTH|PROFILE|REGION|RC_FILE)'
+        # TF_HOME_OVERRIDE changes which ~/.oci/config the provider reads, and
+        # TF_REATTACH_PROVIDERS which provider process Terraform talks to.
+        $_.Name -match '^(TF_LOG|TF_CLI_ARGS|TF_CLI_CONFIG_FILE|TF_VAR_|TF_WORKSPACE|TF_DATA_DIR|TF_HOME_OVERRIDE|TF_REATTACH_PROVIDERS|CLIENT_HOST_OVERRIDES)' -or
+        $_.Name -match '^OCI_(?!CLI_)' -or
+        $_.Name -match '^OCI_CLI_(CONFIG_FILE|ENDPOINT|AUTH|PROFILE|REGION|RC_FILE|USER|TENANCY|FINGERPRINT|KEY_FILE|KEY_CONTENT|SECURITY_TOKEN_FILE)'
     } | ForEach-Object { $_.Name }
 }
 

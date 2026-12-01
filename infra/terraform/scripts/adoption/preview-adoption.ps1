@@ -16,9 +16,22 @@ $secure = Read-Host 'OCI API key passphrase' -AsSecureString
 Invoke-WithPassphrase $secure $cfg.oci_key_file {
     Invoke-Adoption run-logged --log $cfg.preview_log terraform "-chdir=$($cfg.terraform_dir)" plan -input=false -no-color "-out=$($cfg.plan)"
 }
-if ($LASTEXITCODE -ne 0) { throw "terraform plan failed (exit $LASTEXITCODE). See $($cfg.preview_log)" }
+$planExit = $LASTEXITCODE
+if ($planExit -ne 0) {
+    # Terraform writes a plan file even when planning fails. This run made it
+    # (an existing one is refused above), and it would block the next preview.
+    if (Test-Path $cfg.plan) { Remove-Item $cfg.plan }
+    throw "terraform plan failed (exit $planExit). No plan was kept. See $($cfg.preview_log)"
+}
 
 Invoke-Adoption check-plan $cfg.plan --allow-import
-"checker exit code: $LASTEXITCODE (0 accepted, 1 rejected, 2 unusable)"
+$checkExit = $LASTEXITCODE
+"checker exit code: $checkExit (0 accepted, 1 rejected, 2 unusable)"
+if ($checkExit -ne 0) {
+    # Keep it for review under another name, and give no hash to approve.
+    $rejected = "$($cfg.production_store)/rejected-$(Get-Date -Format yyyyMMddTHHmmss).tfplan"
+    Move-Item $cfg.plan $rejected
+    throw "The plan was rejected and must not be applied. Kept for review as $rejected"
+}
 "plan saved: $($cfg.plan)"
 "plan SHA-256: $((Get-FileHash $cfg.plan -Algorithm SHA256).Hash)"

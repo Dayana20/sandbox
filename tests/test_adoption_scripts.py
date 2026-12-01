@@ -180,6 +180,8 @@ elif command == "apply":
 elif command == "plan":
     out = next(a.split("=", 1)[1] for a in args if a.startswith("-out="))
     Path(out).write_text("synthetic")
+    if mode == "plan-fails":
+        print("Error: synthetic failure"); sys.exit(1)
     print("No changes.")
 else:
     sys.exit(f"unexpected command {command}")
@@ -784,6 +786,24 @@ class TestOtherPowerShellScripts:
     def test_check_oci_refuses_an_override_variable(self, box: Sandbox):
         done = powershell(box, PROMPTS + f"& '{SCRIPTS / 'check-oci.ps1'}'\n", extra_env={"OCI_CLI_ENDPOINT": "x"})
         assert done.returncode != 0 and "oci " not in box.calls()
+
+    @pytest.mark.parametrize("mode", ["plan-fails", "rejected"])
+    def test_a_preview_that_is_not_accepted_leaves_no_plan_to_approve(self, box: Sandbox, mode: str):
+        box.plan.unlink()
+        if mode == "rejected":
+            document = json.loads((box.fake / "plan.json").read_text())
+            document["resource_changes"][0]["change"]["actions"] = ["update"]
+            (box.fake / "plan.json").write_text(json.dumps(document))
+        done = powershell(box, PROMPTS + f"& '{SCRIPTS / 'preview-adoption.ps1'}'\n", mode=mode)
+        assert done.returncode != 0 and "plan SHA-256" not in done.stdout, done.stdout + done.stderr
+        assert not box.plan.exists()
+        assert bool(list(box.plan.parent.glob("rejected-*.tfplan"))) == (mode == "rejected")
+
+    @pytest.mark.parametrize("name", ["TF_HOME_OVERRIDE", "TF_REATTACH_PROVIDERS", "OCI_CLI_KEY_FILE"])
+    def test_variables_that_redirect_credentials_are_refused(self, box: Sandbox, name: str):
+        done = apply_script(box, extra_env={name: "x"})
+        assert done.returncode != 0 and name in done.stdout + done.stderr
+        nothing_applied(box)
 
     def test_preview_will_not_replace_an_existing_plan(self, box: Sandbox):
         before = box.sha256

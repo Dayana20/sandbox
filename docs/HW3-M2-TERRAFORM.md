@@ -104,12 +104,85 @@ tested offline by `tests/test_adoption_scripts.py`. Their `review` and
 `preflight` checks were run against this saved plan on 2026-11-30: the review
 passed, and the configuration, lock file and variables still equal those inside
 the plan, so the plan was not invalidated. The preflight stops, as intended,
-until a new inventory is collected. The import itself has not been run against
-real Terraform state with these scripts.
+until a new inventory is collected. The import path was then
+[rehearsed offline](#offline-adoption-rehearsal). It has not been run against
+production.
 
 **What this does not show.** The plan describes OCI at the moment it was made.
 It manages no VNIC or boot volume resource of its own; they are covered as
 attributes of the instance. It says nothing about the host.
+
+## Offline adoption rehearsal
+
+Done on 2026-11-30 on the operator's Windows machine: real Terraform 1.17.2 and
+`oracle/oci` 9.15.0, the committed adoption scripts, byte-for-byte copies of the
+production `*.tf` files and lock file, and the repository's fake OCI API.
+Identifiers, key, backend and home folder were synthetic and temporary. To run
+it again (about 25 minutes):
+
+```powershell
+$env:ADOPTION_REHEARSAL = '1'; python -m pytest tests/test_adoption_rehearsal.py -v
+```
+
+**Isolation.** Neither the real `oci` nor the real `terraform` was on `PATH` by
+name. `TF_HOME_OVERRIDE` pointed the provider at a synthetic `~/.oci`. A local
+proxy recorded and refused anything not redirected: a positive control with an
+unresolvable name was recorded, and no scenario recorded a request. The fake API
+received only `GET`. The production inputs, plan and local store were
+fingerprinted before and after the main run and were identical.
+
+**Result:** 27 of 27 scenarios passed after the fix below.
+
+| Measured | Result |
+| --- | --- |
+| Preview | `6 to import, 0 to add, 0 to change, 0 to destroy`; checker exit 0; no state written |
+| Preflight before the import | 37 checks passed |
+| Import through `apply-adoption.ps1` | `6 imported, 0 added, 0 changed, 0 destroyed`, state verified, `IMPORT VERIFIED`, about 26 s |
+| API requests made by `terraform apply` itself | None |
+| State backup | Equal to the state (lineage, serial, six resources, five outputs); a state rebuilt from it planned no change |
+| Fresh plan without the import blocks | Exit 0 with `-detailed-exitcode`: no changes |
+| Wrong hash, plan over the age limit, other backend, old inventory | Refused; no state |
+| Drift before the inventory (rule, tag, new subnet) | Refused by preflight; no state |
+| Drift **after** the inventory (rule, tag) | Preflight cannot see it: the import ran, and the verification plan rejected it. For the rule, that plan proposed an `update` of the security list |
+| Nonexistent or other resource identities | No acceptable plan |
+| Wrong passphrase at preview, inventory and apply | Stopped; no state |
+| Wrong passphrase given to `terraform apply` directly | Exit 1, **and a state with all six resources was written** |
+| Failed apply through the script | Stopped; six resources in state; state backed up; undo and re-adoption worked |
+| Process tree killed before the apply | Nothing written; the same plan ran afterwards |
+| Process tree killed after the apply | Six resources in state, no backup; a second run refused; undo and re-adoption worked |
+| Authentication lost after the apply | State intact; finished with the runbook's commands |
+| State backup refused by file permissions | Script stopped; finished with the runbook's commands |
+| Plan replaced while waiting for confirmation | Refused |
+
+**Fixed as a result**
+
+- A failed `terraform plan` left an `adopt.tfplan` behind, which blocked the next
+  preview. It is now removed.
+- A plan the checker rejected was still reported with a SHA-256. It is now set
+  aside under another name, no hash is shown, and the script fails.
+- `TF_HOME_OVERRIDE`, `TF_REATTACH_PROVIDERS` and the OCI CLI's credential
+  variables were not refused. They are now.
+- The runbook had no steps for a failed state backup or a verification plan that
+  cannot run. Both now have commands, which the rehearsal executes as written.
+
+**Limitations**
+
+- The fake API returns what this repository wrote. It does not check request
+  signatures or apply query filters, and real OCI may answer differently.
+- `oci` was a stand-in that converts the fake's answers to the CLI's shape.
+- Prompts were answered by a replaced `Read-Host`. Real typing was not tested.
+- Terraform was started through a `.cmd` launcher, not `terraform.exe` directly.
+- Interruption means killing the process tree before or after the apply, not
+  Ctrl+C and not in the middle of a state write.
+- Terraform failing to save state (`errored.tfstate`) was not produced; only a
+  stand-in test covers it.
+- Expiry was exercised by lowering the age limit to 0, not by an aged plan.
+- Only the default security list variant. Isolation relies on the endpoint
+  override and the proxy, not a firewall. Windows only; skipped in CI.
+- The VM host check and host backup are not part of this rehearsal.
+- `tests/test_terraform_offline_plan.py` was not rerun: its provider block names
+  no profile, so the provider keeps the real `~/.oci/config` as a fallback. Its
+  configuration is unchanged.
 
 ## Operational follow-ups
 
