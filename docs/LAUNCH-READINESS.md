@@ -81,7 +81,7 @@ Restrictions proposed: at most 10 simultaneous users; test accounts only; the al
 | Real-model latency and cost not measured | Answers may be slower than the 5 s target; spending could run out mid-week | Annie (evaluation), Yashwanth (key and spending limit) | Dec 1 |
 | Agent sign-in behind the gateway (Nginx removes `Authorization`; only `dev:` tokens work today) | Users cannot use the agent on the deployed product | Dayana, Yashwanth | Dec 1 |
 | Per-user provider connections are in memory and lost on restart | After a restart users must reconnect Dropbox, Calendar and Trello | Dayana | Dec 1 |
-| Capacity on the 1 GB VM not measured with PostgreSQL and the agent | Out-of-memory restarts under load | Yashwanth, Annie | Dec 1, after deploy |
+| Capacity on the 1 GB VM, measured with PostgreSQL and the agent on the disposable VM ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)): the declared load passes with about 2 times of margin; the limits are CPU and large uploads, not memory. Real providers and model not measured | Slow answers if the launch restrictions are not kept (files over 10 MiB, more than about 6 req/s); no out-of-memory kill or restart occurred in the whole run | Yashwanth, Annie | Dec 1 (done); re-measure after the real model and providers are connected |
 | Backup restore not yet done by a non-author | Data loss after a database failure could not be recovered with confidence | Shini (backup), a teammate restores | Dec 1 |
 | Calendar contract cannot list events | Meetings created outside this service are not seen | Laya (document in the launch post) | Dec 2 |
 

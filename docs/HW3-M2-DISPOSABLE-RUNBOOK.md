@@ -255,12 +255,53 @@ Sanitized evidence:
 Disk: 4.9 GB used before, 5.9 GB after, 42 GB free; database volume 48 MB. No
 container restarted by itself and nothing ran out of memory. **This is not a
 capacity result:** no load, large upload, overload or backup was run on this
-host. The stolen CPU time is the micro shape being throttled, and it is why
+host at that point. The capacity run came later, on the same release:
+[HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md); backup is still not covered. The stolen CPU time is the micro shape being throttled, and it is why
 startup is slow.
 
 **Limitations.** Providers and the model were not real. The released services
 have no sign-in, so through the gateway only health and readiness succeed.
 Rollback has not been exercised here. The certificate is a test certificate.
+
+## When your address changes (manual change, 2026-12-01)
+
+The firewall admits SSH (22) and the gateway (80, 443) from one `/32`: yours at
+creation. Between the rehearsal (about 15:10 UTC) and the capacity testing
+(about 20:20 UTC) the operator's public address changed, and SSH, 80 and 443 all
+timed out although the VM was fine. The plan guard accepts creation and
+teardown only, so the rule cannot be changed through Terraform.
+
+**What was done.** The operator edited the security list's three source-address
+rules (22, 80, 443) to the new address with the OCI CLI. Other rules and tags
+were not touched, by the operator's report. It was not read back through OCI by
+the assistant, which has no access to the key; what was checked is that SSH,
+80 and 443 answer from the new address and that the VM's public address and
+identity are the disposable ones. This is a **manual change outside Terraform**.
+
+**Reconciliation.**
+
+| What | State |
+| --- | --- |
+| `variables.tfvars.json` and `expect.json` in the environment folder (local, never committed) | Source address set to the new `/32` for both `ssh_source_cidr` and `gateway_source_cidr`. The previous files are kept next to them as `*.before-cidr-change-<time>`. `-Action verify` compares the live rules with `expect.json`, so without this it would report the change as a defect |
+| Terraform state | Still holds the old address. Not edited by hand. It refreshes at the next `destroy-plan`, which reads OCI before it plans |
+| The Terraform in the repository | Unchanged: the address is a variable, not code |
+
+**Why teardown stays valid.** `destroy-plan` plans with a refresh, so the changed
+rule appears as drift on the environment's own security list. The guard
+(`check_disposable_plan.py --destroy`) accepts drift on the six resources it
+knows, requires six `delete` actions and nothing else, and checks the
+resources' name, tags, compartment and that no production identifier appears.
+It does not look at source addresses at all. Drift on anything else is still
+refused. `test_teardown_still_passes_after_the_source_address_was_changed_by_hand`
+pins both facts. Teardown itself uses OCI, not SSH.
+
+**To confirm it yourself,** from your own window (each asks for the passphrase):
+`-Action verify` must end with every check passing, and `-Action destroy-plan`
+must list six deletes and, at most, a drift note on the security list.
+
+**Next time.** Check your address first: `curl https://checkip.amazonaws.com`.
+If SSH times out, change the three rules to that address, then update the two
+local files as above.
 
 ## Teardown
 

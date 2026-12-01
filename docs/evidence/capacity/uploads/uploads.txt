@@ -1,0 +1,32 @@
+== sequential single uploads (21:19:23)
+size=1 result[http time_s bytes]=201 0.200949 1048892 body={"id":"/load/1.bin","name":"1.bin","path":"/load/1.bin","size":1048576,"modified_at":null,"etag":null,"type":null}
+  delete=204
+size=10 result[http time_s bytes]=201 1.294931 10486078 body={"id":"/load/10.bin","name":"10.bin","path":"/load/10.bin","size":10485760,"modified_at":null,"etag":null,"type":null}
+  delete=204
+size=50 result[http time_s bytes]=201 1.711355 52429118 body={"id":"/load/50.bin","name":"50.bin","path":"/load/50.bin","size":52428800,"modified_at":null,"etag":null,"type":null}
+  delete=204
+size=100 result[http time_s bytes]=201 3.599908 104857920 body={"id":"/load/100.bin","name":"100.bin","path":"/load/100.bin","size":104857600,"modified_at":null,"etag":null,"type":nul
+  delete=204
+size=150 result[http time_s bytes]=201 12.300929 157286720 body={"id":"/load/150.bin","name":"150.bin","path":"/load/150.bin","size":157286400,"modified_at":null,"etag":null,"type":nul
+  delete=204
+size=150p1 result[http time_s bytes]=413 10.291678 157286725 body={"error":{"code":"file_too_large","message":"File is larger than 150 MiB"}}
+  delete=404
+== concurrent 150 MiB uploads
+concurrent=2 #1 result[http time_s bytes]=201 32.399677 157286721 body={"id":"/load/c2-1.bin","name":"c2-1.bin","path":"/load/c2-1.bin","size":157286400,"modified_at":null
+concurrent=2 #2 result[http time_s bytes]=201 33.998765 157286721 body={"id":"/load/c2-2.bin","name":"c2-2.bin","path":"/load/c2-2.bin","size":157286400,"modified_at":null
+  after: api= agent= api_restarts=0 oom=false
+concurrent=3 #1 result[http time_s bytes]=201 41.292179 157286721 body={"id":"/load/c3-1.bin","name":"c3-1.bin","path":"/load/c3-1.bin","size":157286400,"modified_at":null
+concurrent=3 #2 result[http time_s bytes]= body={"id":"/load/c3-2.bin","name":"c3-2.bin","path":"/load/c3-2.bin","size":157286400,"modified_at":null
+concurrent=3 #3 result[http time_s bytes]= body={"id":"/load/c3-3.bin","name":"c3-3.bin","path":"/load/c3-3.bin","size":157286400,"modified_at":null
+  after: api={"status":"ok","schema":"current"} agent= api_restarts=0 oom=false
+== one 150 MiB upload while the launch workload runs (21:22:43)
+done 21:22:43 abort=2026-12-01T21:22:26Z watchdog loop stalled 16 s: host unresponsive
+== one 150 MiB upload while the launch workload runs (21:23:26)
+mixed upload result[http time_s bytes]=201 31.502677 157286718
+done 21:25:39 abort=none
+== one 150 MiB upload while the launch workload runs (21:25:57)
+mixed upload 10 MiB result[http time_s bytes]=201 0.187255 10486079
+done 21:28:00 abort=none
+== one 150 MiB upload while the launch workload runs (21:28:31)
+mixed upload 50 MiB result[http time_s bytes]=201 3.277863 52429119
+done 21:30:33 abort=none

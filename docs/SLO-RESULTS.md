@@ -65,7 +65,7 @@ All files are in [docs/evidence/observability/](evidence/observability/). Latenc
 | Teammate follows one failed run with the runbook ([record](runbooks/observability.md#teammate-investigation-record)) | Laya or Dayana | pending |
 | Dependency and model failure runs (`FAKE_PROVIDER_FAIL_EVERY=5`, `FAKE_MODEL_FAIL=1`) | Annie | **done Dec 1**: results in [LAUNCH-READINESS.md, section 3](LAUNCH-READINESS.md#3-what-users-see-when-a-dependency-fails-rubric-104) |
 | Real-model latency, tokens and cost per task, with price source and date | Annie, with Yashwanth's key | pending (docs/evals) |
-| Same measurements on the OCI VM, read-only scenarios, from a laptop | Yashwanth and Annie | pending: needs the agent deployed |
+| Same measurements on the OCI VM, read-only scenarios, from a laptop | Yashwanth and Annie | **done Dec 1** on the disposable VM with controlled providers and the scripted model: every target passes at the declared load (p95 212 ms, 4,500 requests, 30 of 30 tasks), the knee is between 10 and 15 req/s, and the overload and upload limits are in [HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md). It also corrects the refusal time above: on the VM a `429` takes 0.3 to 0.9 s (median), not 8 ms |
 | CLI and Slack feedback time | Laya | pending |
 
 ## Launch recommendation
