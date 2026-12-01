@@ -14,9 +14,18 @@ Routes depend on the `DocumentStorage` contract, not on Dropbox directly. `get_d
 For a quick walkthrough of testing Slack and provider connections, see
 [authentication.md](authentication.md).
 
+For experimental database-backed local sessions and connections, run the
+Alembic migrations against a disposable local database, set
+`LOCAL_AUTH_DATABASE=1`, and configure `DATABASE_URL` and a Fernet
+`TOKEN_ENCRYPTION_KEY`. Restart the server after changing settings. This uses
+the database schema on the infrastructure branch; it is not production
+authentication and does not migrate previously in-memory sessions. Provider
+operations still use their existing configured credentials. Keep this option
+disabled outside local development.
+
 This opt-in prototype tests Sign in with Slack and `GET /v1/me`. It runs only
-on a single local development process; sessions and pending logins disappear on
-restart. It does **not** protect existing file routes or connect an app user to
+on a single local development process by default; in-memory sessions and
+pending logins disappear on restart. It does **not** protect existing file routes or connect an app user to
 Dropbox. Do not deploy it or use it for real users. The temporary ID returned
 by `/v1/me` must be replaced with a database-backed internal ID.
 
@@ -69,9 +78,9 @@ per-user authorization before any file routes are exposed.
 
 This separate, opt-in prototype connects Dropbox to the current Slack session
 and displays connection status. It does **not** make file routes user-scoped.
-Connections, sessions, and OAuth transactions disappear on restart; it is not
-for deployment or real users. The older `LOCAL_DROPBOX_OAUTH` shared mode must
-be disabled.
+With the default in-memory store, connections, sessions, and OAuth transactions
+disappear on restart. This is not for deployment or real users. The older
+`LOCAL_DROPBOX_OAUTH` shared mode must be disabled.
 
 1. In the Dropbox App Console register
    `https://localhost:8000/v1/auth/dropbox/callback` as an OAuth redirect URI.
@@ -121,7 +130,7 @@ temporary Slack-derived IDs do not satisfy these requirements.
 This prototype connects a Google account to the current Slack session and
 shows its connection status. It does **not** make Team 5 calendar operations
 use that account; the existing integration still uses its configured token
-file. Connections and sessions are lost on restart. Do not deploy this mode.
+file. In-memory connections and sessions are lost on restart. Do not deploy this mode.
 
 1. In Google Cloud, enable the Google Calendar API and configure the OAuth
    consent screen. Create a **Web application** OAuth client and add the exact
@@ -161,8 +170,8 @@ connections, refresh/revocation handling, and user isolation.
 This opt-in OAuth 1.0a prototype connects one Trello account to the current
 Slack user. It requests read and write permissions and a one-day token. It
 only shows connection status: Team 4 operations still use their shared
-configuration, not this user's token. Connections and sessions are in memory
-and disappear on restart; do not deploy this mode.
+configuration, not this user's token. With the default in-memory store,
+connections and sessions disappear on restart; do not deploy this mode.
 
 1. In Trello's app/Power-Up administration, obtain the app API key and OAuth
    secret. If Trello requires an allowed origin or callback, register

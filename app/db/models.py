@@ -87,7 +87,7 @@ class ProviderConnectionRecord(Base):
     __tablename__ = "provider_connections"
     __table_args__ = (UniqueConstraint("user_id", "provider"),)
 
-    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("pc"))
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("conn"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     provider: Mapped[str] = mapped_column(String(32))
     account_id: Mapped[str] = mapped_column(String(256))
@@ -95,6 +95,7 @@ class ProviderConnectionRecord(Base):
     scopes: Mapped[list[str]] = mapped_column(JSON)
     credentials_encrypted: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(32))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow

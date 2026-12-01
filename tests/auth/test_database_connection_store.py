@@ -1,11 +1,11 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, update
 from sqlalchemy.orm import sessionmaker
 
 from app.auth.connection_store import OAuthTransaction, ProviderConnection
 from app.auth.database_connection_store import DatabaseConnectionStore
-from app.db.models import AuthSession, Base, SlackIdentity, User
+from app.db.models import AuthSession, Base, ProviderConnectionRecord, SlackIdentity, User
 
 
 def test_connections_and_transactions_survive_store_recreation(tmp_path):
@@ -51,4 +51,12 @@ def test_connections_and_transactions_survive_store_recreation(tmp_path):
         scopes=("write",), refresh_token_encrypted="new-encrypted", status="connected",
     ))
     assert store.get_connection("alice", "storage").account_id == "two"
+    with sessions.begin() as db:
+        db.execute(update(ProviderConnectionRecord).where(
+            ProviderConnectionRecord.user_id == "alice",
+            ProviderConnectionRecord.provider == "storage",
+        ).values(revoked_at=now))
+    assert store.get_connection("alice", "storage") is None
+    store.save_connection(connection)
+    assert store.get_connection("alice", "storage") == connection
     engine.dispose()

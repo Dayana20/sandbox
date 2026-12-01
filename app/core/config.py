@@ -33,6 +33,7 @@ class Settings:
     token_encryption_key: str | None = os.getenv("TOKEN_ENCRYPTION_KEY")
     local_dropbox_oauth: bool = os.getenv("LOCAL_DROPBOX_OAUTH", "0") == "1"
     local_slack_sign_in: bool = os.getenv("LOCAL_SLACK_SIGN_IN", "0") == "1"
+    local_auth_database: bool = os.getenv("LOCAL_AUTH_DATABASE", "0") == "1"
     local_user_dropbox_oauth: bool = os.getenv("LOCAL_USER_DROPBOX_OAUTH", "0") == "1"
     dropbox_user_redirect_uri: str | None = os.getenv("DROPBOX_USER_REDIRECT_URI")
     local_user_calendar_oauth: bool = os.getenv("LOCAL_USER_CALENDAR_OAUTH", "0") == "1"

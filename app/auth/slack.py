@@ -13,6 +13,7 @@ from authlib.integrations.starlette_client import OAuth
 from authlib.jose.errors import JoseError
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.errors import Unauthenticated
 
@@ -114,7 +115,7 @@ router = APIRouter(prefix="/v1", tags=["local Slack sign-in"])
 @router.get("/auth/slack/start")
 async def start_slack_sign_in(request: Request) -> Response:
     store: LocalSlackStore = request.app.state.local_slack_store
-    state = store.start_transaction()
+    state = await run_in_threadpool(store.start_transaction)
     try:
         response: Response = await request.app.state.slack_oauth.authorize_redirect(
             request, request.app.state.slack_redirect_uri, state=state
@@ -129,7 +130,7 @@ async def start_slack_sign_in(request: Request) -> Response:
 async def finish_slack_sign_in(request: Request) -> Response:
     state = request.query_params.get("state")
     store: LocalSlackStore = request.app.state.local_slack_store
-    if not state or not store.consume_transaction(state):
+    if not state or not await run_in_threadpool(store.consume_transaction, state):
         raise HTTPException(400, "Invalid or expired sign-in transaction.")
     try:
         token = await request.app.state.slack_oauth.authorize_access_token(request, leeway=0)
@@ -147,8 +148,8 @@ async def finish_slack_sign_in(request: Request) -> Response:
         raise HTTPException(400, "Slack sign-in could not be verified.")
     if subject != user_id:
         raise HTTPException(400, "Slack sign-in could not be verified.")
-    store.revoke_session(request.cookies.get(SESSION_COOKIE))
-    session_token, _ = store.create_session(team_id, user_id)
+    await run_in_threadpool(store.revoke_session, request.cookies.get(SESSION_COOKIE))
+    session_token, _ = await run_in_threadpool(store.create_session, team_id, user_id)
     response = RedirectResponse("/v1/me", status_code=303)
     response.set_cookie(
         SESSION_COOKIE, session_token, max_age=SESSION_SECONDS, httponly=True,

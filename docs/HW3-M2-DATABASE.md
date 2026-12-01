@@ -10,14 +10,14 @@ Status: implemented and tested **locally** on branch `shini/hw3-db-infra` (on to
 | --- | --- |
 | Driver, ORM, migrations | psycopg 3.2.13, SQLAlchemy 2.0.44, Alembic 1.17.2 (`requirements.txt`) |
 | Models | `app/db/models.py` |
-| Migrations | `migrations/versions/`: `0001` workflows, proposals, approvals; `0002` agent runs (Annie, #62); `0003` agent run cancel (Annie, #64); `0004` agent role grants. Head = `0004` |
+| Migrations | `migrations/versions/`: `0001` workflows, proposals, approvals; `0002` agent runs (Annie, #62); `0003` agent run cancel (Annie, #64); `0004` agent role grants; `0005` auth persistence; `0006` connection revocation. Head = `0006` |
 | Session and pool | `app/db/session.py`: one engine per process, bounded pool, connect and statement timeouts |
 | Who uses the database | The execution API (role `docstore_app`), and the agent service for its own `agent_runs` only (role `docstore_agent`). The agent reads workflow data only through the API |
 
 | State (Phase 3 checklist) | Where | Status |
 | --- | --- | --- |
 | Users | `users` (id) | ✅ Sign-in identities belong to Dayana's auth work and will reference `users.id` |
-| Provider connections | — | ⏳ Not in the database: #59 keeps them **in memory**. Needs a table from Dayana; until then they are lost on restart |
+| Provider connections | `provider_connections` | Local database-backed authentication is opt-in; production integration and credential lifecycle handling remain unfinished |
 | Workflows and action results | `workflows`, `workflow_steps`, `proposals.outcome` | ✅ Status, per-step results, partial and uncertain outcomes |
 | Proposals and approvals | `proposals` (version, sha256 hash, expiry), `approvals` (unique per proposal) | ✅ Actor-bound, replay-protected |
 | Idempotency | `workflows` unique `(user_id, idempotency_key)` plus `request_digest` | ✅ |

@@ -1,11 +1,6 @@
-"""Draft database adapter; not wired into the local authentication routes.
+"""Database adapter for provider transactions and encrypted connections."""
 
-Before using this adapter, connection writes must be made atomic with
-session revocation. The current local callbacks only recheck the session
-before saving, which is not sufficient across database transactions.
-"""
-
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -13,7 +8,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.connection_store import OAuthTransaction, ProviderConnection
-from app.db.models import ProviderConnectionRecord, ProviderOAuthTransaction, utcnow
+from app.auth.errors import Unauthenticated
+from app.db.models import AuthSession, ProviderConnectionRecord, ProviderOAuthTransaction, User, utcnow
 
 
 class DatabaseConnectionStore:
@@ -62,33 +58,59 @@ class DatabaseConnectionStore:
 
     def save_connection(self, connection: ProviderConnection) -> None:
         with self._sessions.begin() as db:
-            dialect = db.get_bind().dialect.name
-            values = {
+            self._save_connection(db, connection)
+
+    def save_connection_for_session(
+        self, connection: ProviderConnection, session_hash: str
+    ) -> None:
+        with self._sessions.begin() as db:
+            session = db.execute(
+                update(AuthSession).where(
+                    AuthSession.token_hash == session_hash,
+                    AuthSession.user_id == connection.user_id,
+                    AuthSession.revoked_at.is_(None),
+                ).values(revoked_at=AuthSession.revoked_at).returning(AuthSession)
+            ).scalar_one_or_none()
+            if session is None:
+                raise Unauthenticated()
+            expiry = session.expires_at
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=UTC)
+            user = db.get(User, connection.user_id)
+            if expiry <= datetime.now(UTC) or user is None or user.disabled_at is not None:
+                raise Unauthenticated()
+            self._save_connection(db, connection)
+
+    @staticmethod
+    def _save_connection(db: Session, connection: ProviderConnection) -> None:
+        dialect = db.get_bind().dialect.name
+        values = {
                 "user_id": connection.user_id, "provider": connection.provider,
                 "account_id": connection.account_id, "account_name": connection.account_name,
                 "scopes": list(connection.scopes),
                 "credentials_encrypted": connection.refresh_token_encrypted,
-                "status": connection.status,
+                "status": connection.status, "revoked_at": None,
             }
-            update_values = {**values, "updated_at": utcnow()}
-            if dialect == "postgresql":
-                statement = pg_insert(ProviderConnectionRecord).values(**values).on_conflict_do_update(
-                    index_elements=["user_id", "provider"], set_=update_values
-                )
-                db.execute(statement)
-            elif dialect == "sqlite":
-                sqlite_statement = sqlite_insert(ProviderConnectionRecord).values(
-                    **values
-                ).on_conflict_do_update(index_elements=["user_id", "provider"], set_=update_values)
-                db.execute(sqlite_statement)
-            else:
-                raise RuntimeError("Unsupported database for connection storage.")
+        update_values = {**values, "updated_at": utcnow()}
+        if dialect == "postgresql":
+            statement = pg_insert(ProviderConnectionRecord).values(**values).on_conflict_do_update(
+                index_elements=["user_id", "provider"], set_=update_values
+            )
+            db.execute(statement)
+        elif dialect == "sqlite":
+            sqlite_statement = sqlite_insert(ProviderConnectionRecord).values(
+                **values
+            ).on_conflict_do_update(index_elements=["user_id", "provider"], set_=update_values)
+            db.execute(sqlite_statement)
+        else:
+            raise RuntimeError("Unsupported database for connection storage.")
 
     def get_connection(self, user_id: str, provider: str) -> ProviderConnection | None:
         with self._sessions() as db:
             row = db.scalar(select(ProviderConnectionRecord).where(
                 ProviderConnectionRecord.user_id == user_id,
                 ProviderConnectionRecord.provider == provider,
+                ProviderConnectionRecord.revoked_at.is_(None),
             ))
             if row is None:
                 return None
