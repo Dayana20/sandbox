@@ -1,6 +1,6 @@
 # Postmortem: agent outage drill, Nov 30, 2026
 
-**Type:** planned exercise (alert drill), blameless. **Author:** Annie. **Reviewed by:** *(teammate)*. **Status:** follow-ups open.
+**Type:** planned exercise (alert drill), blameless. **Author:** Annie. **Reviewed by:** Shini Agarwal. **Status:** follow-ups open.
 
 This was a deliberate failure, injected to check that the team learns about an outage from an alert rather than from users, and to find what in the alerting and runbook needs fixing before launch. Nothing here assigns blame; the point is the follow-ups.
 
