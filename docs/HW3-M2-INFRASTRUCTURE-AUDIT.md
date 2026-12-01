@@ -1,4 +1,4 @@
-# HW3 Milestone 2: infrastructure audit (Phase 2A, updated in Phase 2B)
+# HW3 Milestone 2: infrastructure audit (Phase 2A, updated through Phase 2C)
 
 Audit date: 2026-11-30. Branch: `yashwanth-hw3-m2-release`.
 
@@ -8,6 +8,11 @@ contact with production was a handful of unauthenticated requests to its public
 address. In Phase 2B the owner supplied a verified inventory, which replaces the
 earlier unknowns; the Terraform that came out of it is described in
 [HW3-M2-TERRAFORM.md](HW3-M2-TERRAFORM.md).
+
+**Update, 2026-12-01:** Phase 2C is technically completed. Six resources are in
+Terraform state, with nothing added, changed or destroyed
+([results and limits](HW3-M2-TERRAFORM.md#production-adoption-phase-2c6)). The
+paragraph above describes the audit itself, not the later adoption.
 
 ## How to read the evidence tags
 
@@ -27,11 +32,12 @@ earlier unknowns; the Terraform that came out of it is described in
    half-lifetime rule it should be renewed from about 2026-12-02 00:20 UTC
    **[source]**. **Automatic renewal is still unverified.** Check it on
    December 2.
-2. Production was made by hand. Terraform to adopt it now exists, but nothing is
-   imported. **[repo]**
+2. Production was made by hand. Its network and instance were adopted into
+   Terraform state on 2026-12-01; the host is not managed by Terraform. **[repo]**
 3. The public IP is **ephemeral**: it is lost if the instance is replaced.
    **[owner]**
-4. The boot volume has **no backup policy**. **[owner]**
+4. The boot volume has **no backup policy**. **[owner]** One manual full backup
+   was made before the adoption.
 5. Expenditure to date is reported as **$0**, on a Free Tier account. **[owner]**
 6. A new host can now be bootstrapped from the repository, but TLS issuance,
    secrets and the first deployment are still manual and not yet exercised.
@@ -146,7 +152,9 @@ OCIDs are deliberately not recorded here. They are kept in ignored local files.
 
 - Tenancy OCID (the root compartment's ID).
 - Security list display name, and whether it is the VCN default list.
-- VNIC OCID; existing resource tags; manual boot volume backups.
+- VNIC OCID; existing resource tags; manual boot volume backups. (These, the
+  tenancy OCID, the security list and network use were
+  [established in Phase 2C](HW3-M2-TERRAFORM.md#live-inventory-reconciliation-phase-2c4).)
 - Whether the network resources are used only by this application.
 - Remaining Free Tier quotas and what else is in the tenancy.
 - Descriptions on the existing rules.
@@ -161,7 +169,7 @@ OCIDs are deliberately not recorded here. They are kept in ignored local files.
 | Gap | Evidence |
 | --- | --- |
 | The API has no caller authentication; one Basic-auth gate gives every login full access, with no rate limit | [repo] |
-| SSH is open to `0.0.0.0/0` | [owner] |
+| SSH is open to `0.0.0.0/0` ([follow-up](#ssh-exposure-security-hardening-follow-up)) | [owner]; OCI inventory 2026-12-01 |
 | The deploy user needs passwordless `sudo docker`, which amounts to root | [repo]; actual sudoers [unknown] |
 | GitHub holds a long-lived deploy key | [repo] |
 | Credentials are plain files on one disk with no documented rotation or backup | [repo] |
@@ -176,7 +184,7 @@ OCIDs are deliberately not recorded here. They are kept in ignored local files.
 | 160-hour certificate, renewal by one cron line, no expiry alert | [live], [repo] |
 | No monitoring, metrics or alerting | [repo] |
 | One VM, one container, no failover | [repo] |
-| No scheduled boot volume backup, and no known backup of `.env`, token, `.htpasswd`, certificates or release state | [owner], [repo]; manual backups [unknown] |
+| No scheduled backup. One manual boot volume backup and one encrypted copy of the host's secrets and gateway files exist from 2026-12-01; neither restore has been tried | [owner], [repo]; [adoption record](HW3-M2-TERRAFORM.md#production-adoption-phase-2c6) |
 | Release state lives inside the git checkout, so `git clean -fdx` or VM loss removes the rollback record | [repo] |
 | No Docker log rotation and no image cleanup, so the disk can fill | [repo] |
 | The operational workflow builds on a 1 GB VM that is also serving | [repo] |
@@ -184,6 +192,31 @@ OCIDs are deliberately not recorded here. They are kept in ignored local files.
 | Oracle may reclaim idle Always Free instances: over 7 days, 95th-percentile CPU under 20% and network under 20% (memory applies to A1 only) | [source]; whether this tenancy is exposed [unknown] |
 | The Milestone 1 workflow ignores Milestone 2 release state and can bypass it | [repo] |
 | Milestone 2 blocks deployment after any runtime or Compose change, with no re-baseline operation | [repo] |
+
+### SSH exposure: security hardening follow-up
+
+**Open.** Raised by Dayana20 in
+[review of pull request #68](https://github.com/Dayana20/sandbox/pull/68#pullrequestreview-6124730449).
+Yashu2903
+[replied](https://github.com/Dayana20/sandbox/pull/68#issuecomment-7300357511)
+that it will be handled separately after adoption. The adoption kept the rule as
+it was.
+
+- **Seen:** the security list allows TCP 22 from `0.0.0.0/0`.
+- **Not checked:** whether the SSH daemon refuses passwords and root login, which
+  keys are authorized, and whether failed logins are limited.
+- **Constraint:** both deployment workflows connect over SSH from GitHub-hosted
+  runners, whose addresses are not fixed. Limiting the source range without
+  changing how deployment reaches the VM would break deployment.
+- **First step, no change:** read the SSH settings with the
+  [host inventory script](#appendix-read-only-host-inventory-script) and review
+  the authorized keys.
+- **Options to decide between:** a self-hosted runner, a bastion or VPN, or a
+  rule the workflow opens only while it deploys. None is evaluated.
+- **Before changing the rule:** confirm a second way into the VM. The security
+  list is now in Terraform, so make the change as a reviewed configuration change,
+  not in the console. The plan checker refuses every change, so the review has to
+  cover that plan explicitly.
 
 ## 5. to 7. Terraform ownership, architecture and adoption
 
@@ -318,10 +351,15 @@ documentation (`DESIGN.md` section 9). The other assignments are suggestions.
 
 ## 11. Status after Phase 2B
 
-Terraform, bootstrap, the plan checker, tests and a validation workflow are
-written and validated offline. Production is not imported and no disposable
-environment exists. Results, remaining risks and readiness for Phase 2C and 2D
-are in [HW3-M2-TERRAFORM.md](HW3-M2-TERRAFORM.md).
+Terraform, bootstrap, the plan checker, tests and a validation workflow were
+written and validated offline in Phase 2B.
+
+**After Phase 2C (2026-12-01):** production's six network and compute resources
+are in Terraform state. No disposable environment exists. Results, open
+follow-ups and readiness for Phase 2D are in
+[HW3-M2-TERRAFORM.md](HW3-M2-TERRAFORM.md#production-adoption-phase-2c6). The
+certificate renewal is still unverified and the notification subscription still
+pending ([follow-ups](HW3-M2-TERRAFORM.md#operational-follow-ups)).
 
 Open decisions: who approves plans; whether a separate compartment can be
 provided; x86 or ARM64 for the later services; whether there will be a domain.

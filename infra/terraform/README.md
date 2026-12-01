@@ -3,9 +3,11 @@
 Operating instructions. Design, inventory, costs and validation results are in
 [docs/HW3-M2-TERRAFORM.md](../../docs/HW3-M2-TERRAFORM.md).
 
-**Nothing has been imported, applied or destroyed.** So far OCI has only been
-read ([what was checked](../../docs/HW3-M2-TERRAFORM.md#live-inventory-reconciliation-phase-2c4)).
-Importing, applying and destroying each need explicit approval.
+**Production's six existing network and compute resources were imported on
+2026-12-01**, with nothing added, changed or destroyed
+([record](../../docs/HW3-M2-TERRAFORM.md#production-adoption-phase-2c6)). The
+adoption steps below are done; do not repeat them. Applying and destroying still
+need explicit approval.
 
 ## Layout
 

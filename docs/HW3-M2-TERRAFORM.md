@@ -1,14 +1,19 @@
-# HW3 Milestone 2: Terraform implementation (Phase 2B)
+# HW3 Milestone 2: Terraform implementation and production adoption (Phases 2B, 2C)
 
 Branch `yashwanth-hw3-m2-release`. Commands and checklists are in
 [infra/terraform/README.md](../infra/terraform/README.md); the audit it builds on
 is [HW3-M2-INFRASTRUCTURE-AUDIT.md](HW3-M2-INFRASTRUCTURE-AUDIT.md).
 
-**Status:** written and validated offline, the production inputs were
-[reconciled with live OCI](#live-inventory-reconciliation-phase-2c4), and the
-[adoption preview](#adoption-preview-phase-2c5) passed. Nothing is imported,
-applied, created or destroyed. The next steps are in the
+**Status: Phase 2C is technically completed (2026-12-01).** Six existing
+resources were [imported into Terraform state](#production-adoption-phase-2c6)
+with nothing added, changed or destroyed. The operator
+confirmed the [reviewer's approval](#review-record); a formal sign-off was not
+recorded on the pull request. Some [follow-ups](#operational-follow-ups) are
+open. Procedures are in the
 [adoption runbook](HW3-M2-ADOPTION-RUNBOOK.md).
+
+The sections for Phases 2C.4 and 2C.5 and for the rehearsal record what was true
+when they were done, before the import.
 
 ## Production inventory
 
@@ -105,14 +110,17 @@ tested offline by `tests/test_adoption_scripts.py`. Their `review` and
 passed, and the configuration, lock file and variables still equal those inside
 the plan, so the plan was not invalidated. The preflight stops, as intended,
 until a new inventory is collected. The import path was then
-[rehearsed offline](#offline-adoption-rehearsal). It has not been run against
-production.
+[rehearsed offline](#offline-adoption-rehearsal) and later
+[run against production](#production-adoption-phase-2c6).
 
 **What this does not show.** The plan describes OCI at the moment it was made.
 It manages no VNIC or boot volume resource of its own; they are covered as
 attributes of the instance. It says nothing about the host.
 
 ## Offline adoption rehearsal
+
+**A rehearsal against a fake API, not production.** The production run is recorded
+[separately](#production-adoption-phase-2c6).
 
 Done on 2026-11-30 on the operator's Windows machine: real Terraform 1.17.2 and
 `oracle/oci` 9.15.0, the committed adoption scripts, byte-for-byte copies of the
@@ -184,15 +192,102 @@ fingerprinted before and after the main run and were identical.
   no profile, so the provider keeps the real `~/.oci/config` as a fallback. Its
   configuration is unchanged.
 
+## Production adoption (Phase 2C.6)
+
+The owner ran the backups, checks and import against real OCI and the real VM on
+2026-11-30 and 2026-12-01. The saved files were inspected afterwards without
+calling OCI, connecting to the VM or planning again. Times are UTC.
+
+| Time | Step |
+| --- | --- |
+| 11-30 22:53 | Preview plan made (Phase 2C.5) |
+| 12-01 01:13 to 01:15 | Pre-import health and host checks |
+| 12-01 01:16 | Encrypted host backup |
+| 12-01 01:24 | Boot volume backup created |
+| 12-01 03:40 | [Review comment](#review-record) on pull request #68 |
+| 12-01 04:58 to 05:03 | Fresh OCI inventory |
+| 12-01 05:07 to 05:08 | Import of the saved plan, then state backup |
+| 12-01 05:10 to 05:11 | Post-import host and health checks |
+
+### Confirmed from saved evidence
+
+| Result | Evidence |
+| --- | --- |
+| `6 imported, 0 added, 0 changed, 0 destroyed` | The apply log |
+| The plan applied is the one previewed | The archived plan has SHA-256 `b1cee9f5da5baf95f80b5b0114f4820f65a56c75c16ce5eb233cc933f2673cc6` |
+| State holds the six intended resources | Serial 1. The IDs in the apply log, the state and the applied `imports.tf` are the same six. State verification against the applied plan was run again: 0 failures |
+| The applied plan holds no infrastructure change | The checker with `--allow-import`, run again: `ACCEPTED` |
+| State backup | Same lineage, serial and content as the state. Only the order of the six check results differs |
+| Boot volume backup | `docstore-pre-terraform-adoption-20261130`: manual, full, `AVAILABLE`, 8 GB stored for the 50 GB volume, no expiry |
+| Host backup | `host-20261130T201602.tar.gz.gpg`, 28,873 bytes, symmetric AES-256 header, SHA-256 `82c2c7e28eb302635978e2a4b99260114f896f6f00256d49b96187f9f190cca5` |
+| Public checks unchanged | The saved pre and post files are identical: 11 status results and the certificate end date |
+| VM and application unchanged | Pre and post host checks agree on boot time, deployed commit, local changes, container image, start time and restart count, the `127.0.0.1:8000` listener, local health, Nginx, services and certificate. Only memory use differs |
+| Live resources just before the import | The saved inventory was compared with the applied plan again: 21 checks, 0 failures. It covers the six resources, both IP addresses, the boot volume and network use |
+
+### Reported by the operator, not saved to a file
+
+| Result | What the files do show |
+| --- | --- |
+| The fresh plan after the import showed no changes, the strict checker accepted it, and the script ended with `IMPORT VERIFIED` | The script does not log these steps. `imports.tf` and the plan were moved, which happens only after state verification passes, and no rejected `verify.tfplan` remains. A plan that failed to run would also leave none |
+| The host backup decrypted and listed 99 entries | The script gives the file its final name only after it decrypts and every required entry is listed. The count is not saved, and the file was not decrypted again |
+| The twelfth public check, `/health/provider` with a login, returned 200 | `health-check.ps1` does not save the logged-in result |
+
+A [logged no-change plan](HW3-M2-ADOPTION-RUNBOOK.md#7-after-the-import) would
+turn the first row into saved evidence. It has not been run.
+
+The post-import host check does not read IP addresses from OCI. That they are
+unchanged rests on the public checks answering at the same address and on the
+operator's report.
+
+### Rehearsal and production compared
+
+| | Offline rehearsal | Production |
+| --- | --- | --- |
+| API | Fake, in this repository | Real OCI, `us-ashburn-1` |
+| Resources and credentials | Synthetic | The live deployment and the owner's key |
+| Runs | 27 scenarios, including failures and recovery | One import, which succeeded |
+| Recovery and undo steps | Executed | Not needed, so not exercised |
+| Backups and host checks | Not part of it | Done, as above |
+
+### Review record
+
+**Reviewer approval was confirmed by the operator.** On 2026-12-01, after the
+import, the operator stated that Dayana20's review was understood as approval
+before the adoption, and that the SSH concern was addressed before proceeding.
+
+**The formal sign-off was not recorded on the pull request.** The runbook asks for
+name, date, plan SHA-256 and approve or reject. What
+[pull request #68](https://github.com/Dayana20/sandbox/pull/68) holds, as read on
+2026-12-01:
+
+- [Review by Dayana20](https://github.com/Dayana20/sandbox/pull/68#pullrequestreview-6124730449),
+  2026-12-01 03:40:06 UTC, on commit `9d23c6f`, state **`COMMENTED`**, not
+  `APPROVED`: "Hey the plan looks consistent with importing the existing
+  resources, but can you confirm why SSH is open to all IPs? It looks like this
+  setup currently allows SSH on port 22 from anywhere."
+- [Reply by Yashu2903](https://github.com/Dayana20/sandbox/pull/68#issuecomment-7300357511),
+  04:04:47 UTC: the rule is existing, used for administration and SSH-based
+  deployment; adoption preserves it unchanged; tightening it is a separate task
+  after adoption.
+
+The comment does not name the plan hash. The SSH concern was addressed by that
+reply: the rule itself was not changed, and its
+[hardening](HW3-M2-INFRASTRUCTURE-AUDIT.md#ssh-exposure-security-hardening-follow-up)
+is still open. The owner ran the import about one hour after the reply.
+
 ## Operational follow-ups
 
-| Item | Why it matters | Action |
+| Item | State on 2026-12-01 | Action |
 | --- | --- | --- |
-| The subscription on the `document-storage-alerts` notification topic is `PENDING` | An unconfirmed subscription receives no messages | Owner confirms it from the confirmation message, or recreates it, then checks that it shows `ACTIVE` |
+| **TLS renewal not verified** | Served certificate ends 2026-12-05 08:19:29 UTC. Cron file present and cron active. No renewal observed yet | Renewal is due from about 12-02 00:20 UTC. Check the served date and the Certbot log from 12-02; if the date has not moved on 12-03, fix it ([DEPLOYMENT.md](DEPLOYMENT.md#certificate-renewal)) |
+| **Notification subscription `PENDING`** (topic `document-storage-alerts`) | Still pending in the inventory of 12-01 about 05:00 UTC. An unconfirmed subscription receives nothing | Owner confirms it from the confirmation message, or recreates it, then checks for `ACTIVE`. What publishes to the topic was never checked, so do not rely on it for certificate expiry |
+| [SSH open to the internet](HW3-M2-INFRASTRUCTURE-AUDIT.md#ssh-exposure-security-hardening-follow-up) | Unchanged by design; raised in review | Separate hardening task |
+| Verification output not saved | See above | Run the [logged no-change plan](HW3-M2-ADOPTION-RUNBOOK.md#7-after-the-import) |
+| State and backups on one machine | No second copy is evidenced | Copy the state backup and host backup to an encrypted removable drive |
+| Backup cost | Not checked after creation | Check Cost Analysis |
+| CI on the adoption code | Pull request #68 has merge conflicts and no check has run on it | Resolve the conflicts and let CI run before merging |
 
-The topic and subscription are not managed by Terraform and do not block
-adoption. The state came from the tenancy search. The subscription's protocol
-and endpoint, and what publishes to the topic, were not queried.
+The notification topic and subscription are not managed by Terraform.
 
 ## Architecture and ownership
 
@@ -260,6 +355,16 @@ resource and never by hiding it.
 
 ## State protection
 
+**Production, checked 2026-12-01.** State and its copies are in
+`~/.docstore/terraform/production/`, outside the repository and OneDrive:
+`production.tfstate`, the backup, the applied plan and `imports.tf`, and the
+preview and apply logs. Access is limited to the owner's account and `SYSTEM`,
+and Windows reports BitLocker on for that drive. No state, plan or `imports.tf`
+file is tracked or appears in any commit, and none is in the working tree; the
+ignored `.terraform/` folder holds only the pointer to the backend. The state
+holds identifiers, addresses and the SSH public key, and no private key or
+passphrase.
+
 Separate local state per environment at an encrypted path given at `init`,
 backed up around every write. State, plans, real variable files, local
 inventory and keys are ignored by Git anywhere in the repository, `imports.tf`
@@ -316,7 +421,7 @@ hash-locked.
 | One disposable E2.1.Micro | Adds 50 GB. Within the free allowance only if the second micro instance and the storage are still unused. **Quota not verified** |
 | Other shapes | Billable. Need explicit approval |
 | Public IP | No price line or account-wide allowance was found. Unconfirmed |
-| Boot volume backups | The documented free allowance is five. A pre-adoption backup uses one |
+| Boot volume backups | The documented free allowance is five. The pre-adoption backup uses one (8 GB stored). Cost Analysis not rechecked |
 | Network egress | Documented 10 TB a month free |
 | State | Local, no OCI cost |
 | Outside allowances | Block storage about 0.0425 USD per GB-month at Balanced |
@@ -359,7 +464,8 @@ pinned by commit. It has no credential and no plan, apply, import or destroy
 step. Existing workflows are unchanged. The checker and policy tests also run in
 the normal application CI.
 
-**This workflow has never run on GitHub.**
+**This workflow has never run on GitHub.** Pull request #68 would trigger it,
+but its merge conflicts mean no check has run.
 
 ## Validation results
 
@@ -394,20 +500,20 @@ swap creation, certificate issuance, a real teardown.
 | Item | Consequence | Next step |
 | --- | --- | --- |
 | Certificate renewal unverified | Expiry on 2026-12-05 | Check the served expiry from 2026-12-02 |
-| Real API responses | First preview may show differences | Review; fix configuration |
+| SSH open to `0.0.0.0/0` | Exposed to password and key attacks, depending on unchecked SSH settings | Hardening follow-up |
 | Quotas | Disposable creation may fail or cost money | Console check |
 | Ephemeral public IP | Lost if the instance is ever replaced | Accept, or plan a reserved IP and a domain separately |
-| No boot volume backup | No recovery point | Approve a manual backup before adoption |
-| Local state on one machine | Loss means re-importing | Encrypted backups |
+| One manual boot volume backup, no schedule, restore never tried | The recovery point ages | Decide on a schedule and test a restore |
+| Local state on one machine | Loss means re-importing | A second encrypted copy |
 | No published image | Cloud evidence for Stages 1D and 1E blocked | First publication (Stage 1A) |
 
 ## Readiness
 
-- **Phase 2C (production adoption):** the preview passed (Phase 2C.5).
-  Importing is **not yet approved**. Before it, per the
-  [runbook](HW3-M2-ADOPTION-RUNBOOK.md): a verified boot volume backup, a
-  verified encrypted copy of the host files, a pre-import health baseline, a
-  second reviewer for the plan, and explicit approval.
+- **Phase 2C (production adoption):** **technically completed** on 2026-12-01
+  ([results](#production-adoption-phase-2c6)). Reviewer approval was
+  [confirmed by the operator](#review-record), without a formal sign-off on the
+  pull request. Terraform now tracks the six resources, so any
+  production change to them is a reviewed configuration change.
 - **Phase 2D (disposable environment):** ready to plan once quota is checked and
   creation approved. Provisioning and host bootstrap can be exercised on their
   own; deployment and rollback exercises wait for a published image.

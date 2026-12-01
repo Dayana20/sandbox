@@ -4,10 +4,13 @@ For the operator and the independent reviewer. Background is in
 [HW3-M2-TERRAFORM.md](HW3-M2-TERRAFORM.md), general Terraform instructions in
 [infra/terraform/README.md](../infra/terraform/README.md).
 
-**Nothing here has changed production.** Only read-only checks have run against
-it (2026-11-30). The import path was
+**The production import was done on 2026-12-01. Do not run it again.** The script
+refuses while a state file exists. Results are in the
+[adoption record](HW3-M2-TERRAFORM.md#production-adoption-phase-2c6), and what to
+do now is in [After the import](#7-after-the-import). The import path was first
 [rehearsed offline](HW3-M2-TERRAFORM.md#offline-adoption-rehearsal) with real
-Terraform against a fake API. The import needs explicit approval.
+Terraform against a fake API. Sections 0 to 6 are the procedure as it was used,
+kept for recovery and for any later adoption.
 
 The import writes Terraform state for six existing resources and changes nothing
 in OCI. The risks are a wrong state, and a later apply that acts on it.
@@ -69,6 +72,23 @@ newest preview.
 | 6. Explicit approval and a window | Owner | |
 | 7. Import and verification | Operator | [Import](#6-import) |
 | 8. Post-import health | Operator | [Health](#4-health-checks) |
+
+### How the 2026-12-01 run went
+
+| Step | Outcome |
+| --- | --- |
+| Certificate | Valid until 2026-12-05; renewal not yet verified |
+| Health baseline, host check | Saved, passed |
+| Host backup | Verified (entry count reported, not saved) |
+| Boot volume backup | `AVAILABLE` |
+| Reviewer sign-off | Approval [confirmed by the operator](HW3-M2-TERRAFORM.md#review-record); formal hash-specific sign-off not recorded on the PR |
+| Owner approval | The owner ran the import |
+| Import | `6 imported, 0 added, 0 changed, 0 destroyed`; verification result reported, not saved |
+| Post-import checks | Saved, unchanged |
+
+For another run: record the sign-off as an **Approve** review on the pull request
+naming the plan hash, and copy the script's console output into the local store,
+because only the apply step is logged.
 
 ## 0. Timing
 
@@ -437,3 +457,46 @@ python -I $s\adoption_checks.py review
 ```
 
 The preview prints the new SHA-256.
+
+## 7. After the import
+
+- The state is `production.tfstate` in `~/.docstore/terraform/production/`. It is
+  the only record of what Terraform manages. Keep a second copy of it and of the
+  host backup on an encrypted removable drive.
+- `imports.tf` is gone from `envs/production` and must stay out. The applied copy
+  is beside the state, for [undoing the import](#undoing-the-import).
+- Change the six resources only through reviewed configuration, not the console.
+- Copy the state after any command that writes it.
+
+### Check that nothing differs
+
+Reads OCI, changes nothing in OCI and writes no state. It saves the plan output
+and the checker's verdict in the local store. Run it from the repository root in
+your own window, with `$s` set as above. It has the same steps as the end of the
+import, plus logging; this block itself has not been run.
+
+```powershell
+& {
+  $ErrorActionPreference = 'Stop'
+  . $s\common.ps1
+  $cfg = Get-AdoptionSettings
+  Assert-NoOverrides
+  $stamp = Get-Date -Format yyyyMMddTHHmmss
+  $log = "$($cfg.production_store)/nochange-$stamp.log"
+  $secure = Read-Host 'OCI API key passphrase' -AsSecureString
+  Invoke-WithPassphrase $secure $cfg.oci_key_file {
+    Invoke-Adoption run-logged --log $log terraform "-chdir=$($cfg.terraform_dir)" plan -input=false -no-color "-out=$($cfg.verify_plan)"
+  }
+  if ($LASTEXITCODE -ne 0) { throw "The plan failed. Log: $log" }
+  $verdict = Invoke-Adoption check-plan $cfg.verify_plan
+  $code = $LASTEXITCODE
+  $verdict
+  "checker exit $code", $verdict | Add-Content -Encoding utf8 $log
+  if ($code -ne 0) { throw "Rejected. Do NOT apply verify.tfplan. Log: $log" }
+  Remove-Item $cfg.verify_plan
+  "NO CHANGE. Evidence: $log"
+}
+```
+
+The plan should say `No changes`, and the checker `ACCEPTED`. The log holds
+identifiers: keep it out of the repository, chat and pull requests.
