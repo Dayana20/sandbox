@@ -16,6 +16,7 @@ import pytest
 ROOT = Path(__file__).parent.parent
 COMPOSE = (ROOT / "compose.yaml").read_text()
 NGINX_CONF = (ROOT / "infra" / "nginx" / "document-storage.conf").read_text()
+DOMAIN_CONF = (ROOT / "infra" / "nginx" / "document-storage-domain.conf").read_text()
 CRON = ROOT / "infra" / "certbot" / "docstore-certbot"
 HOOK = ROOT / "infra" / "certbot" / "reload-nginx.sh"
 
@@ -137,6 +138,38 @@ def test_nginx_never_listens_on_the_private_api_port():
     assert not re.search(r"listen\s+[^;]*8000", NGINX_CONF)
 
 
+def https_server(text: str) -> str:
+    return text[text.index("server {\n    listen 443 ssl;") :]
+
+
+def test_the_domain_gateway_is_the_ip_gateway_under_the_domain_name():
+    # The same login, upload limit, request id and private upstream, by
+    # construction: only the name and the certificate may differ.
+    expected = https_server(NGINX_CONF).replace(
+        "server_name 129.80.227.209;", "server_name syncflow.duckdns.org;"
+    ).replace("/live/docstore-ip/", "/live/docstore-domain/")
+
+    assert https_server(DOMAIN_CONF) == expected
+    assert not re.search(r"listen\s+[^;]*8000", DOMAIN_CONF)
+
+
+def test_the_domain_file_adds_one_server_and_defines_nothing_twice():
+    # A second `map` or `log_format` of the same name makes `nginx -t` fail.
+    code = without_comments(DOMAIN_CONF)
+
+    assert code.count("server {") == 1
+    assert "map " not in code and "log_format" not in code
+    assert "listen 80" not in code
+
+
+def test_the_main_file_stays_the_only_port_80_server():
+    # The domain's ACME challenge and redirect rely on it answering every Host.
+    code = without_comments(NGINX_CONF)
+
+    assert code.count("listen 80;") == 1
+    assert "default_server" not in code
+
+
 def test_the_default_is_a_login_and_only_listed_requests_skip_it():
     default = re.search(r'default\s+"([^"]+)";', NGINX_CONF)
     open_gets = re.findall(r'"~\^GET:(/[^(]*)\(\?:\\\?\.\*\)\?\$"\s+off;', NGINX_CONF)
@@ -157,12 +190,22 @@ def test_the_config_holds_no_certificate_key_or_password_hash():
 # --- Certbot renewal -----------------------------------------------------------
 
 
-def test_the_cron_file_has_the_verified_renewal_line():
+def test_the_cron_file_renews_both_certificates():
     lines = [x for x in CRON.read_text().splitlines() if x and not x.startswith("#")]
 
     assert lines == [
-        "17 1,9,17 * * * root /opt/certbot/bin/certbot renew --cert-name docstore-ip --quiet"
+        "17 1,9,17 * * * root /opt/certbot/bin/certbot renew --cert-name docstore-ip --quiet",
+        "47 1,9,17 * * * root /opt/certbot/bin/certbot renew --cert-name docstore-domain --quiet",
     ]
+
+
+def test_each_renewal_names_its_certificate_and_runs_at_its_own_minute():
+    # A bare `certbot renew` would also try the expired test certificate, and two
+    # runs in the same minute would fight over Certbot's lock.
+    jobs = [x.split() for x in CRON.read_text().splitlines() if x and not x.startswith("#")]
+
+    assert all("--cert-name" in job for job in jobs)
+    assert len({job[0] for job in jobs}) == len(jobs)
 
 
 def test_the_cron_file_is_valid_for_cron_d():
