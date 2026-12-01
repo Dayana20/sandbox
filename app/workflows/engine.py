@@ -20,13 +20,13 @@ from datetime import timedelta, timezone
 from typing import Any
 
 from calendar_contract import CalendarService, CreateEvent
-from issue_tracker_contract import IssueProvider
 from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.auth.errors import AuthError
 from app.db.models import (
     Approval,
     AuditEvent,
@@ -68,7 +68,9 @@ def error_body(exc: Exception) -> dict[str, Any]:
     # Imported here: app.main imports the routes, which import this module.
     from app.main import ERRORS
 
-    if isinstance(exc, StorageError):
+    if isinstance(exc, AuthError):
+        status, code, message = exc.status_code, exc.code, exc.message
+    elif isinstance(exc, StorageError):
         status, code = ERRORS.get(type(exc), (502, "provider_error"))
         message = str(exc)
     else:
@@ -115,7 +117,7 @@ def start_workflow(
     idempotency_key: str,
     storage: Callable[[], DocumentStorage],
     calendar: Callable[[], CalendarService],
-    issues: Callable[[], IssueProvider],
+    issues: Callable[[], review.IssueReader],
     request_id: str | None = None,
 ) -> tuple[Workflow, bool]:
     """Return (workflow, created). A repeated request returns the first workflow."""
@@ -165,7 +167,7 @@ def run_reads(
     workflow: Workflow,
     storage: Callable[[], DocumentStorage],
     calendar: Callable[[], CalendarService],
-    issues: Callable[[], IssueProvider],
+    issues: Callable[[], review.IssueReader],
 ) -> None:
     key = workflow.inputs["project_key"]
     tracked = list(db.scalars(
@@ -354,15 +356,18 @@ def execute(
             results.append({"type": action["type"], "status": "not_attempted"})
             continue
         watch = Stopwatch()
-        if action["type"] == "storage.create":
-            results.append(save_document(storage(), action["path"], action["content"]))
-        elif action["type"] == "calendar.create":
-            result = schedule_meeting(calendar(), action)
-            if result["status"] == "verified":
-                db.add(TrackedEvent(user_id=proposal.user_id, project_key=proposal.payload["project_key"], event_id=result["id"]))
-            results.append(result)
-        else:
-            continue
+        try:
+            if action["type"] == "storage.create":
+                results.append(save_document(storage(), action["path"], action["content"]))
+            elif action["type"] == "calendar.create":
+                result = schedule_meeting(calendar(), action)
+                if result["status"] == "verified":
+                    db.add(TrackedEvent(user_id=proposal.user_id, project_key=proposal.payload["project_key"], event_id=result["id"]))
+                results.append(result)
+            else:
+                continue
+        except (AuthError, StorageError) as exc:
+            results.append({"type": action["type"], "status": "failed", "error": error_body(exc)})
         provider_metrics.record_write(results[-1], watch)
 
     statuses = {r["status"] for r in results}
@@ -421,7 +426,6 @@ def schedule_meeting(calendar: CalendarService, action: dict[str, Any]) -> dict[
         return {"type": "calendar.create", "status": "failed", "error": error_body(exc)}
     try:
         calendar.get(event.id)
-    except StorageError:
+    except (AuthError, StorageError):
         return {"type": "calendar.create", "status": "unknown", "id": event.id}
     return {"type": "calendar.create", "status": "verified", "id": event.id, "start": event.start, "end": event.end}
-

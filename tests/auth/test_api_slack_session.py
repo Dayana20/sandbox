@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 from cryptography.fernet import Fernet
@@ -7,7 +8,8 @@ from sqlalchemy import create_engine, update
 from sqlalchemy.orm import sessionmaker
 
 from app.api.routes import v1_workflows
-from app.auth.crypto import hash_state
+from app.auth.connection_store import ProviderConnection
+from app.auth.crypto import TokenCipher, hash_state
 from app.auth.slack import SESSION_COOKIE, TEAM_CLAIM, USER_CLAIM
 from app.core.config import settings
 from app.db.models import AuthSession, Base, Proposal, Workflow
@@ -142,6 +144,69 @@ def test_session_can_create_workflow_with_csrf(session_app):
         workflow = db.get(Workflow, response.json()["workflow_id"])
         assert workflow is not None
         assert workflow.user_id == alice.user_id
+
+
+def test_local_selected_trello_list_never_uses_shared_issue_provider(session_app):
+    app, client, _ = session_app
+    app.dependency_overrides[v1_workflows.storage_factory] = lambda: FakeDocumentStorage
+    app.dependency_overrides[v1_workflows.calendar_factory] = (
+        lambda: lambda: _MappedCalendarService(InMemoryCalendarService())
+    )
+
+    def forbidden():
+        raise AssertionError("Shared issue provider must not be used")
+
+    app.dependency_overrides[v1_workflows.issues_factory] = lambda: forbidden
+    token, alice = app.state.local_slack_store.create_session("team", "alice")
+    client.cookies.set(SESSION_COOKIE, token)
+    response = client.post(
+        "/v1/workflows",
+        headers={"X-CSRF-Token": alice.csrf_token},
+        json={"scenario": "review_readiness", "idempotency_key": "list-test",
+              "inputs": {"project_key": "atlas", "trello_list_id": "a" * 24}},
+    )
+    assert response.status_code == 201
+    steps = {step["name"]: step for step in response.json()["steps"]}
+    assert steps["read_issues"]["error"]["code"] == "provider_not_connected"
+
+
+def test_local_picker_reads_each_users_dropbox_without_shared_fallback(session_app, monkeypatch):
+    app, client, _ = session_app
+    app.dependency_overrides[v1_workflows.calendar_factory] = (
+        lambda: lambda: _MappedCalendarService(InMemoryCalendarService())
+    )
+    shared = Mock(side_effect=AssertionError("Shared Dropbox must not be used"))
+    app.dependency_overrides[v1_workflows.storage_factory] = lambda: shared
+    dropbox_client = Mock()
+    monkeypatch.setattr("app.auth.provider_clients.dropbox.Dropbox", dropbox_client)
+    monkeypatch.setattr("app.auth.provider_clients.DropboxStorage", lambda _: FakeDocumentStorage())
+    for name in ("alice", "bob", "unconnected"):
+        token, session = app.state.local_slack_store.create_session("team", name)
+        if name != "unconnected":
+            app.state.user_connection_store.save_connection(ProviderConnection(
+                user_id=session.user_id, provider="storage", account_id=name,
+                account_name=name, scopes=("read",),
+                refresh_token_encrypted=TokenCipher().encrypt(name + "-refresh", session.user_id),
+                status="connected",
+            ))
+        client.cookies.set(SESSION_COOKIE, token)
+        response = client.post(
+            "/v1/workflows",
+            headers={"X-CSRF-Token": session.csrf_token},
+            json={"scenario": "review_readiness", "idempotency_key": "list-test",
+                  "inputs": {"project_key": "atlas", "trello_list_id": "a" * 24}},
+        )
+        assert response.status_code == 201
+        step = next(s for s in response.json()["steps"] if s["name"] == "read_storage")
+        if name == "unconnected":
+            assert step["status"] == "failed"
+            assert step["error"]["code"] == "provider_not_connected"
+        else:
+            assert step["status"] == "completed"
+    assert [call.kwargs["oauth2_refresh_token"] for call in dropbox_client.call_args_list] == [
+        "alice-refresh", "bob-refresh",
+    ]
+    shared.assert_not_called()
 
 
 def test_allowlist_is_required_at_startup(session_app, monkeypatch):

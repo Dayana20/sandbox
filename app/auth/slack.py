@@ -1,4 +1,4 @@
-"""Local-only Slack sign-in prototype; sessions are lost on restart."""
+"""Slack sign-in and session routes."""
 
 import hashlib
 import secrets
@@ -109,7 +109,7 @@ def current_session(request: Request) -> SlackSession:
     return session
 
 
-router = APIRouter(prefix="/v1", tags=["local Slack sign-in"])
+router = APIRouter(prefix="/v1", tags=["Slack sign-in"])
 
 
 @router.get("/auth/slack/start")
@@ -155,7 +155,7 @@ async def finish_slack_sign_in(request: Request) -> Response:
     response = RedirectResponse("/v1/me", status_code=303)
     response.set_cookie(
         SESSION_COOKIE, session_token, max_age=SESSION_SECONDS, httponly=True,
-        samesite="lax", secure=request.url.scheme == "https", path="/",
+        samesite="lax", secure=request.app.state.slack_secure_cookie, path="/",
     )
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -183,6 +183,9 @@ def logout(request: Request) -> Response:
     store: LocalSlackStore = request.app.state.local_slack_store
     store.revoke_session(request.cookies.get(SESSION_COOKIE))
     response = Response(status_code=204)
-    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="lax")
+    response.delete_cookie(
+        SESSION_COOKIE, path="/", httponly=True, samesite="lax",
+        secure=request.app.state.slack_secure_cookie,
+    )
     response.headers["Cache-Control"] = "no-store"
     return response

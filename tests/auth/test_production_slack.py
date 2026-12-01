@@ -1,0 +1,347 @@
+import json
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import requests
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from starlette.requests import Request
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+from starlette.responses import RedirectResponse
+
+from app.auth.slack import SESSION_COOKIE, TEAM_CLAIM, USER_CLAIM
+from app.auth.connection_store import ProviderConnection
+from app.auth.crypto import TokenCipher
+from app.auth.errors import Unauthenticated
+from app.auth.provider_oauth import save_provider_connection
+from app.core.config import settings
+from app.db.models import Base
+from app.main import create_app
+from tests.fakes import FakeDocumentStorage
+
+
+@pytest.fixture
+def production_settings(monkeypatch, tmp_path):
+    values = {
+        "env": "production", "auth_mode": "session", "local_slack_sign_in": False,
+        "local_auth_database": False, "local_dropbox_oauth": False,
+        "local_user_dropbox_oauth": False, "local_user_calendar_oauth": False,
+        "local_user_trello_oauth": False, "production_slack_sign_in": True,
+        "database_url": "postgresql+psycopg://user:password@db/test",
+        "token_encryption_key": Fernet.generate_key().decode(),
+        "slack_client_id": "client", "slack_client_secret": "secret",
+        "slack_session_secret": "s" * 40, "slack_allowed_workspace_ids": "T123,T456",
+        "slack_redirect_uri": "https://129.80.227.209/v1/auth/slack/callback",
+    }
+    for key, value in values.items():
+        monkeypatch.setattr(settings, key, value)
+    test_url = os.getenv("AUTH_TEST_DATABASE_URL")
+    if test_url:
+        schema = "production_auth_test_" + uuid.uuid4().hex
+        admin = create_engine(test_url)
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        engine = create_engine(test_url, connect_args={"options": f"-csearch_path={schema}"})
+    else:
+        schema = None
+        engine = create_engine(f"sqlite:///{tmp_path / 'production-auth-test.db'}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr("app.db.session.get_sessionmaker", lambda: sessions)
+    yield sessions
+    engine.dispose()
+    if schema is not None:
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("env", "development"), ("auth_mode", "dev"), ("local_slack_sign_in", True),
+        ("local_auth_database", True), ("database_url", "sqlite:///local.db"),
+        ("database_url", "not-a-url"), ("token_encryption_key", None),
+        ("token_encryption_key", "invalid"), ("slack_allowed_workspace_ids", " , "),
+        ("slack_session_secret", "short"), ("slack_client_id", ""),
+        ("slack_redirect_uri", "http://129.80.227.209/v1/auth/slack/callback"),
+        ("slack_redirect_uri", "https://localhost/v1/auth/slack/callback"),
+        ("slack_redirect_uri", "https://129.80.227.209/v1/auth/slack/callback?bad=1"),
+        ("slack_redirect_uri", "https://129.80.227.209:invalid/v1/auth/slack/callback"),
+    ],
+)
+def test_invalid_production_configuration_fails_closed(production_settings, monkeypatch, key, value):
+    monkeypatch.setattr(settings, key, value)
+    with pytest.raises(RuntimeError):
+        create_app()
+
+
+def test_production_session_login_restart_and_logout(production_settings, monkeypatch):
+    app = create_app()
+
+    async def authorize(request, redirect_uri, state):
+        assert redirect_uri == "https://129.80.227.209/v1/auth/slack/callback"
+        request.session["state"] = state
+        return RedirectResponse("https://slack.com/?state=" + state)
+
+    async def exchange(request, leeway):
+        assert request.session["state"] == request.query_params["state"]
+        return {"userinfo": {TEAM_CLAIM: "T123", USER_CLAIM: "alice", "sub": "alice"}}
+
+    monkeypatch.setattr(app.state.slack_oauth, "authorize_redirect", authorize)
+    monkeypatch.setattr(app.state.slack_oauth, "authorize_access_token", exchange)
+    with TestClient(app, base_url="https://129.80.227.209", client=("192.0.2.1", 1)) as client:
+        start = client.get("/v1/auth/slack/start", follow_redirects=False)
+        assert "secure" in start.headers["set-cookie"].lower()
+        state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+        result = client.get(
+            "/v1/auth/slack/callback", params={"state": state, "code": "code"},
+            follow_redirects=False,
+        )
+        assert result.status_code == 303
+        assert "secure" in result.headers["set-cookie"].lower()
+        assert "httponly" in result.headers["set-cookie"].lower()
+        token = client.cookies.get(SESSION_COOKIE)
+        me = client.get("/v1/me").json()
+        assert client.get("/v1/whoami").json() == {"id": me["id"]}
+        assert client.post("/v1/auth/logout").status_code == 403
+    with TestClient(create_app(), base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.get("/v1/whoami").json() == {"id": me["id"]}
+        assert client.post("/v1/auth/logout", headers={"X-CSRF-Token": me["csrf_token"]}).status_code == 204
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.get("/v1/whoami").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://129.80.227.209", "https://example.com", "https://129.80.227.209:8443"],
+)
+def test_production_auth_requires_configured_https_origin(production_settings, base_url):
+    with TestClient(create_app(), base_url=base_url) as client:
+        for path in ("/v1/auth/slack/start", "/v1/me", "/v1/whoami", "/v1/workflows/wf_test"):
+            assert client.get(path).status_code == 403
+
+
+def test_untrusted_forwarded_proto_cannot_enable_http(production_settings):
+    with TestClient(create_app(), base_url="http://129.80.227.209") as client:
+        assert client.get("/v1/me", headers={"X-Forwarded-Proto": "https"}).status_code == 403
+
+
+def test_production_rejects_unlisted_workspace(production_settings, monkeypatch):
+    app = create_app()
+
+    async def exchange(request, leeway):
+        return {"userinfo": {TEAM_CLAIM: "T999", USER_CLAIM: "alice", "sub": "alice"}}
+
+    monkeypatch.setattr(app.state.slack_oauth, "authorize_access_token", exchange)
+    state = app.state.local_slack_store.start_transaction()
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.get(
+            "/v1/auth/slack/callback", params={"state": state, "code": "code"},
+            follow_redirects=False,
+        ).status_code == 403
+        assert client.cookies.get(SESSION_COOKIE) is None
+        assert client.get("/v1/whoami").status_code == 401
+
+
+def test_production_workflow_never_calls_shared_provider_factories(production_settings, monkeypatch):
+    seen = []
+    monkeypatch.setattr(settings, "google_client_id", "client")
+    monkeypatch.setattr(settings, "google_client_secret", "secret")
+
+    def user_storage(store, user_id):
+        seen.append(user_id)
+        return FakeDocumentStorage()
+
+    def forbidden():
+        raise AssertionError("Shared provider must not be used in production")
+
+    monkeypatch.setattr("app.auth.provider_clients.user_dropbox_storage", user_storage)
+    monkeypatch.setattr("app.api.routes.v1_workflows.get_document_storage", forbidden)
+    monkeypatch.setattr("app.api.routes.v1_workflows.get_calendar_service", forbidden)
+    monkeypatch.setattr("app.api.routes.v1_workflows.get_issue_provider", forbidden)
+    app = create_app()
+    token, session = app.state.local_slack_store.create_session("T123", "alice")
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        response = client.post(
+            "/v1/workflows",
+            headers={"X-CSRF-Token": session.csrf_token},
+            json={
+                "scenario": "review_readiness",
+                "inputs": {"project_key": "atlas", "trello_list_id": "a" * 24},
+                "idempotency_key": "test-key",
+            },
+        )
+    assert response.status_code == 201
+    assert seen == [session.user_id]
+    steps = {step["name"]: step for step in response.json()["steps"]}
+    assert steps["read_storage"]["status"] == "completed"
+    assert steps["read_calendar"]["error"]["code"] == "provider_not_connected"
+    assert steps["read_issues"]["error"]["code"] == "provider_not_connected"
+
+
+def test_production_workflow_uses_session_users_trello_and_selected_list(production_settings, monkeypatch):
+    monkeypatch.setattr(settings, "trello_api_key", "app-key")
+    monkeypatch.setattr(settings, "trello_app_secret", "app-secret")
+    app = create_app()
+    alice_token, alice = app.state.local_slack_store.create_session("T123", "alice")
+    bob_token, bob = app.state.local_slack_store.create_session("T123", "bob")
+    for session, value in ((alice, "alice"), (bob, "bob")):
+        payload = json.dumps({
+            "token": value + "-token", "token_secret": value + "-secret",
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        })
+        app.state.user_connection_store.save_connection(ProviderConnection(
+            user_id=session.user_id, provider="issues", account_id=value,
+            account_name=value, scopes=("read",),
+            refresh_token_encrypted=TokenCipher().encrypt(payload, session.user_id),
+            status="connected",
+        ))
+    seen = []
+
+    def oauth(**kwargs):
+        user_token = kwargs["resource_owner_key"]
+        session = Mock()
+        session.get.side_effect = lambda url, **opts: (
+            seen.append((user_token, url))
+            or Mock(status_code=200, json=lambda: [{"id": user_token, "name": "[ATLAS] Task"}])
+        )
+        return session
+
+    monkeypatch.setattr("app.integrations.user_trello.OAuth1Session", oauth)
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        for token, session, list_id in ((alice_token, alice, "a" * 24), (bob_token, bob, "b" * 24)):
+            client.cookies.set(SESSION_COOKIE, token)
+            response = client.post(
+                "/v1/workflows",
+                headers={"X-CSRF-Token": session.csrf_token},
+                json={
+                    "scenario": "review_readiness", "idempotency_key": "test-key",
+                    "inputs": {"project_key": "atlas", "trello_list_id": list_id},
+                },
+            )
+            assert response.status_code == 201
+            assert response.json()["result"]["open_issues"] == 1
+    assert seen == [
+        ("alice-token", "https://api.trello.com/1/lists/" + "a" * 24 + "/cards"),
+        ("bob-token", "https://api.trello.com/1/lists/" + "b" * 24 + "/cards"),
+    ]
+
+
+def test_production_workflow_requires_explicit_trello_list(production_settings):
+    app = create_app()
+    token, session = app.state.local_slack_store.create_session("T123", "alice")
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        response = client.post(
+            "/v1/workflows",
+            headers={"X-CSRF-Token": session.csrf_token},
+            json={
+                "scenario": "review_readiness",
+                "idempotency_key": "test-key",
+                "inputs": {"project_key": "atlas"},
+            },
+        )
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_trello_picker_is_scoped_to_session_user(production_settings, monkeypatch):
+    monkeypatch.setattr(settings, "trello_api_key", "app-key")
+    monkeypatch.setattr(settings, "trello_app_secret", "app-secret")
+    app = create_app()
+    alice_token, alice = app.state.local_slack_store.create_session("T123", "alice")
+    bob_token, bob = app.state.local_slack_store.create_session("T123", "bob")
+    for session, value in ((alice, "alice"), (bob, "bob")):
+        payload = json.dumps({
+            "token": value + "-token", "token_secret": value + "-secret",
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        })
+        app.state.user_connection_store.save_connection(ProviderConnection(
+            user_id=session.user_id, provider="issues", account_id=value,
+            account_name=value, scopes=("read",),
+            refresh_token_encrypted=TokenCipher().encrypt(payload, session.user_id),
+            status="connected",
+        ))
+    seen = []
+
+    def oauth(**kwargs):
+        token = kwargs["resource_owner_key"]
+        seen.append(token)
+        upstream = requests.Response()
+        upstream.status_code = 200
+        upstream.raw = BytesIO(json.dumps([{
+            "name": token,
+            "lists": [{"id": ("a" if token == "alice-token" else "b") * 24,
+                       "name": "<script>unsafe</script>"}],
+        }]).encode())
+        client = Mock()
+        client.get.return_value = upstream
+        return client
+
+    monkeypatch.setattr("app.integrations.user_trello.OAuth1Session", oauth)
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.get("/v1/connections/trello/lists").status_code == 401
+        assert client.get("/v1/trello-picker").status_code == 401
+        for token, name, list_id in (
+            (alice_token, "alice", "a" * 24), (bob_token, "bob", "b" * 24),
+        ):
+            client.cookies.set(SESSION_COOKIE, token)
+            response = client.get("/v1/connections/trello/lists")
+            assert response.json() == {"lists": [{
+                "id": list_id, "name": "<script>unsafe</script>", "board": name + "-token",
+            }]}
+            assert response.headers["cache-control"] == "no-store"
+        page = client.get("/v1/trello-picker")
+        assert page.status_code == 200
+        assert "textContent" in page.text
+        assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert seen == ["alice-token", "bob-token"]
+
+
+def test_trello_picker_rejects_invalid_and_oversized_provider_data(production_settings, monkeypatch):
+    from app.integrations.trello_picker import MAX_RESPONSE_BYTES
+
+    app = create_app()
+    token, _ = app.state.local_slack_store.create_session("T123", "alice")
+    upstream = requests.Response()
+    upstream.status_code = 200
+    upstream.raw = BytesIO(b'{"bad":"shape"}')
+    oauth = Mock()
+    oauth.get.return_value = upstream
+    monkeypatch.setattr("app.integrations.trello_picker.user_trello_client", lambda *_: oauth)
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.get("/v1/connections/trello/lists").status_code == 502
+        upstream = requests.Response()
+        upstream.status_code = 200
+        upstream.raw = BytesIO(b"x" * (MAX_RESPONSE_BYTES + 1))
+        oauth.get.return_value = upstream
+        assert client.get("/v1/connections/trello/lists").status_code == 502
+    assert oauth.close.call_count == 2
+
+
+def test_production_provider_save_rechecks_session(production_settings):
+    app = create_app()
+    token, session = app.state.local_slack_store.create_session("T123", "alice")
+    request = Request({
+        "type": "http", "method": "GET", "path": "/", "app": app,
+        "headers": [(b"cookie", f"{SESSION_COOKIE}={token}".encode())],
+    })
+    connection = ProviderConnection(
+        user_id=session.user_id, provider="issues", account_id="account",
+        account_name="Account", scopes=("read",),
+        refresh_token_encrypted="encrypted", status="connected",
+    )
+    save_provider_connection(request, connection)
+    app.state.local_slack_store.revoke_session(token)
+    with pytest.raises(Unauthenticated):
+        save_provider_connection(request, connection)

@@ -7,6 +7,7 @@
 
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from typing import Any, Literal
 
 from calendar_contract import CalendarService
@@ -19,13 +20,13 @@ from app.api.responses import error_responses
 from app.auth.deps import CurrentUser, get_api_user
 from app.db.models import Proposal, Workflow
 from app.db.session import get_db
-from app.errors import WritesPausedError
+from app.errors import InvalidRequestError, WritesPausedError
 from app.observability import catalog, controls
 from app.dependencies import get_document_storage
 from app.integrations.calendar import get_calendar_service
 from app.integrations.issue_tracker import get_issue_provider
 from app.providers.base import DocumentStorage
-from app.workflows import engine
+from app.workflows import engine, review
 
 router = APIRouter(prefix="/v1", tags=["workflows"])
 
@@ -133,9 +134,35 @@ def start_workflow(
     awaiting approval of a proposal, review_readiness ends with its result.
     Repeating the same idempotency_key returns the first workflow (200).
     '''
+    user_issues: Callable[[], review.IssueReader] = issues
+    if request.app.state.production_slack_sign_in or (
+        request.app.state.user_trello_workflows and "trello_list_id" in body.inputs
+    ):
+        from app.integrations.user_trello import LIST_ID, UserTrelloList
+
+        store = request.app.state.user_connection_store
+        list_id = body.inputs.get("trello_list_id")
+        if not isinstance(list_id, str) or not LIST_ID.fullmatch(list_id):
+            raise InvalidRequestError("Select a valid Trello list ID.")
+        user_issues = partial(UserTrelloList, store, user.id, list_id)
+    if request.app.state.production_slack_sign_in:
+        from app.auth.provider_clients import user_dropbox_storage
+        from app.integrations.user_calendar import UserGoogleCalendar
+
+        store = request.app.state.user_connection_store
+        storage = partial(user_dropbox_storage, store, user.id)
+        calendar = partial(UserGoogleCalendar, store, user.id)
+    elif (
+        request.app.state.user_trello_workflows
+        and body.scenario == "review_readiness"
+        and "trello_list_id" in body.inputs
+    ):
+        from app.auth.provider_clients import user_dropbox_storage
+
+        storage = partial(user_dropbox_storage, request.app.state.user_connection_store, user.id)
     workflow, created = engine.start_workflow(
         db, user.id, body.scenario, body.inputs, body.idempotency_key,
-        storage, calendar, issues, request_id(request),
+        storage, calendar, user_issues, request_id(request),
     )
     if not created:
         response.status_code = 200
@@ -195,6 +222,13 @@ def decide(
         raise WritesPausedError(
             "Saving is paused by the operator. Nothing was changed; approve again once it resumes."
         )
+    if request.app.state.production_slack_sign_in:
+        from app.auth.provider_clients import user_dropbox_storage
+        from app.integrations.user_calendar import UserGoogleCalendar
+
+        store = request.app.state.user_connection_store
+        storage = partial(user_dropbox_storage, store, user.id)
+        calendar = partial(UserGoogleCalendar, store, user.id)
     proposal = engine.decide(
         db, user.id, proposal_id, body.decision, body.proposal_version, body.proposal_hash,
         storage, calendar, request_id(request),

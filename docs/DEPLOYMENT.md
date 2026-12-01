@@ -199,6 +199,12 @@ TRELLO_LIST_ID=...
 
 Nginx terminates TLS, asks for the login, and forwards to the container. The whole configuration is `infra/nginx/document-storage.conf`; read its comments, they explain each decision.
 
+An optional, not-yet-deployed Slack session authentication map and its
+prerequisites are documented in [authentication.md](../authentication.md#production-slack-sign-in-not-yet-deployed).
+It replaces the existing map only after production session authentication and
+trusted proxy handling have been configured and tested; the default gateway
+continues to require its shared login.
+
 **Install.** The commands below use Ubuntu's `sites-available` and `sites-enabled` layout. The config needs the TLS certificate to exist already, so on a **new** VM do the next section first.
 
 ```bash

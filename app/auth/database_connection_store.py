@@ -2,19 +2,83 @@
 
 from datetime import UTC, datetime
 
+import requests
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.connection_store import OAuthTransaction, ProviderConnection
-from app.auth.errors import Unauthenticated
+from app.auth.crypto import TokenCipher
+from app.auth.errors import ProviderNotConnected, ProviderReauthRequired, Unauthenticated
+from app.core.config import settings
 from app.db.models import AuthSession, ProviderConnectionRecord, ProviderOAuthTransaction, User, utcnow
+from app.errors import ProviderError, StorageNotConfiguredError
 
 
 class DatabaseConnectionStore:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self._sessions = sessions
+
+    def refresh_calendar_access(self, user_id: str) -> str:
+        if not settings.google_client_id or not settings.google_client_secret:
+            raise StorageNotConfiguredError("Google Calendar OAuth is not configured.")
+        rejected = False
+        access_token: str | None = None
+        with self._sessions.begin() as db:
+            row = db.scalar(
+                select(ProviderConnectionRecord)
+                .where(
+                    ProviderConnectionRecord.user_id == user_id,
+                    ProviderConnectionRecord.provider == "calendar",
+                    ProviderConnectionRecord.revoked_at.is_(None),
+                )
+                .with_for_update()
+            )
+            if row is None:
+                raise ProviderNotConnected()
+            if row.status != "connected":
+                raise ProviderReauthRequired()
+            refresh = TokenCipher().decrypt(row.credentials_encrypted, user_id)
+            try:
+                response = requests.post(
+                    "https://oauth2.googleapis.com/token",
+                    data={
+                        "grant_type": "refresh_token",
+                        "refresh_token": refresh,
+                        "client_id": settings.google_client_id,
+                        "client_secret": settings.google_client_secret,
+                    },
+                    timeout=15,
+                    allow_redirects=False,
+                )
+                data = response.json()
+            except (requests.RequestException, ValueError):
+                raise ProviderError("Calendar token refresh failed.") from None
+            if not isinstance(data, dict):
+                raise ProviderError("Calendar token refresh failed.")
+            if response.status_code == 400 and data.get("error") == "invalid_grant":
+                row.status = "reauth_required"
+                row.updated_at = utcnow()
+                rejected = True
+            elif response.status_code != 200:
+                raise ProviderError("Calendar token refresh failed.")
+            else:
+                token = data.get("access_token")
+                replacement = data.get("refresh_token")
+                if not isinstance(token, str) or not token or (
+                    replacement is not None and (not isinstance(replacement, str) or not replacement)
+                ):
+                    raise ProviderError("Calendar token refresh returned invalid credentials.")
+                if replacement is not None:
+                    row.credentials_encrypted = TokenCipher().encrypt(replacement, user_id)
+                    row.updated_at = utcnow()
+                access_token = token
+        if rejected:
+            raise ProviderReauthRequired()
+        if access_token is None:
+            raise ProviderError("Calendar token refresh failed.")
+        return access_token
 
     def create_transaction(self, transaction: OAuthTransaction) -> None:
         with self._sessions.begin() as db:
