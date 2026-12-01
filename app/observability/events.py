@@ -13,7 +13,6 @@ import json
 import logging
 import os
 import re
-import resource
 import sys
 import time
 import uuid
@@ -135,7 +134,17 @@ class Stopwatch:
 
 
 def process_stats() -> dict[str, float]:
-    """This process's peak memory and CPU time, from the OS. No extra library."""
+    """
+        This process's peak memory and CPU time, from the OS. No extra library.
+
+        The resource module exists only on Linux and macOS. On Windows the
+        services still start; memory is reported as 0 and CPU time comes
+        from the standard library.
+    """
+    try:
+        import resource
+    except ImportError:
+        return {"peak_rss_bytes": 0.0, "cpu_seconds": time.process_time()}
     usage = resource.getrusage(resource.RUSAGE_SELF)
     # ru_maxrss is kilobytes on Linux and bytes on macOS.
     peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)

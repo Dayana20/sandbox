@@ -88,3 +88,21 @@ def test_the_write_switch_is_separate(monkeypatch, tmp_path):
     assert not controls.writes_paused()
     monkeypatch.setenv("WRITES_PAUSED", "1")
     assert controls.writes_paused()
+
+
+def test_process_stats_work_without_the_unix_only_resource_module(monkeypatch):
+    # Windows has no `resource` module; importing the agent must still work.
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_resource(name, *args, **kwargs):
+        if name == "resource":
+            raise ImportError("No module named 'resource'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_resource)
+    stats = events.process_stats()
+
+    assert stats["peak_rss_bytes"] == 0.0
+    assert stats["cpu_seconds"] >= 0
