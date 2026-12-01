@@ -286,7 +286,7 @@ is still open. The owner ran the import about one hour after the reply.
 | Verification output not saved | See above | Run the [logged no-change plan](HW3-M2-ADOPTION-RUNBOOK.md#7-after-the-import) |
 | State and backups on one machine | No second copy is evidenced | Copy the state backup and host backup to an encrypted removable drive |
 | Backup cost | Not checked after creation | Check Cost Analysis |
-| CI on the adoption code | Pull request #68 has merge conflicts and no check has run on it | Resolve the conflicts and let CI run before merging |
+| CI on the adoption code | Ran and passed on 2026-12-01 at `ccb9669`, after [Stage 1F](HW3-M2-INTEGRATION.md#ci-on-github) resolved the conflicts | Review before merging |
 
 The notification topic and subscription are not managed by Terraform.
 
@@ -465,8 +465,7 @@ pinned by commit. It has no credential and no plan, apply, import or destroy
 step. Existing workflows are unchanged. The checker and policy tests also run in
 the normal application CI.
 
-**This workflow has never run on GitHub.** Pull request #68 would trigger it,
-but its merge conflicts mean no check has run.
+It first ran on GitHub, and passed, on pull request #68 on 2026-12-01.
 
 ## Validation results
 

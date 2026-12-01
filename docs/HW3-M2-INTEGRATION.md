@@ -9,7 +9,8 @@ replaces is in the history of this file (`9eb3334`).
 **Verified with real components:** the built image, PostgreSQL 17.12, Docker and
 Compose, a registry, Nginx (in its tests). **Controlled, not real:** storage,
 calendar and issue providers (in memory) and the model (scripted). Not tried:
-Dropbox, Google Calendar, Trello, any model, GHCR, OCI, the GitHub workflows.
+Dropbox, Google Calendar, Trello, any model, GHCR, OCI, the publish and deploy
+workflows. [CI has run on GitHub](#ci-on-github).
 
 ## Source of truth
 
@@ -115,6 +116,20 @@ three failed probes and resolved. Dry run: nothing was sent to Slack.
 
 **Publication:** the publish workflow's smoke step, run locally, passed,
 including starting the agent. It was not run on GitHub.
+
+### CI on GitHub
+
+On pull request #68 at `ccb9669`, both workflows passed: **Test and Validate**
+(partner provenance, tests with Nginx and PostgreSQL 17, Ruff, mypy, image build,
+both services' imports, database tools image) and **Terraform and bootstrap
+validation**. The live Dropbox conformance job is skipped for this branch.
+
+It failed twice first, on one test from this branch that had never run on GitHub:
+it let the workflow step under test write into the runner's own files. CI now
+shows failing test names as annotations.
+
+The same local suite, run as a non-root user with PostgreSQL: 1669 passed, 64
+skipped, 1 deselected (the Docker context test, which passes as root).
 
 ## Resource consumption
 
