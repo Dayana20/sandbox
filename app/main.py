@@ -2,15 +2,21 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.router import api_router
+from app.auth.errors import AuthError
 from app.core.config import settings
+from app.dependencies import get_document_storage
 from app.errors import (
     FileConflictError,
     FileNotFoundError,
@@ -23,7 +29,11 @@ from app.errors import (
     ProviderUnavailableError,
     StorageError,
     StorageNotConfiguredError,
+    WritesPausedError,
 )
+from app.observability import catalog
+from app.observability.events import release
+from app.observability.http import record_request
 
 from cloud_storage_api import ConflictError
 
@@ -80,6 +90,7 @@ ERRORS: dict[type[StorageError], tuple[int, str]] = {
     ProviderError: (502, "provider_error"),
     ProviderUnavailableError: (503, "provider_unavailable"),
     StorageNotConfiguredError: (503, "provider_not_configured"),
+    WritesPausedError: (503, "writes_paused"),
 }
 
 
@@ -106,12 +117,13 @@ def error_response(
     level = logging.ERROR if status >= 500 else logging.WARNING
     request_logger.log(
         level,
-        "request_failed operation=%s error=%s status=%s provider=%s request_id=%s",
+        "request_failed operation=%s error=%s status=%s provider=%s request_id=%s release=%s",
         operation,
         code,
         status,
         "yes" if provider else "no",
         request_id,
+        release(),
         extra={
             "operation": operation,
             "error_code": code,
@@ -141,13 +153,122 @@ def provider_involved(exc: StorageError) -> bool:
     return exc.__cause__ is not None
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    silence_uvicorn_access_log()
-    yield
-
-
 def create_app() -> FastAPI:
+    if settings.auth_mode == "dev" and settings.env == "production":
+        raise RuntimeError("Dev authentication is not allowed in production")
+
+    if settings.local_auth_database and (
+        not settings.local_slack_sign_in or settings.env != "development"
+    ):
+        raise RuntimeError("Local database authentication requires local Slack sign-in.")
+
+    if settings.local_dropbox_oauth and (
+        settings.env != "development" or settings.redis_url
+    ):
+        raise RuntimeError("Local Dropbox OAuth requires development and no Redis")
+
+    if settings.local_slack_sign_in:
+        redirect = urlsplit(settings.slack_redirect_uri or "")
+        if (
+            settings.env != "development"
+            or not settings.slack_client_id
+            or not settings.slack_client_secret
+            or not settings.slack_session_secret
+            or len(settings.slack_session_secret) < 32
+            or redirect.scheme not in ("http", "https")
+            or redirect.hostname not in ("localhost", "127.0.0.1", "::1")
+            or redirect.path != "/v1/auth/slack/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Local Slack sign-in requires development, Slack credentials, "
+                "a session secret of at least 32 characters, and a loopback callback URL."
+            )
+
+    if settings.local_user_dropbox_oauth:
+        redirect = urlsplit(settings.dropbox_user_redirect_uri or "")
+        slack_redirect = urlsplit(settings.slack_redirect_uri or "")
+        if (
+            not settings.local_slack_sign_in
+            or settings.env != "development"
+            or settings.local_dropbox_oauth
+            or not settings.dropbox_app_key
+            or redirect.scheme != "https"
+            or redirect.hostname not in ("localhost", "127.0.0.1", "::1")
+            or (redirect.scheme, redirect.hostname, redirect.port)
+            != (slack_redirect.scheme, slack_redirect.hostname, slack_redirect.port)
+            or redirect.path != "/v1/auth/dropbox/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Local user Dropbox OAuth requires Slack sign-in, a Dropbox app key, "
+                "an HTTPS callback on the Slack origin, and the shared Dropbox mode disabled."
+            )
+
+    if settings.local_user_calendar_oauth:
+        redirect = urlsplit(settings.google_calendar_redirect_uri or "")
+        slack_redirect = urlsplit(settings.slack_redirect_uri or "")
+        if (
+            not settings.local_slack_sign_in
+            or settings.env != "development"
+            or settings.local_dropbox_oauth
+            or not settings.google_client_id
+            or not settings.google_client_secret
+            or redirect.scheme != "https"
+            or redirect.hostname not in ("localhost", "127.0.0.1", "::1")
+            or (redirect.scheme, redirect.hostname, redirect.port)
+            != (slack_redirect.scheme, slack_redirect.hostname, slack_redirect.port)
+            or redirect.path != "/v1/auth/calendar/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Local user calendar OAuth requires Slack sign-in, Google client credentials, "
+                "an HTTPS callback on the Slack origin, and the shared Dropbox mode disabled."
+            )
+
+    if settings.local_user_trello_oauth:
+        redirect = urlsplit(settings.trello_user_redirect_uri or "")
+        slack_redirect = urlsplit(settings.slack_redirect_uri or "")
+        if (
+            not settings.local_slack_sign_in
+            or settings.env != "development"
+            or settings.local_dropbox_oauth
+            or not settings.trello_api_key
+            or not settings.trello_app_secret
+            or redirect.scheme != "https"
+            or redirect.hostname not in ("localhost", "127.0.0.1", "::1")
+            or (redirect.scheme, redirect.hostname, redirect.port)
+            != (slack_redirect.scheme, slack_redirect.hostname, slack_redirect.port)
+            or redirect.path != "/v1/auth/trello/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Local Trello OAuth requires Slack sign-in, a Trello key and app secret, "
+                "an HTTPS callback on the Slack origin, and the shared Dropbox mode disabled."
+            )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        silence_uvicorn_access_log()
+        try:
+            yield
+        finally:
+            connection = getattr(app.state, "local_dropbox_connection", None)
+            if connection is not None:
+                connection.close()
+
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
@@ -156,8 +277,120 @@ def create_app() -> FastAPI:
         docs_url=None,
         lifespan=lifespan,
     )
+    app.state.local_auth_database = settings.local_auth_database
 
     app.include_router(api_router)
+
+    if settings.local_slack_sign_in:
+        from app.auth.slack import LocalSlackStore, create_slack_oauth, router as slack_router
+
+        assert settings.slack_client_id is not None
+        assert settings.slack_client_secret is not None
+        assert settings.slack_session_secret is not None
+        app.add_middleware(
+            SessionMiddleware,
+            secret_key=settings.slack_session_secret,
+            session_cookie="local_slack_oauth",
+            same_site="lax",
+            max_age=300,
+            https_only=urlsplit(settings.slack_redirect_uri or "").scheme == "https",
+        )
+        if settings.local_auth_database:
+            from app.auth.database_slack_store import DatabaseSlackStore
+            from app.db.session import get_sessionmaker
+
+            app.state.local_slack_store = DatabaseSlackStore(get_sessionmaker())
+        else:
+            app.state.local_slack_store = LocalSlackStore()
+        app.state.slack_oauth = create_slack_oauth(
+            settings.slack_client_id, settings.slack_client_secret
+        )
+        app.state.slack_redirect_uri = settings.slack_redirect_uri
+        app.include_router(slack_router)
+
+    if (
+        settings.local_user_dropbox_oauth
+        or settings.local_user_calendar_oauth
+        or settings.local_user_trello_oauth
+    ):
+        if settings.local_auth_database:
+            from app.auth.database_connection_store import DatabaseConnectionStore
+            from app.db.session import get_sessionmaker
+
+            app.state.user_connection_store = DatabaseConnectionStore(get_sessionmaker())
+        else:
+            from app.auth.connection_store import LocalConnectionStore
+
+            app.state.user_connection_store = LocalConnectionStore()
+
+    if settings.local_user_dropbox_oauth:
+        from app.providers.dropbox.user_oauth import router as user_dropbox_router
+
+        app.state.dropbox_user_app_key = settings.dropbox_app_key
+        app.state.dropbox_user_redirect_uri = settings.dropbox_user_redirect_uri
+        app.include_router(user_dropbox_router)
+
+    if settings.local_user_calendar_oauth:
+        from app.integrations.google_calendar_oauth import router as calendar_oauth_router
+
+        app.state.google_calendar_client_id = settings.google_client_id
+        app.state.google_calendar_client_secret = settings.google_client_secret
+        app.state.google_calendar_redirect_uri = settings.google_calendar_redirect_uri
+        app.include_router(calendar_oauth_router)
+
+    if settings.local_user_trello_oauth:
+        from app.integrations.trello_oauth import router as trello_oauth_router
+        from app.integrations.trello_oauth import suppress_sensitive_oauth_debug_logs
+
+        suppress_sensitive_oauth_debug_logs()
+        app.state.trello_user_app_key = settings.trello_api_key
+        app.state.trello_user_app_secret = settings.trello_app_secret
+        app.state.trello_user_redirect_uri = settings.trello_user_redirect_uri
+        app.include_router(trello_oauth_router)
+
+    if settings.local_dropbox_oauth:
+        from app.providers.dropbox.local_oauth import LocalDropboxConnection, local_router
+
+        connection = LocalDropboxConnection(settings.dropbox_app_key)
+        app.state.local_dropbox_connection = connection
+        app.dependency_overrides[get_document_storage] = connection.get_storage
+        app.include_router(local_router)
+
+    if settings.local_dropbox_oauth or settings.local_slack_sign_in:
+        @app.middleware("http")
+        async def restrict_local_server(request: Request, call_next):
+            from app.providers.dropbox.local_oauth import is_local_request
+
+            if not is_local_request(request):
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"code": "forbidden", "message": "Local access only."}},
+                )
+            if (
+                settings.local_slack_sign_in
+                and urlsplit(settings.slack_redirect_uri or "").scheme == "https"
+                and request.url.scheme != "https"
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"code": "forbidden", "message": "HTTPS required."}},
+                )
+            return await call_next(request)
+
+    @app.exception_handler(AuthError)
+    async def handle_auth_error(request: Request, exc: AuthError):
+        return error_response(
+            request, exc.status_code, exc.code, exc.message, provider=False
+        )
+
+    from app.auth.crypto import CryptoError
+
+    @app.exception_handler(CryptoError)
+    async def handle_crypto_error(request: Request, exc: CryptoError):
+        return error_response(
+            request, 503, "auth_crypto_unavailable",
+            "Authentication encryption is unavailable.", provider=False,
+        )
 
     # Give every request an id so a failure in the logs can be matched to
     # the response the caller got. A caller can send its own X-Request-ID.
@@ -178,19 +411,27 @@ def create_app() -> FastAPI:
     async def log_request(request: Request, call_next):
         started = time.perf_counter()
         response = None
+        catalog.API_IN_FLIGHT.add(1, service="api")
         try:
             response = await call_next(request)
             return response
         finally:
+            catalog.API_IN_FLIGHT.add(-1, service="api")
+            elapsed = time.perf_counter() - started
             route = request.scope.get("route")
+            route_path = getattr(route, "path", None) or "unmatched"
+            status = response.status_code if response is not None else 500
             access_logger.info(
-                "request method=%s route=%s status=%s duration_ms=%.0f request_id=%s",
+                "request method=%s route=%s status=%s duration_ms=%.0f request_id=%s release=%s",
                 request.method,
-                getattr(route, "path", None) or "unmatched",
-                response.status_code if response is not None else 500,
-                (time.perf_counter() - started) * 1000,
+                route_path,
+                status,
+                elapsed * 1000,
                 getattr(request.state, "request_id", None) or "-",
+                release(),
             )
+            # Same values as the access line: the route template, never the URL.
+            record_request(request.method, route_path, status, elapsed)
 
     @app.exception_handler(StorageError)
     async def handle_storage_error(
@@ -265,11 +506,12 @@ def create_app() -> FastAPI:
         # Method, path and exception type only. No query string, headers,
         # body or exception message, which may hold paths or secrets.
         logger.error(
-            "internal_error method=%s path=%s status=500 error=%s request_id=%s",
+            "internal_error method=%s path=%s status=500 error=%s request_id=%s release=%s",
             request.method,
             request.url.path,
             type(exc).__name__,
             getattr(request.state, "request_id", None),
+            release(),
         )
 
         return JSONResponse(
@@ -278,6 +520,30 @@ def create_app() -> FastAPI:
                 "error": {
                     "code": "internal_error",
                     "message": "Internal server error",
+                }
+            },
+        )
+
+    # The workflow database is down or unreachable. A 503 the caller can
+    # retry, never a 500, and never a partial success: no provider write runs
+    # without its database record (app/workflows/engine.py).
+    @app.exception_handler(OperationalError)
+    async def handle_database_unavailable(
+        request: Request,
+        exc: OperationalError,
+    ):
+        logger.error(
+            "database_unavailable method=%s path=%s status=503 request_id=%s",
+            request.method,
+            request.url.path,
+            getattr(request.state, "request_id", None),
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "code": "database_unavailable",
+                    "message": "The service database is unavailable; try again shortly",
                 }
             },
         )

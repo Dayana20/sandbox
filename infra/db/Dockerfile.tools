@@ -1,0 +1,9 @@
+# Database tools image: the same PostgreSQL build as the server (so pg_dump
+# and pg_restore always match it) plus `age` for encrypting backups. Used
+# only for one-shot jobs (backup, restore checks); it never serves traffic.
+FROM postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+
+RUN apk add --no-cache age coreutils
+
+COPY infra/db/tools /usr/local/bin/docstore-db
+RUN chmod 0755 /usr/local/bin/docstore-db/*.sh

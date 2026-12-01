@@ -9,6 +9,206 @@ FastAPI service for storing and retrieving documents. Dropbox is the first provi
 Routes depend on the `DocumentStorage` contract, not on Dropbox directly. `get_document_storage()` supplies a `DropboxStorage` in production. Tests can substitute `FakeDocumentStorage`. `POST /files` (upload), `GET /files` (List), `PUT /files` (replace), `PATCH /files` (rename/move), `DELETE /files`, `GET /files/metadata`, and `GET /files/download` (download) are built. `GET /health/provider` checks whether the Dropbox connection is up using the lightweight `users_get_current_account()` call; `/health/storage` remains as an alias.
 
 
+## Local Slack sign-in prototype
+
+For a quick walkthrough of testing Slack and provider connections, see
+[authentication.md](authentication.md).
+
+For experimental database-backed local sessions and connections, run the
+Alembic migrations against a disposable local database, set
+`LOCAL_AUTH_DATABASE=1`, and configure `DATABASE_URL` and a Fernet
+`TOKEN_ENCRYPTION_KEY`. Restart the server after changing settings. This uses
+the database schema on the infrastructure branch; it is not production
+authentication and does not migrate previously in-memory sessions. Provider
+operations still use their existing configured credentials. Keep this option
+disabled outside local development.
+
+This opt-in prototype tests Sign in with Slack and `GET /v1/me`. It runs only
+on a single local development process by default; in-memory sessions and
+pending logins disappear on restart. It does **not** protect existing file routes or connect an app user to
+Dropbox. Do not deploy it or use it for real users. The temporary ID returned
+by `/v1/me` must be replaced with a database-backed internal ID.
+
+1. Create a Slack app in a workspace where you can configure it. Enable
+   **Sign in with Slack** and its `openid` and `profile` scopes. In **OAuth &
+   Permissions**, register the exact redirect URL
+   `https://localhost:8000/v1/auth/slack/callback` and follow Slack's app setup
+   requirements. Sign-in scopes and bot scopes use separate OAuth flows.
+2. Install the project requirements. In your local, untracked `.env`, set
+   `LOCAL_SLACK_SIGN_IN=1`, `ENV=development`, `SLACK_CLIENT_ID`,
+   `SLACK_CLIENT_SECRET`, and `SLACK_REDIRECT_URI` to that exact URL. Generate
+   a `SLACK_SESSION_SECRET` with
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"` and keep it
+   secret. Never commit or share the secrets.
+3. Generate a self-signed certificate for local testing, outside the repository:
+   ```bash
+   mkdir -p "$HOME/.local-slack-https"
+   chmod 700 "$HOME/.local-slack-https"
+   openssl req -x509 -newkey rsa:2048 -nodes -days 7 \
+     -keyout "$HOME/.local-slack-https/key.pem" \
+     -out "$HOME/.local-slack-https/cert.pem" \
+     -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost"
+   chmod 600 "$HOME/.local-slack-https/key.pem"
+   ```
+   Keep the private key private. From this directory start:
+   ```bash
+   .venv/bin/python -m uvicorn app.main:app --no-access-log \
+     --ssl-keyfile "$HOME/.local-slack-https/key.pem" \
+     --ssl-certfile "$HOME/.local-slack-https/cert.pem"
+   ```
+   Do not use
+   `--reload` during a sign-in: the in-memory state will be lost on restart.
+   The access log is disabled to avoid logging OAuth callback codes. Configure
+   any proxy or other access logs to omit OAuth query strings as well.
+4. Open `https://localhost:8000/v1/auth/slack/start` in your browser. The
+   self-signed certificate causes a browser warning; proceed only after checking
+   the address is exactly `localhost` and you created that certificate. Approve
+   the Slack request. The browser returns to `/v1/me`, which shows the verified Slack
+   workspace and user IDs and a CSRF token. Opening `/v1/me` in a fresh browser
+   without a session returns `401`.
+
+To sign out, send `POST /v1/auth/logout` from the same browser session with the
+`X-CSRF-Token` header set to the value from `/v1/me`. The session is revoked
+server-side. With HTTPS, the cookie uses `Secure`, `HttpOnly`, and
+`SameSite=Lax`. The production integration
+needs HTTPS, secure cookies, durable shared sessions and user records, and
+per-user authorization before any file routes are exposed.
+
+### Local Dropbox connection for a Slack session
+
+This separate, opt-in prototype connects Dropbox to the current Slack session
+and displays connection status. It does **not** make file routes user-scoped.
+With the default in-memory store, connections, sessions, and OAuth transactions
+disappear on restart. This is not for deployment or real users. The older
+`LOCAL_DROPBOX_OAUTH` shared mode must be disabled.
+
+1. In the Dropbox App Console register
+   `https://localhost:8000/v1/auth/dropbox/callback` as an OAuth redirect URI.
+   Enable and submit `account_info.read`, `files.metadata.read`,
+   `files.metadata.write`, `files.content.read`, and `files.content.write`.
+   These are the current prototype's scopes; narrow them to the product's
+   actual operations before launch.
+2. In your local `.env`, set `LOCAL_USER_DROPBOX_OAUTH=1`,
+   `LOCAL_DROPBOX_OAUTH=0`, `DROPBOX_APP_KEY`, and
+   `DROPBOX_USER_REDIRECT_URI=https://localhost:8000/v1/auth/dropbox/callback`.
+   Both Slack and Dropbox callbacks must use the same local HTTPS origin.
+   Set `TOKEN_ENCRYPTION_KEY` to a Fernet key generated with
+   `.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+   Keep the key and all credentials private and outside version control.
+3. Restart the HTTPS server as described above, then sign in through
+   `/v1/auth/slack/start`. On `/v1/me`, open your browser developer console
+   and run the following code only after checking you are on
+   `https://localhost:8000`:
+
+   ```javascript
+   const me = await (await fetch("/v1/me")).json();
+   const result = await fetch("/v1/connections/dropbox/start", {
+     method: "POST",
+     headers: {"X-CSRF-Token": me.csrf_token}
+   });
+   if (!result.ok) throw new Error("Could not start Dropbox connection");
+   window.location.assign((await result.json()).authorization_url);
+   ```
+
+4. Approve access in Dropbox. The browser returns to
+   `/v1/connections/dropbox`, showing the connected account's display name.
+   Never paste authorization URLs, codes, cookies, or tokens into chat.
+
+The persistence interface is `ConnectionStore` in
+`app/auth/connection_store.py`. A PostgreSQL adapter must atomically consume
+only an unexpired transaction matching its state hash, user, and session,
+enforce unique state hashes, and atomically upsert and query connections scoped
+to the internal user and provider. Use UTC timestamps, encrypted verifier and
+refresh token fields, and an encryption key separate from the database.
+Coordinate actual keys, session foreign keys, schema constraints, migrations,
+disconnect/revocation, refresh coordination, and transactional session checks
+with the database and authentication owners. The current fake store and
+temporary Slack-derived IDs do not satisfy these requirements.
+
+### Local Google Calendar connection for a Slack session
+
+This prototype connects a Google account to the current Slack session and
+shows its connection status. It does **not** make Team 5 calendar operations
+use that account; the existing integration still uses its configured token
+file. In-memory connections and sessions are lost on restart. Do not deploy this mode.
+
+1. In Google Cloud, enable the Google Calendar API and configure the OAuth
+   consent screen. Create a **Web application** OAuth client and add the exact
+   authorized redirect URI `https://localhost:8000/v1/auth/calendar/callback`.
+   If the app is in testing mode, add your Google account as a test user. The
+   requested Calendar scope matches Team 5's current `calendar.events` scope.
+2. In your local `.env`, set `LOCAL_USER_CALENDAR_OAUTH=1`,
+   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
+   `GOOGLE_CALENDAR_REDIRECT_URI=https://localhost:8000/v1/auth/calendar/callback`.
+   Also configure the Slack sign-in settings and `TOKEN_ENCRYPTION_KEY` above;
+   the callback must use the same local HTTPS origin as Slack. Keep secrets
+   private. The shared `LOCAL_DROPBOX_OAUTH` mode must be off.
+3. Restart the HTTPS server and sign in with Slack. On `/v1/me`, open the
+   browser developer console only after confirming the address is
+   `https://localhost:8000`, then run:
+
+   ```javascript
+   const me = await (await fetch("/v1/me")).json();
+   const result = await fetch("/v1/connections/calendar/start", {
+     method: "POST",
+     headers: {"X-CSRF-Token": me.csrf_token}
+   });
+   if (!result.ok) throw new Error("Could not start Google Calendar connection");
+   window.location.assign((await result.json()).authorization_url);
+   ```
+
+4. Choose your Google account and approve the requested permissions. You should
+   return to `/v1/connections/calendar` with a connected status. Never share
+   authorization URLs, codes, cookies, or tokens.
+
+Before multi-user operations, coordinate a user-specific credential interface
+with Team 5. Production still requires persistent users, sessions and encrypted
+connections, refresh/revocation handling, and user isolation.
+
+### Local Trello connection for a Slack session
+
+This opt-in OAuth 1.0a prototype connects one Trello account to the current
+Slack user. It requests read and write permissions and a one-day token. It
+only shows connection status: Team 4 operations still use their shared
+configuration, not this user's token. With the default in-memory store,
+connections and sessions disappear on restart; do not deploy this mode.
+
+1. In Trello's app/Power-Up administration, obtain the app API key and OAuth
+   secret. If Trello requires an allowed origin or callback, register
+   `https://localhost:8000` and
+   `https://localhost:8000/v1/auth/trello/callback`, respectively.
+2. Set `LOCAL_USER_TRELLO_OAUTH=1`, `TRELLO_API_KEY`,
+   `TRELLO_APP_SECRET`, and
+   `TRELLO_USER_REDIRECT_URI=https://localhost:8000/v1/auth/trello/callback`
+   in the local `.env`. Also configure local Slack sign-in and the Fernet
+   `TOKEN_ENCRYPTION_KEY` above. Use the same HTTPS origin for Slack and
+   Trello, and keep `LOCAL_DROPBOX_OAUTH=0`. Never share credentials.
+3. Restart the HTTPS server without reload and sign in through
+   `/v1/auth/slack/start`. On `/v1/me`, confirm the origin is
+   `https://localhost:8000` and run in the browser developer console:
+
+   ```javascript
+   const me = await (await fetch("/v1/me")).json();
+   const result = await fetch("/v1/connections/trello/start", {
+     method: "POST",
+     headers: {"X-CSRF-Token": me.csrf_token}
+   });
+   if (!result.ok) throw new Error("Could not start Trello connection");
+   window.location.assign((await result.json()).authorization_url);
+   ```
+
+4. Approve access in Trello. The browser should return to
+   `/v1/connections/trello` and show a connected account name. Don't share
+   authorization URLs, codes, cookies, or tokens. The local status detects
+   the requested one-day expiry but does not check for early revocation.
+
+Before using this account for issues, coordinate credential injection with
+Team 4. The prototype temporarily stores the encrypted Trello token, OAuth
+token secret, and expiry together in the connection store's
+`refresh_token_encrypted` field; Trello's token is not a refresh token. A
+durable design should model those credentials explicitly. Durable storage,
+revocation, and isolation are still required.
+
 ## Composed workflow (HW3)
 
 `POST /workflows/meeting` with `{"title", "start", "end"}` creates a calendar event, saves a notes document for it at `/meetings/<event-id>.md`, and opens the issue `Follow up: <title>`. It returns `201` with all three. If a step fails, earlier steps are undone and the error says which step failed. The calendar and issue tracker implementations are chosen with `CALENDAR_IMPL=fake|team5` and `TRACKER_IMPL=fake|team4`. How to run it and recorded runs: [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md). Design: [DESIGN.md](DESIGN.md).

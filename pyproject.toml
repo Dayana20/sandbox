@@ -14,9 +14,9 @@ select = ["E4", "E7", "E9", "F"]
 
 [tool.mypy]
 python_version = "3.14"
-files = ["app"]
+files = ["app", "services"]
 
 # The Dropbox SDK ships without type information.
 [[tool.mypy.overrides]]
-module = ["dropbox", "dropbox.*"]
+module = ["dropbox", "dropbox.*", "authlib", "authlib.*", "requests_oauthlib", "requests_oauthlib.*", "oauthlib", "oauthlib.*"]
 ignore_missing_imports = true

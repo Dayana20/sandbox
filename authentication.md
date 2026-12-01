@@ -1,0 +1,251 @@
+# Local authentication testing
+
+These are local-only prototypes. By default, Slack sessions, provider
+connections, and pending authorizations are stored in memory and disappear
+when the server restarts. An opt-in database-backed mode is described below.
+Connecting a provider does not yet make the existing Dropbox, calendar, or
+issue operations use that user's credentials. Do not deploy this setup or use
+real users' data.
+
+## What changed in the database
+
+We are extending Shini's database infrastructure, not replacing it. The API
+reuses the existing SQLAlchemy database setup and `users` table:
+
+| Migration | Purpose |
+| --- | --- |
+| `0004` | Shini's infrastructure migration grants the agent role access to `agent_runs` on PostgreSQL. |
+| `0005` | Adds Slack identities, sessions, provider connections, and Slack/provider OAuth transaction tables linked to existing users. |
+| `0006` | Adds `revoked_at` to provider connections. This is a separate migration because some local test databases had already applied `0005`; changing `0005` would not update them. |
+
+`0005` creates the tables; it does not transfer connections from the
+in-memory prototype. Those accounts must be connected again when first using
+database-backed mode. `0006` leaves existing connections intact and gives
+them a null `revoked_at` value. The store ignores revoked records and clears
+that value when a connection is saved again. A user-facing disconnect and
+provider-side revocation are not implemented yet.
+
+Session tokens and OAuth state are stored as hashes. Provider credentials,
+CSRF tokens, and OAuth verifier material are encrypted with
+`TOKEN_ENCRYPTION_KEY`, which must be kept separate from the database.
+Verifiers must be recoverable for the provider token exchange, so they are
+encrypted rather than only hashed. OAuth transactions use one-time
+consumption timestamps; sessions use revocation timestamps instead of
+database deletes.
+
+The database-backed mode is still local-only, needs review with the database
+owner, and does not provide production authentication or user-scoped
+provider operations.
+
+## 1. Prepare
+
+From the repository root, install the dependencies in a virtual environment:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+In your local `.env`, configure `ENV=development`, `LOCAL_SLACK_SIGN_IN=1`,
+the Slack client ID, client secret, session secret, and callback URL. Set
+`LOCAL_DROPBOX_OAUTH=0` and configure `TOKEN_ENCRYPTION_KEY` for provider
+connections. Enable only the providers you want to test:
+
+| Provider | Enable flag | Additional settings | Callback |
+| --- | --- | --- | --- |
+| Dropbox | `LOCAL_USER_DROPBOX_OAUTH=1` | `DROPBOX_APP_KEY`, `DROPBOX_USER_REDIRECT_URI` | `https://localhost:8000/v1/auth/dropbox/callback` |
+| Google Calendar | `LOCAL_USER_CALENDAR_OAUTH=1` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALENDAR_REDIRECT_URI` | `https://localhost:8000/v1/auth/calendar/callback` |
+| Trello | `LOCAL_USER_TRELLO_OAUTH=1` | `TRELLO_API_KEY`, `TRELLO_APP_SECRET`, `TRELLO_USER_REDIRECT_URI` | `https://localhost:8000/v1/auth/trello/callback` |
+
+Set each callback setting to the URL in the table; use
+`https://localhost:8000/v1/auth/slack/callback` for `SLACK_REDIRECT_URI`.
+All callbacks must use the same local HTTPS origin. Register the callbacks
+and required permissions with the providers as described in the
+[README](README.md#local-slack-sign-in-prototype). For Google, also enable
+the Calendar API and add your account as a test user if needed.
+
+Keep `.env`, credentials, generated keys, tokens, cookies, authorization URLs,
+and database files private and out of version control. See
+[.env.example](.env.example) for the setting names; do not overwrite an
+existing `.env`.
+
+### Enable and migrate the local database
+
+Stop the API first. From the repository root, in the same Terminal where you
+will start the API, select a **local test database**:
+
+```bash
+export DATABASE_URL="sqlite:///./auth-local-test.db"
+export ENV=development
+export LOCAL_SLACK_SIGN_IN=1
+export LOCAL_DROPBOX_OAUTH=0
+export LOCAL_AUTH_DATABASE=1
+export LOCAL_USER_DROPBOX_OAUTH=1
+export LOCAL_USER_CALENDAR_OAUTH=1
+export LOCAL_USER_TRELLO_OAUTH=1
+```
+
+The file name above is an example. If you already tested with it, these steps
+upgrade that existing database and preserve its records. If you prefer a
+fresh test, choose a **different, unused file name** in `DATABASE_URL`; do not
+delete or overwrite an existing database. Keep the same
+`TOKEN_ENCRYPTION_KEY` to read credentials and sessions already stored in it.
+Only enable providers for which you have configured the credentials and
+callbacks above; set any other provider flag to `0`.
+
+Check and apply migrations to that exact SQLite URL:
+
+```bash
+.venv/bin/alembic heads
+.venv/bin/alembic -x "url=$DATABASE_URL" current
+.venv/bin/alembic -x "url=$DATABASE_URL" upgrade head
+.venv/bin/alembic -x "url=$DATABASE_URL" current
+```
+
+`heads` should show `0006 (head)`, and the final `current` should show
+`0006 (head)`. An existing `0005` database only needs the additive `0006`
+upgrade. A fresh database runs all earlier migrations in order. The explicit
+`-x` URL ensures Alembic targets this test database even if
+`MIGRATION_DATABASE_URL` is set elsewhere. Never use these local commands on
+a shared or production database; coordinate those migrations with the
+database owner.
+
+## 2. Start the server and sign in
+
+Create a local HTTPS certificate if you do not already have one; the commands
+are in the [Slack setup instructions](README.md#local-slack-sign-in-prototype).
+Then start the API from the repository root:
+
+```bash
+.venv/bin/python -m uvicorn app.main:app --no-access-log \
+  --ssl-keyfile "$HOME/.local-slack-https/key.pem" \
+  --ssl-certfile "$HOME/.local-slack-https/cert.pem"
+```
+
+Do not use `--reload` during sign-in. In default in-memory mode, restarting
+loses the state; the opt-in database mode retains sessions and connections.
+Open
+`https://localhost:8000/v1/auth/slack/start` in a browser. If using the
+self-signed certificate, only proceed past its warning after verifying the
+address is `localhost` and you created the certificate.
+
+Approve Slack sign-in. The browser should return to `/v1/me` with your Slack
+workspace and user IDs and a CSRF token. A fresh browser without a session
+should receive `401` from `/v1/me`. Do not share the CSRF token.
+
+## 3. Connect and check a provider
+
+In the signed-in browser, while on `https://localhost:8000/v1/me`, open the
+developer console. Choose `dropbox`, `calendar`, or `trello` below and run
+the snippet. The `/start` endpoints are **POST** requests, not pages to open
+directly.
+
+```javascript
+(async () => {
+  const provider = "dropbox"; // Change to "calendar" or "trello".
+  const meResponse = await fetch("/v1/me");
+  if (!meResponse.ok) throw new Error(`Slack session failed: ${meResponse.status}`);
+  const me = await meResponse.json();
+  const result = await fetch(`/v1/connections/${provider}/start`, {
+    method: "POST",
+    headers: { "X-CSRF-Token": me.csrf_token }
+  });
+  if (!result.ok) {
+    const body = await result.json();
+    console.error("Connection failed:", result.status, body.error?.message);
+    return;
+  }
+  window.location.assign((await result.json()).authorization_url);
+})();
+```
+
+Sign in to the provider and approve access. The browser should return to
+`/v1/connections/dropbox`, `/v1/connections/calendar`, or
+`/v1/connections/trello` with `status: connected` and an account name.
+Before connecting, the corresponding status endpoint returns
+`status: not_connected`. Repeat the snippet for each enabled provider.
+Trello requests a one-day token; its status becomes `reauth_required` after
+the locally recorded expiry.
+
+Dropbox, Google Calendar, and Trello have been connected with real accounts
+in local testing. If Trello reports `App not found`, check that the API key
+and OAuth app secret belong to the same Trello app.
+
+### Verify the database-backed flow survives a restart
+
+With `LOCAL_AUTH_DATABASE=1`, stop the API with Ctrl+C and restart it using
+the same Terminal, database URL, and encryption key. In the same browser,
+open `/v1/me` and each enabled status page:
+
+- `https://localhost:8000/v1/connections/dropbox`
+- `https://localhost:8000/v1/connections/calendar`
+- `https://localhost:8000/v1/connections/trello`
+
+Your session and previously connected accounts should still appear, provided
+the session has not expired or been revoked. A different signed-in Slack
+user should not see those connections. This checks persistence and status,
+not whether provider file, calendar, or issue operations use that user's
+credentials.
+
+## 4. Run automated checks
+
+These do not require live provider authorization:
+
+```bash
+.venv/bin/pytest -q tests/auth
+.venv/bin/ruff check .
+```
+
+For the migration and database-backed store tests specifically:
+
+```bash
+.venv/bin/pytest -q \
+  tests/auth/test_auth_schema.py \
+  tests/auth/test_auth_migration_upgrade.py \
+  tests/auth/test_database_connection_store.py \
+  tests/auth/test_database_slack.py \
+  tests/test_migrations.py
+```
+
+These commands use temporary SQLite databases by default. The migration test
+can use `MIGRATION_TEST_DATABASE_URL` and the database Slack test can use
+`AUTH_TEST_DATABASE_URL` for PostgreSQL; point them **only to disposable test
+databases**, since the migration test upgrades and downgrades its target.
+PostgreSQL 15 has been tested; PostgreSQL 17 verification remains outstanding.
+
+To run the full suite with local OAuth routes disabled, regardless of `.env`:
+
+```bash
+LOCAL_SLACK_SIGN_IN=0 LOCAL_DROPBOX_OAUTH=0 LOCAL_USER_DROPBOX_OAUTH=0 \
+  LOCAL_USER_CALENDAR_OAUTH=0 LOCAL_USER_TRELLO_OAUTH=0 \
+  LOCAL_AUTH_DATABASE=0 .venv/bin/pytest -q
+```
+
+## Troubleshooting
+
+- **Startup fails:** check that enabled providers have their required settings,
+  the callback URLs match the Slack HTTPS origin, and the shared Dropbox
+  mode is off.
+- **401:** sign in with Slack again in the same browser. In-memory sessions
+  are cleared by a restart; database sessions can expire or be revoked.
+- **Missing table or column:** stop the API and check that the selected test
+  database is at migration `0006`, following the steps above.
+- **403 on `/start`:** obtain the current CSRF token from `/v1/me` and use
+  the snippet above.
+- **503:** check that `TOKEN_ENCRYPTION_KEY` is a valid Fernet key; generate
+  one using the [Dropbox setup instructions](README.md#local-dropbox-connection-for-a-slack-session).
+- **502:** the provider request or account verification failed. Check the
+  response's fixed error message in the Network tab and verify the app
+  configuration. Do not share response headers, tokens, or authorization URLs.
+
+To sign out, run this from the same browser:
+
+```javascript
+(async () => {
+  const me = await (await fetch("/v1/me")).json();
+  const result = await fetch("/v1/auth/logout", {
+    method: "POST", headers: { "X-CSRF-Token": me.csrf_token }
+  });
+  console.log("Logout status:", result.status); // 204 on success
+})();
+```

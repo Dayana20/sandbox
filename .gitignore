@@ -51,3 +51,10 @@ id_ed25519
 
 .coverage*
 TESTING_STATUS.md
+local.db
+backups/
+db.env
+*.dump
+*.dump.age
+.restore-*/
+infra/db/backup-recipients.txt

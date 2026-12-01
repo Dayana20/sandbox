@@ -31,7 +31,17 @@ COPY --from=dependency-builder /opt/site-packages /usr/local/lib/python3.14/site
 COPY --from=dependency-builder /opt/partner-provenance.json /usr/local/share/partner-provenance.json
 
 COPY app ./app
+# The agent service runs from the same image as a second process:
+#   python -m uvicorn services.agent.app:create_app --factory --host 0.0.0.0 --port 8001
+COPY services ./services
 COPY main.py ./main.py
+# The operations view and the alert checker, run inside the container:
+#   docker compose exec api python -m scripts.observability.status --agent http://127.0.0.1:8001
+COPY scripts/__init__.py ./scripts/__init__.py
+COPY scripts/observability ./scripts/observability
+# Database migrations, run with: docker compose exec api alembic upgrade head
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
 
 RUN useradd --system --uid 10001 appuser
 USER appuser
