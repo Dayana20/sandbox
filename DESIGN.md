@@ -37,20 +37,22 @@ Runs are stored in `agent_runs` (migrations 0002 and 0003), keyed by run id and 
 
 **PostgreSQL** (schema: Shini; instance: Yashwanth). It holds everything a later request needs: workflows and their steps, proposals, approvals, tracked meetings, the audit trail, agent runs, and (from Dayana's #69) sign-in sessions, OAuth transactions and provider connections. It runs as its own stack (`compose.data.yaml`), so deploying or rolling back the application never recreates it. Neither service keeps state in memory between requests, so either can restart at any point. Each service has its own database role: the API's role can read and write rows but not delete them or change the schema, and the agent's role can only reach the `agent_runs` table.
 
-Two parts belong to teammates and are described in their own documents. Sign-in (Dayana) says who the caller is. The CLI and Slack client (Laya) is how the user starts a workflow and approves or rejects a proposal; it is not built yet.
+**CLI** (owner: Laya; `clients/cli/documentagent/`). The user's interface: a menu, `/commands` or plain English. It calls only the agent and the execution API, shows each step and which one failed with what to do next, shows the full proposal and sends the decision with its version and hash, and cancels a run on Ctrl+C (`POST /v1/agent/runs/cancel` with its `client_request_id`). It stores only the user's session token, in the operating system's credential store.
+
+Sign-in (Dayana) says who the caller is and is described in [authentication.md](authentication.md).
 
 ## A3. Trace: S1 through the agent
 
 This follows one S1 request from start to finish. Function and route names are the ones in the code.
 
-1. **Request.** The client sends `POST /v1/agent/runs` with the user's `Authorization` header and a `client_request_id`. The agent's `create_run` passes that header on unchanged in every call it makes, so it never decodes the token. It asks the execution API who the user is (`GET /v1/whoami`) and saves the run as `running` under that id.
+1. **Request.** In the CLI, `Shell.ask` calls `AgentClient.start_run`, which sends `POST /v1/agent/runs` with the user's `Authorization` header and a `client_request_id`. The agent's `create_run` passes that header on unchanged in every call it makes, so it never decodes the token. It asks the execution API who the user is (`GET /v1/whoami`) and saves the run as `running` under that id.
 2. **Agent loop.** `run_agent` gives the model the system prompt (`services/agent/prompt.py`, with today's date) and its tools within the run's `RunLimits`, and validates every tool call's arguments. If the project name is unclear, the model calls `find_projects`, which lists the folders under `/projects`, and if two match it calls `ask_user` and the run waits for the answer.
 3. **Workflow and reads.** The model calls the `prepare_project_review` tool, which sends `POST /v1/workflows` with the idempotency key `agent:<run_id>:<n>`, so a repeated tool call cannot start a second workflow. The execution API's `start_workflow` checks the inputs before calling any provider, then checks whether this user already sent this idempotency key; if so, it returns the first workflow instead of starting another. Otherwise it saves the workflow with three queued steps and runs them, saving the result of each:
    - `read_storage` lists and downloads the notes through the `DocumentStorage` interface (Dropbox).
    - `read_issues` lists open issues through Team 4's `IssueProvider` and keeps those whose title mentions the project key.
    - `read_calendar` fetches, one by one, the meetings this service scheduled earlier (stored in `tracked_events`), because Team 5's calendar contract cannot list events.
 4. **Proposal.** `finish_review` builds the document and `create_proposal` stores the exact actions with version 1 and a SHA-256 hash of the payload. The workflow is now `awaiting_approval`. The tool reads the proposal back so the model can describe the exact change. The model summarises, the loop adds "Proposal pr_… is waiting for your approval. Nothing has been saved yet." from the API's state, and the run is saved with the reason `awaiting_approval`. `GET /v1/agent/runs/{id}` later shows the proposal's live status.
-5. **Approval.** Only the user approves, through the client, never the agent. The client shows the full proposal (`GET /v1/proposals/{id}`) and sends `POST /v1/proposals/{id}/decision` with the version and hash it showed. The route first checks the operator's stop switch for writes, then `decide` checks that the hash and version match, the proposal has not expired and it belongs to this user. A single conditional `UPDATE` moves the proposal out of `awaiting_approval`, so if two approvals arrive together only one of them executes it.
+5. **Approval.** Only the user approves, through the client, never the agent. In the CLI, `Shell.review_proposal` shows the full proposal (`GET /v1/proposals/{id}`), and `ApiClient.decide` sends `POST /v1/proposals/{id}/decision` with the version and hash it showed. The route first checks the operator's stop switch for writes, then `decide` checks that the hash and version match, the proposal has not expired and it belongs to this user. A single conditional `UPDATE` moves the proposal out of `awaiting_approval`, so if two approvals arrive together only one of them executes it.
 6. **Write and check.** `save_document` uploads the file in a mode that never overwrites, then `reconcile_document` downloads it and compares the bytes. The same check runs if the upload reply was lost: matching bytes mean the save worked, a missing file means it failed, and an unreadable file is recorded as uncertain. The upload is never repeated blindly. An optional meeting is created through Team 5's calendar, and its id is stored so later reviews can find it.
 7. **Record.** The proposal ends as `verified_completed`, `partially_completed`, `failed` or `uncertain`, the workflow takes the same status, and an audit row records the action, outcome and request id without any content.
 
@@ -87,6 +89,7 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 - Backup and restore into a disposable database, with the data checked through the API code: [docs/evidence/phase3-db-recovery.json](docs/evidence/phase3-db-recovery.json). Re-run on Dec 1 at schema 0006: passed, about 11 seconds to recover and about 1 second of data lost.
 - The API, agent and database built and run together, with releases and rollbacks: [docs/HW3-M2-INTEGRATION.md](docs/HW3-M2-INTEGRATION.md) and `tests/stack/`, with providers and the model controlled. A manual rehearsal release on a disposable VM, not an official release: [docs/HW3-M2-DISPOSABLE-RUNBOOK.md](docs/HW3-M2-DISPOSABLE-RUNBOOK.md#rehearsal-record-2026-12-01) and [its evidence](docs/evidence/phase1-disposable-deployment.json).
 - Agent tests and evaluations: `tests/agent/` with a scripted model, and real-model evaluations with an improvement round in [docs/evals/README.md](docs/evals/README.md) (gpt-6-luna, 35 of 35 in the final round, about $0.0006 per task).
+- CLI sessions against the real API and agent with fake providers, including a forced Trello failure: `clients/cli/tests/test_shell.py`, run in CI. To run it by hand: `clients/cli/dev/local_stack.py --fail issues`.
 - Launch criteria, capacity and dependency-failure tests: [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
 - SLOs and load test results: [docs/SLO-RESULTS.md](docs/SLO-RESULTS.md).
 
@@ -129,7 +132,7 @@ Done since the Nov 24 plan: the agent runs as its own service with its own datab
 5. Rollback, recovery, load and failure exercises on the disposable VM, which is destroyed by Dec 8. Owner: Yashwanth.
 6. Rehearse the database recovery runbook on that VM by someone who did not write it (asked: Yashwanth), recording the recovery time and data loss. Shini writes up the evidence.
 7. Make the deployed agent accept the product's sign-in session (needs the session cookie name from Dayana), and run the live checks on the disposable VM. Owner: Annie.
-8. Build the CLI and Slack client. Owner: Laya.
+8. The Slack client (extra credit), and a cold run of the CLI by a teammate who did not write it (Shini), recording where they get stuck. Owner: Laya.
 9. Write the product brief and security self-review and make the launch decision. Owner: the whole team; Annie's draft is section 5 of [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
 
 ## A9. Review log
@@ -138,6 +141,7 @@ Done since the Nov 24 plan: the agent runs as its own service with its own datab
 | --- | --- | --- | --- |
 | Nov 30 | Shini, applying the HW2 design feedback | The reasoning was in wide table cells, the header had TODOs, decisions had no condition for revisiting them, and the review was not recorded | Part A rewritten as prose with short lists; header filled in; each decision in A4 has a "Revisit" condition; this log added |
 | Dec 1 | Annie | Draft sections on the agent, operations and the change record | Merged into A2, A3, A5 and A7 as prose; every claim checked against the code |
+| Dec 1 | Laya | A2 and A8 still said the CLI was not built; add the CLI's function names to the trace and its tests to the evidence | Done. The CI job for `clients/cli` already exists (#74), so it is not listed as open |
 
 ---
 
