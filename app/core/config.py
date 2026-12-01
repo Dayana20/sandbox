@@ -37,6 +37,7 @@ class Settings:
     production_auth_origin: str = os.getenv("PRODUCTION_AUTH_ORIGIN", "https://129.80.227.209")
     production_user_dropbox_oauth: bool = os.getenv("PRODUCTION_USER_DROPBOX_OAUTH", "0") == "1"
     production_user_trello_oauth: bool = os.getenv("PRODUCTION_USER_TRELLO_OAUTH", "0") == "1"
+    production_user_calendar_oauth: bool = os.getenv("PRODUCTION_USER_CALENDAR_OAUTH", "0") == "1"
     local_auth_database: bool = os.getenv("LOCAL_AUTH_DATABASE", "0") == "1"
     local_user_dropbox_oauth: bool = os.getenv("LOCAL_USER_DROPBOX_OAUTH", "0") == "1"
     dropbox_user_redirect_uri: str | None = os.getenv("DROPBOX_USER_REDIRECT_URI")

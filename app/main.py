@@ -224,7 +224,11 @@ def create_app() -> FastAPI:
                 "32 characters, and a loopback callback URL."
             )
 
-    if (settings.production_user_dropbox_oauth or settings.production_user_trello_oauth) and (
+    if (
+        settings.production_user_dropbox_oauth
+        or settings.production_user_trello_oauth
+        or settings.production_user_calendar_oauth
+    ) and (
         not settings.production_slack_sign_in
     ):
         raise RuntimeError("Production provider OAuth requires production Slack sign-in.")
@@ -277,6 +281,8 @@ def create_app() -> FastAPI:
              "/v1/auth/dropbox/callback", (settings.dropbox_app_key,)),
             (settings.production_user_trello_oauth, settings.trello_user_redirect_uri,
              "/v1/auth/trello/callback", (settings.trello_api_key, settings.trello_app_secret)),
+            (settings.production_user_calendar_oauth, settings.google_calendar_redirect_uri,
+             "/v1/auth/calendar/callback", (settings.google_client_id, settings.google_client_secret)),
         ):
             if not enabled:
                 continue
@@ -298,6 +304,14 @@ def create_app() -> FastAPI:
                     "Production provider OAuth requires credentials and an exact "
                     "HTTPS callback on the configured production origin."
                 )
+
+        if settings.production_user_calendar_oauth:
+            try:
+                ipaddress.ip_address(production_host)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("Production Google Calendar OAuth requires a hostname, not an IP address.")
 
     if settings.local_user_dropbox_oauth:
         redirect = urlsplit(settings.dropbox_user_redirect_uri or "")
@@ -448,7 +462,7 @@ def create_app() -> FastAPI:
         app.state.dropbox_user_redirect_uri = settings.dropbox_user_redirect_uri
         app.include_router(user_dropbox_router)
 
-    if settings.local_user_calendar_oauth:
+    if settings.local_user_calendar_oauth or settings.production_user_calendar_oauth:
         from app.integrations.google_calendar_oauth import router as calendar_oauth_router
 
         app.state.google_calendar_client_id = settings.google_client_id
@@ -509,7 +523,9 @@ def create_app() -> FastAPI:
                          "/v1/auth/slack/start", "/v1/auth/slack/callback")
                 or path == "/v1/workflows"
                 or path in ("/v1/trello-picker", "/v1/connections/trello/lists")
-                or path.startswith(("/v1/connections/", "/v1/auth/dropbox/", "/v1/auth/trello/"))
+                or path.startswith((
+                    "/v1/connections/", "/v1/auth/dropbox/", "/v1/auth/trello/", "/v1/auth/calendar/"
+                ))
                 or path.startswith(("/v1/workflows/", "/v1/proposals/"))
             ) and (
                 request.url.scheme != "https"

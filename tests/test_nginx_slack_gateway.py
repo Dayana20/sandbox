@@ -35,8 +35,11 @@ def test_opt_in_slack_map_only_exempts_selected_raw_routes(tmp_path, monkeypatch
             ("GET", "/v1/me"), ("GET", "/v1/whoami"), ("POST", "/v1/auth/logout"),
             ("GET", "/v1/trello-picker"), ("GET", "/v1/connections/trello/lists"),
             ("GET", "/v1/connections/dropbox"), ("GET", "/v1/connections/trello"),
+            ("GET", "/v1/connections/calendar"),
             ("POST", "/v1/connections/dropbox/start"), ("POST", "/v1/connections/trello/start"),
+            ("POST", "/v1/connections/calendar/start"),
             ("GET", "/v1/auth/dropbox/callback?code=x"), ("GET", "/v1/auth/trello/callback?code=x"),
+            ("GET", "/v1/auth/calendar/callback?code=x"),
             ("POST", "/v1/workflows"), ("GET", "/v1/workflows/wf_test"),
             ("POST", "/v1/workflows/wf_test/cancel"), ("GET", "/v1/proposals/pr_test"),
             ("POST", "/v1/proposals/pr_test/decision"),
@@ -44,7 +47,8 @@ def test_opt_in_slack_map_only_exempts_selected_raw_routes(tmp_path, monkeypatch
             assert gateway.send(method, path).status == 200
         for method, path in (
             ("POST", "/v1/auth/slack/start"), ("POST", "/v1/connections/dropbox"),
-            ("GET", "/v1/connections/calendar"), ("GET", "/v1/connections/dropbox/start"),
+            ("POST", "/v1/connections/calendar"), ("GET", "/v1/connections/calendar/start"),
+            ("POST", "/v1/auth/calendar/callback"), ("GET", "/v1/connections/dropbox/start"),
             ("GET", "/files"), ("GET", "/v1/workflows/../me"),
             ("GET", "/v1/workflows/%2e%2e/me"), ("GET", "//v1/me"),
             ("GET", "/v1/me/"), ("POST", "/v1/proposals/pr_test/other"),

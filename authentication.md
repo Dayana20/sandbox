@@ -1,7 +1,7 @@
 # Local authentication testing
 
-Provider OAuth has a local prototype and separately gated production Dropbox
-and Trello routes. By default, local Slack sessions, provider connections, and
+Provider OAuth has a local prototype and separately gated production Dropbox,
+Trello, and Google Calendar routes. By default, local Slack sessions, provider connections, and
 pending authorizations are stored in memory and disappear when the server
 restarts. An opt-in database-backed local mode is described below.
 Connecting a provider locally does not make legacy Dropbox or calendar
@@ -71,20 +71,32 @@ with the workflow. Trello checks that user's access to the selected list.
 The `/v1/trello-picker` page offers a list selector and runs the read-only
 review-readiness workflow. Its `/v1/connections/trello/lists` endpoint discovers
 open lists using the signed-in user's credentials.
-Production Dropbox and Trello OAuth routes are separately gated by
-`PRODUCTION_USER_DROPBOX_OAUTH` and `PRODUCTION_USER_TRELLO_OAUTH` (both default
-to `0`). If enabled, set their app credentials and register their exact
-`DROPBOX_USER_REDIRECT_URI` and `TRELLO_USER_REDIRECT_URI` callbacks on the same
-HTTPS origin as Slack. The routes check session, CSRF, user and transaction
+Production Dropbox, Trello, and Google Calendar OAuth routes are separately gated by
+`PRODUCTION_USER_DROPBOX_OAUTH`, `PRODUCTION_USER_TRELLO_OAUTH`, and
+`PRODUCTION_USER_CALENDAR_OAUTH` (all default to `0`). If enabled, set their
+app credentials and register their exact `DROPBOX_USER_REDIRECT_URI`,
+`TRELLO_USER_REDIRECT_URI`, and `GOOGLE_CALENDAR_REDIRECT_URI` callbacks on the
+same HTTPS origin as Slack. The routes check session, CSRF, user and transaction
 binding and store encrypted credentials in the database. Restart the app after
-changing configuration. Google Calendar production connection, disconnect,
-provider-side revocation, and the agent's real-session flow are not implemented;
+changing configuration. Disconnect, provider-side revocation, and the agent's
+real-session flow are not implemented;
 **do not treat this as a complete production-ready user flow**.
 
-The current production origin is a raw IP address. Google prohibits raw
-non-localhost IP addresses in production OAuth redirect hosts, so Google Calendar
-connection requires a publicly hosted HTTPS domain and registered callback.
-See [Google's redirect URI rules](https://developers.google.com/identity/protocols/oauth2/web-server#redirect-uri_validation_rules).
+Google prohibits raw non-localhost IP addresses in production OAuth redirect
+hosts, so Calendar requires a publicly hosted HTTPS domain and registered
+callback. For the team's domain, configure
+`GOOGLE_CALENDAR_REDIRECT_URI=https://syncflow.duckdns.org/v1/auth/calendar/callback`
+and `PRODUCTION_AUTH_ORIGIN=https://syncflow.duckdns.org`. Enable the Google
+Calendar API, configure the OAuth consent screen and test users as needed,
+and register the exact redirect URI on a Web application OAuth client. The
+client requests `openid`, `email`, and
+`https://www.googleapis.com/auth/calendar.events` (read and write events); public
+use may require Google verification. For an external app in Testing, Google
+expires Calendar test-user authorizations and refresh tokens after seven days;
+users must reconnect. Keep `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET` in deployment-managed configuration. Google must accept
+the registered callback and a real flow must be tested before rollout.
+See [Google's redirect URI rules](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
 
 HTTPS is terminated by Nginx. The API rejects authentication and selected
 workflow requests unless its ASGI scope reports the production HTTPS origin.
@@ -97,7 +109,7 @@ actual Docker networking setup.
 The existing gateway configuration remains unchanged. The optional
 [`slack-auth-map.conf`](infra/nginx/slack-auth-map.conf) is a replacement for
 its existing `map` block, **not an additional map**. It bypasses Basic auth
-only for Slack login, session identity/logout, Dropbox and Trello connection
+only for Slack login, session identity/logout, Dropbox, Trello, and Calendar connection
 routes, the list picker, and the specified `/v1` workflow and proposal methods;
 the API must enforce session and CSRF checks
 on those paths. All other paths retain the gateway login. The deployment owner

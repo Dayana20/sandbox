@@ -36,6 +36,7 @@ def production_settings(monkeypatch, tmp_path):
         "local_user_trello_oauth": False, "production_slack_sign_in": True,
         "production_auth_origin": "https://129.80.227.209",
         "production_user_dropbox_oauth": False, "production_user_trello_oauth": False,
+        "production_user_calendar_oauth": False,
         "database_url": "postgresql+psycopg://user:password@db/test",
         "token_encryption_key": Fernet.generate_key().decode(),
         "slack_client_id": "client", "slack_client_secret": "secret",
@@ -171,30 +172,41 @@ def test_provider_callbacks_accept_the_configured_hostname(production_settings, 
         "trello_api_key": "key",
         "trello_app_secret": "secret",
         "trello_user_redirect_uri": "https://service.example.com/v1/auth/trello/callback",
+        "production_user_calendar_oauth": True,
+        "google_client_id": "google-client", "google_client_secret": "google-secret",
+        "google_calendar_redirect_uri": "https://service.example.com/v1/auth/calendar/callback",
     }.items():
         monkeypatch.setattr(settings, key, value)
     app = create_app()
     with TestClient(app, base_url="https://service.example.com") as client:
         assert client.get("/v1/connections/dropbox").status_code == 401
         assert client.get("/v1/connections/trello").status_code == 401
+        assert client.get("/v1/connections/calendar").status_code == 401
     with TestClient(app, base_url="https://129.80.227.209") as client:
         assert client.get("/v1/connections/dropbox").status_code == 403
         assert client.get("/v1/connections/trello").status_code == 403
+        assert client.get("/v1/connections/calendar").status_code == 403
+        assert client.get("/v1/auth/calendar/callback").status_code == 403
 
 
-@pytest.mark.parametrize("provider", ["dropbox", "trello"])
+@pytest.mark.parametrize("provider", ["dropbox", "trello", "calendar"])
 def test_production_provider_flag_requires_matching_callback(production_settings, monkeypatch, provider):
     monkeypatch.setattr(settings, f"production_user_{provider}_oauth", True)
     monkeypatch.setattr(settings, "dropbox_app_key", "key")
     monkeypatch.setattr(settings, "trello_api_key", "key")
     monkeypatch.setattr(settings, "trello_app_secret", "secret")
-    setting = "dropbox_user_redirect_uri" if provider == "dropbox" else "trello_user_redirect_uri"
+    monkeypatch.setattr(settings, "google_client_id", "client")
+    monkeypatch.setattr(settings, "google_client_secret", "secret")
+    setting = {
+        "dropbox": "dropbox_user_redirect_uri", "trello": "trello_user_redirect_uri",
+        "calendar": "google_calendar_redirect_uri",
+    }[provider]
     monkeypatch.setattr(settings, setting, f"https://other.example/v1/auth/{provider}/callback")
     with pytest.raises(RuntimeError):
         create_app()
 
 
-@pytest.mark.parametrize("provider", ["dropbox", "trello"])
+@pytest.mark.parametrize("provider", ["dropbox", "trello", "calendar"])
 def test_production_provider_oauth_is_disabled_by_default(production_settings, provider):
     with TestClient(create_app(), base_url="https://129.80.227.209") as client:
         assert client.get(f"/v1/connections/{provider}").status_code == 404
@@ -202,7 +214,7 @@ def test_production_provider_oauth_is_disabled_by_default(production_settings, p
         assert client.get(f"/v1/auth/{provider}/callback").status_code == 404
 
 
-@pytest.mark.parametrize("provider", ["dropbox", "trello"])
+@pytest.mark.parametrize("provider", ["dropbox", "trello", "calendar"])
 def test_production_provider_oauth_cannot_run_without_production_sessions(
     production_settings, monkeypatch, provider
 ):
@@ -212,7 +224,7 @@ def test_production_provider_oauth_cannot_run_without_production_sessions(
         create_app()
 
 
-@pytest.mark.parametrize("provider", ["dropbox", "trello"])
+@pytest.mark.parametrize("provider", ["dropbox", "trello", "calendar"])
 @pytest.mark.parametrize("callback", [
     "http://service.example.com/v1/auth/{provider}/callback",
     "https://service.example.com:8443/v1/auth/{provider}/callback",
@@ -230,10 +242,91 @@ def test_production_provider_callbacks_reject_unsafe_urls(
     monkeypatch.setattr(settings, "dropbox_app_key", "key")
     monkeypatch.setattr(settings, "trello_api_key", "key")
     monkeypatch.setattr(settings, "trello_app_secret", "secret")
-    setting = "dropbox_user_redirect_uri" if provider == "dropbox" else "trello_user_redirect_uri"
+    monkeypatch.setattr(settings, "google_client_id", "client")
+    monkeypatch.setattr(settings, "google_client_secret", "secret")
+    setting = {
+        "dropbox": "dropbox_user_redirect_uri", "trello": "trello_user_redirect_uri",
+        "calendar": "google_calendar_redirect_uri",
+    }[provider]
     monkeypatch.setattr(settings, setting, callback.format(provider=provider))
     with pytest.raises(RuntimeError, match="callback"):
         create_app()
+
+
+@pytest.mark.parametrize("missing", ["google_client_id", "google_client_secret"])
+def test_calendar_requires_google_credentials(production_settings, monkeypatch, missing):
+    monkeypatch.setattr(settings, "production_auth_origin", "https://syncflow.duckdns.org")
+    monkeypatch.setattr(settings, "slack_redirect_uri", "https://syncflow.duckdns.org/v1/auth/slack/callback")
+    monkeypatch.setattr(settings, "production_user_calendar_oauth", True)
+    monkeypatch.setattr(settings, "google_calendar_redirect_uri", "https://syncflow.duckdns.org/v1/auth/calendar/callback")
+    monkeypatch.setattr(settings, "google_client_id", "client")
+    monkeypatch.setattr(settings, "google_client_secret", "secret")
+    monkeypatch.setattr(settings, missing, None)
+    with pytest.raises(RuntimeError, match="credentials"):
+        create_app()
+
+
+def test_calendar_rejects_raw_ip_callback(production_settings, monkeypatch):
+    monkeypatch.setattr(settings, "production_user_calendar_oauth", True)
+    monkeypatch.setattr(settings, "google_client_id", "client")
+    monkeypatch.setattr(settings, "google_client_secret", "secret")
+    monkeypatch.setattr(settings, "google_calendar_redirect_uri", "https://129.80.227.209/v1/auth/calendar/callback")
+    with pytest.raises(RuntimeError, match="hostname"):
+        create_app()
+
+
+def test_production_calendar_connection_is_user_and_session_bound(production_settings, monkeypatch):
+    from app.integrations import google_calendar_oauth
+
+    for key, value in {
+        "production_auth_origin": "https://syncflow.duckdns.org",
+        "slack_redirect_uri": "https://syncflow.duckdns.org/v1/auth/slack/callback",
+        "production_user_calendar_oauth": True, "google_client_id": "client",
+        "google_client_secret": "secret",
+        "google_calendar_redirect_uri": "https://syncflow.duckdns.org/v1/auth/calendar/callback",
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+    claims = {"sub": "google-user", "email": "alice@example.com", "email_verified": True}
+    exchange = Mock(return_value={
+        "refresh_token": "private-refresh", "id_token": "signed-id-token",
+        "scope": "openid email " + google_calendar_oauth.CALENDAR_SCOPE,
+    })
+    monkeypatch.setattr(google_calendar_oauth.OAuth2Session, "fetch_token", exchange)
+    monkeypatch.setattr(google_calendar_oauth.id_token, "verify_oauth2_token", lambda *args: claims)
+    app = create_app()
+    token, alice = app.state.local_slack_store.create_session("T123", "alice")
+    other_token, _ = app.state.local_slack_store.create_session("T123", "bob")
+    second_token, _ = app.state.local_slack_store.create_session("T123", "alice")
+    with TestClient(app, base_url="https://syncflow.duckdns.org") as client:
+        assert client.get("/v1/connections/calendar").status_code == 401
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.post("/v1/connections/calendar/start").status_code == 403
+        start = client.post("/v1/connections/calendar/start", headers={"X-CSRF-Token": alice.csrf_token})
+        assert start.status_code == 200
+        params = parse_qs(urlsplit(start.json()["authorization_url"]).query)
+        assert params["redirect_uri"] == ["https://syncflow.duckdns.org/v1/auth/calendar/callback"]
+        assert params["code_challenge_method"] == ["S256"]
+        claims["nonce"] = params["nonce"][0]
+        callback = {"state": params["state"][0], "code": "code"}
+        for wrong_token in (other_token, second_token):
+            client.cookies.set(SESSION_COOKIE, wrong_token)
+            assert client.get("/v1/auth/calendar/callback", params=callback).status_code == 400
+        exchange.assert_not_called()
+        client.cookies.set(SESSION_COOKIE, token)
+        response = client.get("/v1/auth/calendar/callback", params=callback, follow_redirects=False)
+        assert response.status_code == 303
+        assert client.get("/v1/auth/calendar/callback", params=callback).status_code == 400
+        stored = app.state.user_connection_store.get_connection(alice.user_id, "calendar")
+        assert stored is not None
+        assert "private-refresh" not in stored.refresh_token_encrypted
+        assert TokenCipher().decrypt(stored.refresh_token_encrypted, alice.user_id) == "private-refresh"
+        client.cookies.set(SESSION_COOKIE, other_token)
+        assert client.get("/v1/connections/calendar").json() == {"status": "not_connected"}
+    with TestClient(create_app(), base_url="https://syncflow.duckdns.org") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.get("/v1/connections/calendar").json() == {
+            "status": "connected", "account_name": "alice@example.com",
+        }
 
 
 def test_production_dropbox_connection_is_user_and_session_bound(production_settings, monkeypatch):

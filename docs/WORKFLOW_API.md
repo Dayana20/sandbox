@@ -15,8 +15,8 @@ connection, not the service's shared account. The selected ID becomes part of
 the stored inputs and idempotency comparison. `/v1/trello-picker` lets a signed-in
 user select a list and run the review-readiness scenario; its
 `/v1/connections/trello/lists` endpoint returns the user's open lists.
-Dropbox and Trello have opt-in production connection routes, but disconnect and
-production Calendar connection management are not available yet.
+Dropbox, Trello, and Calendar have opt-in production connection routes, but
+disconnect and provider-side revocation are not available yet.
 
 Capabilities and gaps of the three verticals behind these steps: [CONTRACT_INVENTORY.md](CONTRACT_INVENTORY.md).
 
@@ -92,8 +92,8 @@ curl -X POST http://127.0.0.1:8000/v1/workflows -H "Authorization: Bearer dev:al
 
 - Production session workflows use the user's stored Dropbox, Calendar, and
   Trello connections. Trello currently supports workflow reads of the
-  explicitly selected list; production Calendar connection and disconnect are
-  not yet available. In local Trello OAuth mode, review-readiness requests selecting a
+  explicitly selected list; disconnect is not yet available. In local Trello
+  OAuth mode, review-readiness requests selecting a
   list use the user's Trello and Dropbox connections; Calendar and other local
   workflow paths can still use configured service providers.
 - Reads run inside the request. Fine for the bounded reads above; a long workflow would need a worker.
