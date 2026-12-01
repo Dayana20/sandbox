@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -372,3 +373,12 @@ def test_both_images_have_the_files_they_need_in_their_build_context():
         assert any(line in (f"!{source}", f"!{source}/", f"!{top}/**") for line in release_context), source
     tools = (ROOT / "infra" / "db" / "Dockerfile.tools.dockerignore").read_text(encoding="utf-8")
     assert "!infra/db/tools/**" in tools
+
+
+@pytest.mark.parametrize("script", ["scripts/release_data.sh", "tests/stack/host/run.sh", "scripts/db/migrate.sh"])
+def test_scripts_run_by_name_are_stored_executable(script: str):
+    # A Windows checkout does not show the mode; the VM's checkout needs it.
+    listed = subprocess.run(["git", "ls-files", "-s", "--", script], cwd=ROOT, capture_output=True, text=True)
+    if listed.returncode != 0 or not listed.stdout:
+        pytest.skip("not a Git checkout")
+    assert listed.stdout.startswith("100755 "), listed.stdout.split()[0]
