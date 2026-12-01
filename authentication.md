@@ -1,8 +1,9 @@
 # Local authentication testing
 
-The provider connections remain local-only prototypes. By default, Slack sessions, provider
-connections, and pending authorizations are stored in memory and disappear
-when the server restarts. An opt-in database-backed mode is described below.
+Provider OAuth has a local prototype and separately gated production Dropbox
+and Trello routes. By default, local Slack sessions, provider connections, and
+pending authorizations are stored in memory and disappear when the server
+restarts. An opt-in database-backed local mode is described below.
 Connecting a provider locally does not make legacy Dropbox or calendar
 operations use that user's credentials. With local Trello OAuth enabled,
 review-readiness requests that select a list use that user's Trello and Dropbox
@@ -37,9 +38,8 @@ encrypted rather than only hashed. OAuth transactions use one-time
 consumption timestamps; sessions use revocation timestamps instead of
 database deletes.
 
-The database-backed provider connection mode is still local-only, needs review
-with the database owner, and does not provide user-scoped provider operations.
-In session mode, `/v1/whoami` and `/v1` workflow and
+The database-backed provider connection mode needs review with the database
+owner. In session mode, `/v1/whoami` and `/v1` workflow and
 proposal endpoints also accept the Slack session cookie. Their state-changing
 requests require the `X-CSRF-Token` returned by `/v1/me`. Development bearer
 tokens remain available only in explicitly configured dev mode, which is
@@ -51,13 +51,16 @@ Production Slack sign-in is separately gated by `PRODUCTION_SLACK_SIGN_IN=1`.
 It requires `ENV=production`, `AUTH_MODE=session`, PostgreSQL `DATABASE_URL`,
 valid `TOKEN_ENCRYPTION_KEY`, Slack credentials, a session secret of at least
 32 characters, and a nonempty `SLACK_ALLOWED_WORKSPACE_IDS`. Set
-`SLACK_REDIRECT_URI=https://129.80.227.209/v1/auth/slack/callback` and register
-that exact URL in the Slack app's **OAuth & Permissions** settings. Keep all
-secrets in deployment-managed configuration, not version control.
+`PRODUCTION_AUTH_ORIGIN` to the exact HTTPS origin (without a path) and set
+`SLACK_REDIRECT_URI` to that origin followed by `/v1/auth/slack/callback`.
+Register the exact callback in the Slack app's **OAuth & Permissions** settings.
+The existing IP origin remains the default; replace it with the team's domain
+once DNS and TLS are configured. Keep secrets in deployment-managed
+configuration, not version control.
 
 `LOCAL_SLACK_SIGN_IN`, `LOCAL_AUTH_DATABASE`, and all local provider OAuth
 flags must remain disabled. The production flag uses the database-backed
-Slack session store; it does not enable provider connection routes. Existing
+Slack session store; it does not by itself enable provider connection routes. Existing
 legacy provider routes continue using their configured service accounts.
 Production `/v1` workflows resolve Dropbox credentials from the signed-in
 user's stored connection, without falling back to the shared Dropbox account.
@@ -68,8 +71,15 @@ with the workflow. Trello checks that user's access to the selected list.
 The `/v1/trello-picker` page offers a list selector and runs the read-only
 review-readiness workflow. Its `/v1/connections/trello/lists` endpoint discovers
 open lists using the signed-in user's credentials.
-Production connection routes and disconnect flows
-are not implemented yet, so this is not a complete user-facing provider flow.
+Production Dropbox and Trello OAuth routes are separately gated by
+`PRODUCTION_USER_DROPBOX_OAUTH` and `PRODUCTION_USER_TRELLO_OAUTH` (both default
+to `0`). If enabled, set their app credentials and register their exact
+`DROPBOX_USER_REDIRECT_URI` and `TRELLO_USER_REDIRECT_URI` callbacks on the same
+HTTPS origin as Slack. The routes check session, CSRF, user and transaction
+binding and store encrypted credentials in the database. Restart the app after
+changing configuration. Google Calendar production connection, disconnect,
+provider-side revocation, and the agent's real-session flow are not implemented;
+**do not treat this as a complete production-ready user flow**.
 
 The current production origin is a raw IP address. Google prohibits raw
 non-localhost IP addresses in production OAuth redirect hosts, so Google Calendar
@@ -87,14 +97,16 @@ actual Docker networking setup.
 The existing gateway configuration remains unchanged. The optional
 [`slack-auth-map.conf`](infra/nginx/slack-auth-map.conf) is a replacement for
 its existing `map` block, **not an additional map**. It bypasses Basic auth
-only for Slack login, session identity/logout, and the specified `/v1`
-workflow and proposal methods; the API must enforce session and CSRF checks
+only for Slack login, session identity/logout, Dropbox and Trello connection
+routes, the list picker, and the specified `/v1` workflow and proposal methods;
+the API must enforce session and CSRF checks
 on those paths. All other paths retain the gateway login. The deployment owner
 should review and test the combined Nginx configuration before installing
 it, and enable it only after confirming the upstream is in production session
 mode. Do not expose those routes to an API running development authentication.
 
-Before any rollout, confirm Slack accepts the IP-based callback and verify
+Before any rollout, register callbacks on the chosen origin, confirm the
+providers accept them, and verify
 real Slack sign-in, allowed and rejected workspaces, HTTPS proxy handling,
 secure cookies, CSRF, logout, session expiry, and restart persistence with
 the deployment PostgreSQL version. Roll back the gateway map and disable the

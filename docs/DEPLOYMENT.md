@@ -45,7 +45,10 @@ Consumer ──HTTPS :443──> OCI network rules ──> VM firewall ──> N
 | Deploy pipeline | GitHub Actions | `.github/workflows/deploy-oci.yml` |
 | Test pipeline | GitHub Actions | `.github/workflows/ci.yml` (tests, lint, types, Docker build, shared conformance suite) |
 
-The API has no caller authentication of its own. The login lives in Nginx and is a stopgap ([Limits](#limits-of-this-setup)); use test accounts only.
+The default deployment relies on Nginx Basic authentication. A separate,
+opt-in Slack session configuration exists for selected `/v1` routes; it is not
+a complete production flow. See [authentication.md](../authentication.md).
+Legacy provider routes remain behind the Nginx login; use test accounts only.
 
 ## Public and protected endpoints
 

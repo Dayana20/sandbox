@@ -3,6 +3,7 @@ import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -33,6 +34,8 @@ def production_settings(monkeypatch, tmp_path):
         "local_auth_database": False, "local_dropbox_oauth": False,
         "local_user_dropbox_oauth": False, "local_user_calendar_oauth": False,
         "local_user_trello_oauth": False, "production_slack_sign_in": True,
+        "production_auth_origin": "https://129.80.227.209",
+        "production_user_dropbox_oauth": False, "production_user_trello_oauth": False,
         "database_url": "postgresql+psycopg://user:password@db/test",
         "token_encryption_key": Fernet.generate_key().decode(),
         "slack_client_id": "client", "slack_client_secret": "secret",
@@ -132,6 +135,188 @@ def test_production_auth_requires_configured_https_origin(production_settings, b
 def test_untrusted_forwarded_proto_cannot_enable_http(production_settings):
     with TestClient(create_app(), base_url="http://129.80.227.209") as client:
         assert client.get("/v1/me", headers={"X-Forwarded-Proto": "https"}).status_code == 403
+
+
+@pytest.mark.parametrize("origin", [
+    "http://example.com", "https://localhost", "https://127.0.0.1",
+    "https://10.0.0.1", "https://example.com:8443", "https://example.com/path",
+    "https://example.com?x=1", "https://user@example.com", "https://bad_host.example",
+])
+def test_invalid_production_origin_is_rejected(production_settings, monkeypatch, origin):
+    monkeypatch.setattr(settings, "production_auth_origin", origin)
+    with pytest.raises(RuntimeError):
+        create_app()
+
+
+def test_custom_production_hostname_is_used_for_sessions(production_settings, monkeypatch):
+    monkeypatch.setattr(settings, "production_auth_origin", "https://service.example.com")
+    monkeypatch.setattr(settings, "slack_redirect_uri", "https://service.example.com/v1/auth/slack/callback")
+    app = create_app()
+    token, session = app.state.local_slack_store.create_session("T123", "alice")
+    with TestClient(app, base_url="https://service.example.com") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.get("/v1/me").json()["id"] == session.user_id
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.get("/v1/me").status_code == 403
+
+
+def test_provider_callbacks_accept_the_configured_hostname(production_settings, monkeypatch):
+    for key, value in {
+        "production_auth_origin": "https://service.example.com",
+        "slack_redirect_uri": "https://service.example.com/v1/auth/slack/callback",
+        "production_user_dropbox_oauth": True,
+        "dropbox_app_key": "key",
+        "dropbox_user_redirect_uri": "https://service.example.com/v1/auth/dropbox/callback",
+        "production_user_trello_oauth": True,
+        "trello_api_key": "key",
+        "trello_app_secret": "secret",
+        "trello_user_redirect_uri": "https://service.example.com/v1/auth/trello/callback",
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+    app = create_app()
+    with TestClient(app, base_url="https://service.example.com") as client:
+        assert client.get("/v1/connections/dropbox").status_code == 401
+        assert client.get("/v1/connections/trello").status_code == 401
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.get("/v1/connections/dropbox").status_code == 403
+        assert client.get("/v1/connections/trello").status_code == 403
+
+
+@pytest.mark.parametrize("provider", ["dropbox", "trello"])
+def test_production_provider_flag_requires_matching_callback(production_settings, monkeypatch, provider):
+    monkeypatch.setattr(settings, f"production_user_{provider}_oauth", True)
+    monkeypatch.setattr(settings, "dropbox_app_key", "key")
+    monkeypatch.setattr(settings, "trello_api_key", "key")
+    monkeypatch.setattr(settings, "trello_app_secret", "secret")
+    setting = "dropbox_user_redirect_uri" if provider == "dropbox" else "trello_user_redirect_uri"
+    monkeypatch.setattr(settings, setting, f"https://other.example/v1/auth/{provider}/callback")
+    with pytest.raises(RuntimeError):
+        create_app()
+
+
+@pytest.mark.parametrize("provider", ["dropbox", "trello"])
+def test_production_provider_oauth_is_disabled_by_default(production_settings, provider):
+    with TestClient(create_app(), base_url="https://129.80.227.209") as client:
+        assert client.get(f"/v1/connections/{provider}").status_code == 404
+        assert client.post(f"/v1/connections/{provider}/start").status_code == 404
+        assert client.get(f"/v1/auth/{provider}/callback").status_code == 404
+
+
+@pytest.mark.parametrize("provider", ["dropbox", "trello"])
+def test_production_provider_oauth_cannot_run_without_production_sessions(
+    production_settings, monkeypatch, provider
+):
+    monkeypatch.setattr(settings, "production_slack_sign_in", False)
+    monkeypatch.setattr(settings, f"production_user_{provider}_oauth", True)
+    with pytest.raises(RuntimeError, match="requires production Slack"):
+        create_app()
+
+
+@pytest.mark.parametrize("provider", ["dropbox", "trello"])
+@pytest.mark.parametrize("callback", [
+    "http://service.example.com/v1/auth/{provider}/callback",
+    "https://service.example.com:8443/v1/auth/{provider}/callback",
+    "https://service.example.com/v1/auth/{provider}/callback?x=1",
+    "https://service.example.com/v1/auth/{provider}/callback#x",
+    "https://evil@service.example.com/v1/auth/{provider}/callback",
+    "https://service.example.com/v1/auth/{provider}/other",
+])
+def test_production_provider_callbacks_reject_unsafe_urls(
+    production_settings, monkeypatch, provider, callback
+):
+    monkeypatch.setattr(settings, "production_auth_origin", "https://service.example.com")
+    monkeypatch.setattr(settings, "slack_redirect_uri", "https://service.example.com/v1/auth/slack/callback")
+    monkeypatch.setattr(settings, f"production_user_{provider}_oauth", True)
+    monkeypatch.setattr(settings, "dropbox_app_key", "key")
+    monkeypatch.setattr(settings, "trello_api_key", "key")
+    monkeypatch.setattr(settings, "trello_app_secret", "secret")
+    setting = "dropbox_user_redirect_uri" if provider == "dropbox" else "trello_user_redirect_uri"
+    monkeypatch.setattr(settings, setting, callback.format(provider=provider))
+    with pytest.raises(RuntimeError, match="callback"):
+        create_app()
+
+
+def test_production_dropbox_connection_is_user_and_session_bound(production_settings, monkeypatch):
+    from app.providers.dropbox import user_oauth
+    from app.providers.dropbox.local_oauth import SCOPES
+
+    monkeypatch.setattr(settings, "production_user_dropbox_oauth", True)
+    monkeypatch.setattr(settings, "dropbox_app_key", "key")
+    monkeypatch.setattr(settings, "dropbox_user_redirect_uri",
+                        "https://129.80.227.209/v1/auth/dropbox/callback")
+    monkeypatch.setattr(user_oauth.OAuth2Session, "fetch_token", Mock(return_value={
+        "refresh_token": "private-token", "account_id": "account", "scope": " ".join(SCOPES),
+    }))
+    dbx = Mock()
+    dbx.users_get_current_account.return_value = SimpleNamespace(
+        account_id="account", name=SimpleNamespace(display_name="Dropbox User"),
+    )
+    monkeypatch.setattr(user_oauth.dropbox, "Dropbox", Mock(return_value=dbx))
+    app = create_app()
+    token, alice = app.state.local_slack_store.create_session("T123", "alice")
+    bob_token, _ = app.state.local_slack_store.create_session("T123", "bob")
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.get("/v1/connections/dropbox").status_code == 401
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.post("/v1/connections/dropbox/start").status_code == 403
+        start = client.post("/v1/connections/dropbox/start", headers={"X-CSRF-Token": alice.csrf_token})
+        assert start.status_code == 200
+        state = parse_qs(urlsplit(start.json()["authorization_url"]).query)["state"][0]
+        client.cookies.set(SESSION_COOKIE, bob_token)
+        assert client.get("/v1/auth/dropbox/callback", params={"state": state, "code": "code"}).status_code == 400
+        client.cookies.set(SESSION_COOKIE, token)
+        response = client.get("/v1/auth/dropbox/callback", params={"state": state, "code": "code"})
+        assert response.status_code == 200
+        assert response.json() == {"status": "connected", "account_name": "Dropbox User"}
+        assert client.get("/v1/auth/dropbox/callback", params={"state": state, "code": "code"}).status_code == 400
+        assert "private-token" not in response.text
+        client.cookies.set(SESSION_COOKIE, bob_token)
+        assert client.get("/v1/connections/dropbox").json()["status"] == "not_connected"
+    with TestClient(create_app(), base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.get("/v1/connections/dropbox").json()["status"] == "connected"
+
+
+def test_production_trello_connection_is_user_and_session_bound(production_settings, monkeypatch):
+    from app.integrations import trello_oauth
+
+    monkeypatch.setattr(settings, "production_user_trello_oauth", True)
+    monkeypatch.setattr(settings, "trello_api_key", "key")
+    monkeypatch.setattr(settings, "trello_app_secret", "secret")
+    monkeypatch.setattr(settings, "trello_user_redirect_uri",
+                        "https://129.80.227.209/v1/auth/trello/callback")
+    monkeypatch.setattr(trello_oauth.OAuth1Session, "fetch_request_token", Mock(return_value={
+        "oauth_token": "temporary", "oauth_token_secret": "temporary-secret", "oauth_callback_confirmed": "true",
+    }))
+    monkeypatch.setattr(trello_oauth.OAuth1Session, "fetch_access_token", Mock(return_value={
+        "oauth_token": "private-token", "oauth_token_secret": "private-secret",
+    }))
+    upstream = requests.Response()
+    upstream.status_code = 200
+    upstream._content = json.dumps({"id": "account", "fullName": "Trello User"}).encode()
+    monkeypatch.setattr(trello_oauth.OAuth1Session, "get", Mock(return_value=upstream))
+    app = create_app()
+    token, alice = app.state.local_slack_store.create_session("T123", "alice")
+    bob_token, _ = app.state.local_slack_store.create_session("T123", "bob")
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.get("/v1/connections/trello").status_code == 401
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.post("/v1/connections/trello/start").status_code == 403
+        start = client.post("/v1/connections/trello/start", headers={"X-CSRF-Token": alice.csrf_token})
+        assert start.status_code == 200
+        params = {"oauth_token": "temporary", "oauth_verifier": "verifier"}
+        client.cookies.set(SESSION_COOKIE, bob_token)
+        assert client.get("/v1/auth/trello/callback", params=params).status_code == 400
+        client.cookies.set(SESSION_COOKIE, token)
+        response = client.get("/v1/auth/trello/callback", params=params)
+        assert response.json() == {"status": "connected", "account_name": "Trello User"}
+        assert "private-token" not in response.text
+        assert client.get("/v1/auth/trello/callback", params=params).status_code == 400
+        client.cookies.set(SESSION_COOKIE, bob_token)
+        assert client.get("/v1/connections/trello").json()["status"] == "not_connected"
+    with TestClient(create_app(), base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.get("/v1/connections/trello").json()["status"] == "connected"
 
 
 def test_production_rejects_unlisted_workspace(production_settings, monkeypatch):
