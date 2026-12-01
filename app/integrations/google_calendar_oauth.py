@@ -16,7 +16,7 @@ from google.oauth2 import id_token
 
 from app.auth.connection_store import ConnectionStore, OAuthTransaction, ProviderConnection
 from app.auth.crypto import CryptoError, TokenCipher, hash_state
-from app.auth.provider_oauth import require_csrf, session_hash
+from app.auth.provider_oauth import require_csrf, save_provider_connection, session_hash
 from app.auth.slack import current_session
 
 PROVIDER = "calendar"
@@ -125,7 +125,7 @@ def finish_calendar_connection(request: Request) -> Response:
         raise HTTPException(503, "Calendar credentials could not be encrypted.") from None
     if current_session(request) != session:
         raise HTTPException(401, "Sign in required.")
-    store.save_connection(ProviderConnection(
+    save_provider_connection(request, ProviderConnection(
         user_id=session.user_id, provider=PROVIDER, account_id=account_id,
         account_name=email, scopes=tuple(scope.split()),
         refresh_token_encrypted=encrypted_refresh, status="connected",
