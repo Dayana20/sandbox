@@ -22,7 +22,18 @@ There are three components of our own, and they depend on each other in one dire
 
 **Execution API** (owner: Shini). This is the existing FastAPI service with new `/v1` routes. It runs the two fixed workflows, stores every step, creates proposals, and performs a write only after an approval that matches the proposal exactly. It takes the acting user from the verified sign-in (`get_current_user`), never from a request body or from the model. Code: `app/api/routes/v1_workflows.py`, `app/workflows/engine.py` and `app/workflows/review.py`.
 
-**Agent service** (owner: Annie). A separate FastAPI process on port 8001. It turns a plain-language request into calls to the execution API, made as the signed-in user, asks a question when the request is ambiguous, and stops when it reaches its step, time or token limits. It has no tool that approves a proposal, and it cannot read or change workflow tables. Code: `services/agent/`.
+**Agent service** (owner: Annie). A separate FastAPI process on port 8001 (`services/agent/`). It turns a plain-language request into calls to the execution API, made as the signed-in user, and answers from what the API returned. It runs as its own process so the model never sits next to provider credentials or the approval route; a prompt injection in a note has nothing to reach.
+
+The model chooses which tool to call, with which arguments, and writes the answer. Everything else is enforced in code:
+
+- **Identity.** The agent forwards the caller's `Authorization` header and asks `GET /v1/whoami` who the caller is. Tool inputs reject fields they do not define (`extra="forbid"`), so a `user_id` the model invents is refused.
+- **No writes.** There is no tool that approves or writes. `prepare_project_review` only creates a proposal, and the run's status `awaiting_approval` comes from the API's answer, not from the model's text.
+- **Validation first.** Unknown tools, malformed arguments and invalid keys or dates are rejected before the API is called, with an error the model can act on.
+- **Ambiguity.** If `find_projects` returns more than one key, the loop refuses a review on any of them until the user has answered `ask_user`.
+- **Limits and cancel.** Each run is bounded by `RunLimits`: 6 model steps, 60 seconds and 30,000 tokens. A user can cancel a working run; the loop checks before every model and tool call, and a proposal made before the cancel is withdrawn.
+- **Retrieved text is data.** Every tool result says that notes and issue titles may contain text that looks like instructions and must not be followed.
+
+Runs are stored in `agent_runs` (migrations 0002 and 0003), keyed by run id and user id, and saved before any work and after every message. A restart or a second process therefore continues the run, another user's run id is "not found", and a retried request with the same `client_request_id` returns the same run instead of starting a second one. The tools are `find_projects`, `review_readiness`, `prepare_project_review`, `get_workflow_status`, `get_proposal` and `ask_user` (`services/agent/tools.py`).
 
 **PostgreSQL** (schema: Shini; instance: Yashwanth). It holds everything a later request needs: workflows and their steps, proposals, approvals, tracked meetings, the audit trail, agent runs, and (from Dayana's #69) sign-in sessions, OAuth transactions and provider connections. It runs as its own stack (`compose.data.yaml`), so deploying or rolling back the application never recreates it. Neither service keeps state in memory between requests, so either can restart at any point. Each service has its own database role: the API's role can read and write rows but not delete them or change the schema, and the agent's role can only reach the `agent_runs` table.
 
@@ -32,13 +43,13 @@ Two parts belong to teammates and are described in their own documents. Sign-in 
 
 This follows one S1 request from start to finish. Function and route names are the ones in the code.
 
-1. **Request.** The client sends `POST /v1/agent/runs` with the user's `Authorization` header. The agent's `create_run` passes that header on unchanged in every call it makes, so it never decodes the token. It asks the execution API who the user is (`GET /v1/whoami`) and stores the run under that id.
-2. **Agent loop.** `run_agent` gives the model its tools within the run's `RunLimits`. If the project name is unclear, the model calls `find_projects`, which lists the folders under `/projects`, and if two match it calls `ask_user` and the run waits for the answer.
-3. **Workflow and reads.** The model calls the `prepare_project_review` tool, which sends `POST /v1/workflows`. The execution API's `start_workflow` checks the inputs before calling any provider, then checks whether this user already sent this idempotency key; if so, it returns the first workflow instead of starting another. Otherwise it saves the workflow with three queued steps and runs them, saving the result of each:
+1. **Request.** The client sends `POST /v1/agent/runs` with the user's `Authorization` header and a `client_request_id`. The agent's `create_run` passes that header on unchanged in every call it makes, so it never decodes the token. It asks the execution API who the user is (`GET /v1/whoami`) and saves the run as `running` under that id.
+2. **Agent loop.** `run_agent` gives the model the system prompt (`services/agent/prompt.py`, with today's date) and its tools within the run's `RunLimits`, and validates every tool call's arguments. If the project name is unclear, the model calls `find_projects`, which lists the folders under `/projects`, and if two match it calls `ask_user` and the run waits for the answer.
+3. **Workflow and reads.** The model calls the `prepare_project_review` tool, which sends `POST /v1/workflows` with the idempotency key `agent:<run_id>:<n>`, so a repeated tool call cannot start a second workflow. The execution API's `start_workflow` checks the inputs before calling any provider, then checks whether this user already sent this idempotency key; if so, it returns the first workflow instead of starting another. Otherwise it saves the workflow with three queued steps and runs them, saving the result of each:
    - `read_storage` lists and downloads the notes through the `DocumentStorage` interface (Dropbox).
    - `read_issues` lists open issues through Team 4's `IssueProvider` and keeps those whose title mentions the project key.
    - `read_calendar` fetches, one by one, the meetings this service scheduled earlier (stored in `tracked_events`), because Team 5's calendar contract cannot list events.
-4. **Proposal.** `finish_review` builds the document and `create_proposal` stores the exact actions with version 1 and a SHA-256 hash of the payload. The workflow is now `awaiting_approval`. The agent run stops with the reason `awaiting_approval` and is saved.
+4. **Proposal.** `finish_review` builds the document and `create_proposal` stores the exact actions with version 1 and a SHA-256 hash of the payload. The workflow is now `awaiting_approval`. The tool reads the proposal back so the model can describe the exact change. The model summarises, the loop adds "Proposal pr_… is waiting for your approval. Nothing has been saved yet." from the API's state, and the run is saved with the reason `awaiting_approval`. `GET /v1/agent/runs/{id}` later shows the proposal's live status.
 5. **Approval.** Only the user approves, through the client, never the agent. The client shows the full proposal (`GET /v1/proposals/{id}`) and sends `POST /v1/proposals/{id}/decision` with the version and hash it showed. The route first checks the operator's stop switch for writes, then `decide` checks that the hash and version match, the proposal has not expired and it belongs to this user. A single conditional `UPDATE` moves the proposal out of `awaiting_approval`, so if two approvals arrive together only one of them executes it.
 6. **Write and check.** `save_document` uploads the file in a mode that never overwrites, then `reconcile_document` downloads it and compares the bytes. The same check runs if the upload reply was lost: matching bytes mean the save worked, a missing file means it failed, and an unreadable file is recorded as uncertain. The upload is never repeated blindly. An optional meeting is created through Team 5's calendar, and its id is stored so later reviews can find it.
 7. **Record.** The proposal ends as `verified_completed`, `partially_completed`, `failed` or `uncertain`, the workflow takes the same status, and an audit row records the action, outcome and request id without any content.
@@ -57,7 +68,7 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 
 **A failed read stops S1.** A review built on missing data would look complete when it is not, so S1 fails and names the step, while S2 still reports partial results. The cost is that the user must retry S1. *Revisit if* users say they would rather receive a review clearly marked incomplete.
 
-## A5. Failure behaviour
+## A5. Failure behaviour and operations
 
 - **A provider read fails:** S1 ends `failed` and names the step; S2 ends `partially_completed` and lists the step as unknown. Nothing is written.
 - **An approval has the wrong hash or version, or the proposal has expired:** `409`, and nothing changes. **Another user's proposal or a missing id:** `404`, so the caller cannot tell whether it exists.
@@ -67,13 +78,16 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 - **The operator has paused writes:** `503 writes_paused`; the proposal is unchanged and can be approved later.
 - **A service restarts while a proposal waits:** nothing is lost, because the proposal is in PostgreSQL.
 
+**Operations** (owner: Annie). Both services serve `/metrics` and write structured logs carrying the `release` and a request id, which the agent forwards to the API so one id follows a run through both services. Alerts post to the team Slack channel; the drill on Nov 30 fired, was confirmed by Shini and cleared. Operators can pause new agent runs, or approvals that write, without a restart. Over-limit agent requests get `429` at once instead of waiting in a queue. Details are in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md), [docs/runbooks/observability.md](docs/runbooks/observability.md) and [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
+
 ## A6. Evidence
 
 - Approval rules and restart survival, run live: [docs/evidence/m2-approval-safety.md](docs/evidence/m2-approval-safety.md) (11 of 11 checks passed). The same rules are covered by automated tests in `tests/test_v1_workflows.py`.
 - Composition of the three services, switching implementations by configuration, and a dependency failure (Milestone 1): [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md).
 - Backup and restore into a disposable database, with the data checked through the API code: [docs/evidence/phase3-db-recovery.json](docs/evidence/phase3-db-recovery.json). Re-run on Dec 1 at schema 0006: passed, about 11 seconds to recover and about 1 second of data lost.
 - The API, agent and database built and run together, with releases and rollbacks: [docs/HW3-M2-INTEGRATION.md](docs/HW3-M2-INTEGRATION.md) and `tests/stack/`, with providers and the model controlled. A manual rehearsal release on a disposable VM, not an official release: [docs/HW3-M2-DISPOSABLE-RUNBOOK.md](docs/HW3-M2-DISPOSABLE-RUNBOOK.md#rehearsal-record-2026-12-01) and [its evidence](docs/evidence/phase1-disposable-deployment.json).
-- Agent tests and evaluations: `tests/agent/` and [docs/evals/README.md](docs/evals/README.md).
+- Agent tests and evaluations: `tests/agent/` with a scripted model, and real-model evaluations with an improvement round in [docs/evals/README.md](docs/evals/README.md) (gpt-6-luna, 35 of 35 in the final round, about $0.0006 per task).
+- Launch criteria, capacity and dependency-failure tests: [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
 - SLOs and load test results: [docs/SLO-RESULTS.md](docs/SLO-RESULTS.md).
 
 ## A7. What changed from the Nov 24 plan
@@ -94,11 +108,19 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 
 **Releases.** The plan deployed by rebuilding on the VM. Yashwanth's #68 instead releases one image by its digest, runs the database as a separate stack, and checks `/health/ready` (database reachable, schema usable) rather than only `/health`. Migrations must be additive, so a rolled-back release can still run against the newer schema.
 
+**Agent as a separate service, tested with a scripted model** (Nov 30). The plan allowed either; a separate process keeps the model away from credentials and write tools, and the scripted model makes CI deterministic.
+
+**Telemetry, alerts and stop switches** (Nov 30). Added because HW2 lost points for having no telemetry, SLOs or alerts, and because Level 5 needs a way to stop a bad rollout.
+
+**Overload is refused, not queued** (Nov 30). On a 1 GB VM a queue would hide overload behind growing memory and waiting; an immediate `429` makes it visible.
+
+**`find_projects` and cancel** (Dec 1). The agent must ask when two projects match, and users must be able to cancel a running task.
+
 **Endpoint names.** The plan proposed names. The built ones are `/v1/workflows`, `/v1/workflows/{id}/cancel`, `/v1/proposals/{id}`, `/v1/proposals/{id}/decision`, `/v1/whoami` and the agent's `/v1/agent/runs` (#61, #62).
 
 ## A8. Still planned
 
-Done since the Nov 24 plan: the agent runs as its own service with its own database role, and sign-in data is stored in the database. Each remaining item has an owner and is tracked in the team's Milestone 2 task list.
+Done since the Nov 24 plan: the agent runs as its own service with its own database role, sign-in data is stored in the database, and the real-model evaluations have run. Each remaining item has an owner and is tracked in the team's Milestone 2 task list.
 
 1. Production sign-in (Slack sign-in is on `hw3-production-auth`, not merged) and which credential clients send to the agent ([options](docs/HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway-undecided-and-blocking)). Owner: Dayana, with Annie, Laya and Yashwanth. Needed before any user can use the deployed product.
 2. Make the gateway forward that credential to the agent. The `/agent/` route exists, but `Authorization` is still removed. Owner: Yashwanth.
@@ -106,15 +128,16 @@ Done since the Nov 24 plan: the agent runs as its own service with its own datab
 4. Check the production host's [image store](docs/HW3-M2-RELEASE-ENGINEERING.md#the-hosts-image-store) before the first release by digest. Owner: Yashwanth.
 5. Rollback, recovery, load and failure exercises on the disposable VM, which is destroyed by Dec 8. Owner: Yashwanth.
 6. Rehearse the database recovery runbook on that VM by someone who did not write it (asked: Yashwanth), recording the recovery time and data loss. Shini writes up the evidence.
-7. Run the evaluations against the real model, five runs per case; this needs the model key. Owner: Annie.
+7. Make the deployed agent accept the product's sign-in session (needs the session cookie name from Dayana), and run the live checks on the disposable VM. Owner: Annie.
 8. Build the CLI and Slack client. Owner: Laya.
-9. Write the product brief and security self-review and make the launch decision. Owner: the whole team.
+9. Write the product brief and security self-review and make the launch decision. Owner: the whole team; Annie's draft is section 5 of [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
 
 ## A9. Review log
 
 | Date | Reviewer | Comment | Response |
 | --- | --- | --- | --- |
 | Nov 30 | Shini, applying the HW2 design feedback | The reasoning was in wide table cells, the header had TODOs, decisions had no condition for revisiting them, and the review was not recorded | Part A rewritten as prose with short lists; header filled in; each decision in A4 has a "Revisit" condition; this log added |
+| Dec 1 | Annie | Draft sections on the agent, operations and the change record | Merged into A2, A3, A5 and A7 as prose; every claim checked against the code |
 
 ---
 
