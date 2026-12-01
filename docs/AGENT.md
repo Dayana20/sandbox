@@ -25,6 +25,7 @@ uvicorn app.main:app --port 8000
 export DATABASE_URL=sqlite:///./local.db EXECUTION_API_URL=http://127.0.0.1:8000
 export AGENT_MODEL_PROVIDER=anthropic AGENT_MODEL_NAME=<model id> ANTHROPIC_API_KEY=...
 #   or: AGENT_MODEL_PROVIDER=openai AGENT_MODEL_NAME=<model id> OPENAI_API_KEY=...
+#   for an OpenAI reasoning model such as gpt-6-luna also: AGENT_OPENAI_REASONING_EFFORT=none
 uvicorn services.agent.app:create_app --factory --port 8001
 
 # 3. Ask it something

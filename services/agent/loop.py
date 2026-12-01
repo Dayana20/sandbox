@@ -26,7 +26,7 @@ from services.agent.tools import TOOLS, ToolInput, parse_arguments
 
 logger = logging.getLogger(__name__)
 
-TOOL_VERSION = "2026-12-01.1"
+TOOL_VERSION = "2026-12-01.3"
 
 # Run statuses (contract C2).
 COMPLETED = "completed"
