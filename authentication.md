@@ -35,7 +35,11 @@ database deletes.
 
 The database-backed mode is still local-only, needs review with the database
 owner, and does not provide production authentication or user-scoped
-provider operations.
+provider operations. In session mode, `/v1/whoami` and `/v1` workflow and
+proposal endpoints also accept the Slack session cookie. Their state-changing
+requests require the `X-CSRF-Token` returned by `/v1/me`. Development bearer
+tokens remain available only in explicitly configured dev mode, which is
+forbidden in production.
 
 ## 1. Prepare
 
@@ -47,7 +51,12 @@ python3 -m venv .venv
 ```
 
 In your local `.env`, configure `ENV=development`, `LOCAL_SLACK_SIGN_IN=1`,
-the Slack client ID, client secret, session secret, and callback URL. Set
+the Slack client ID, client secret, session secret, callback URL, and
+`SLACK_ALLOWED_WORKSPACE_IDS` to a comma-separated list of permitted Slack
+workspace IDs (not workspace names). At least one ID is required. After
+verifying Slack's identity response, sign-in rejects workspaces outside the
+list. Each session request also checks the list; restarting with an ID removed
+blocks its existing sessions. Set
 `LOCAL_DROPBOX_OAUTH=0` and configure `TOKEN_ENCRYPTION_KEY` for provider
 connections. Enable only the providers you want to test:
 

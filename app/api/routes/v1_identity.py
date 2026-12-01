@@ -9,11 +9,11 @@
 from fastapi import APIRouter, Depends
 
 from app.api.responses import error_responses
-from app.auth.deps import CurrentUser, get_current_user
+from app.auth.deps import CurrentUser, get_api_user
 
 router = APIRouter(prefix="/v1", tags=["identity"])
 
 
 @router.get("/whoami", responses=error_responses(401))
-def whoami(user: CurrentUser = Depends(get_current_user)) -> dict[str, str]:
+def whoami(user: CurrentUser = Depends(get_api_user)) -> dict[str, str]:
     return {"id": user.id}

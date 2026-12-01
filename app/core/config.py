@@ -47,6 +47,7 @@ class Settings:
     slack_client_secret: str | None = os.getenv("SLACK_CLIENT_SECRET")
     slack_redirect_uri: str | None = os.getenv("SLACK_REDIRECT_URI")
     slack_session_secret: str | None = os.getenv("SLACK_SESSION_SECRET")
+    slack_allowed_workspace_ids: str = os.getenv("SLACK_ALLOWED_WORKSPACE_IDS", "")
 
     # Durable workflow, proposal and approval state (HW3-05). PostgreSQL in
     # deployment (postgresql+psycopg://user:pass@host/db); the SQLite default

@@ -36,7 +36,9 @@ by `/v1/me` must be replaced with a database-backed internal ID.
    requirements. Sign-in scopes and bot scopes use separate OAuth flows.
 2. Install the project requirements. In your local, untracked `.env`, set
    `LOCAL_SLACK_SIGN_IN=1`, `ENV=development`, `SLACK_CLIENT_ID`,
-   `SLACK_CLIENT_SECRET`, and `SLACK_REDIRECT_URI` to that exact URL. Generate
+   `SLACK_CLIENT_SECRET`, and `SLACK_REDIRECT_URI` to that exact URL. Set
+   `SLACK_ALLOWED_WORKSPACE_IDS` to a comma-separated list of allowed Slack
+   workspace IDs; at least one is required. Generate
    a `SLACK_SESSION_SECRET` with
    `python -c "import secrets; print(secrets.token_urlsafe(32))"` and keep it
    secret. Never commit or share the secrets.

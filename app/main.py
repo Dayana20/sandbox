@@ -169,8 +169,12 @@ def create_app() -> FastAPI:
 
     if settings.local_slack_sign_in:
         redirect = urlsplit(settings.slack_redirect_uri or "")
+        workspace_ids = frozenset(
+            item.strip() for item in settings.slack_allowed_workspace_ids.split(",") if item.strip()
+        )
         if (
             settings.env != "development"
+            or not workspace_ids
             or not settings.slack_client_id
             or not settings.slack_client_secret
             or not settings.slack_session_secret
@@ -185,7 +189,8 @@ def create_app() -> FastAPI:
         ):
             raise RuntimeError(
                 "Local Slack sign-in requires development, Slack credentials, "
-                "a session secret of at least 32 characters, and a loopback callback URL."
+                "at least one allowed workspace ID, a session secret of at least "
+                "32 characters, and a loopback callback URL."
             )
 
     if settings.local_user_dropbox_oauth:
@@ -284,6 +289,7 @@ def create_app() -> FastAPI:
     if settings.local_slack_sign_in:
         from app.auth.slack import LocalSlackStore, create_slack_oauth, router as slack_router
 
+        app.state.slack_allowed_workspace_ids = workspace_ids
         assert settings.slack_client_id is not None
         assert settings.slack_client_secret is not None
         assert settings.slack_session_secret is not None

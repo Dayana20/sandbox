@@ -104,7 +104,7 @@ def create_slack_oauth(client_id: str, client_secret: str) -> Any:
 def current_session(request: Request) -> SlackSession:
     store: LocalSlackStore = request.app.state.local_slack_store
     session = store.get_session(request.cookies.get(SESSION_COOKIE))
-    if session is None:
+    if session is None or session.team_id not in request.app.state.slack_allowed_workspace_ids:
         raise Unauthenticated()
     return session
 
@@ -148,6 +148,8 @@ async def finish_slack_sign_in(request: Request) -> Response:
         raise HTTPException(400, "Slack sign-in could not be verified.")
     if subject != user_id:
         raise HTTPException(400, "Slack sign-in could not be verified.")
+    if team_id not in request.app.state.slack_allowed_workspace_ids:
+        raise HTTPException(403, "Slack workspace is not allowed.")
     await run_in_threadpool(store.revoke_session, request.cookies.get(SESSION_COOKIE))
     session_token, _ = await run_in_threadpool(store.create_session, team_id, user_id)
     response = RedirectResponse("/v1/me", status_code=303)

@@ -1,6 +1,12 @@
 # Workflow API and database (HW3-04, HW3-05)
 
-The fixed Project Review workflows (contract C1) and their proposals and approvals (C5). The CLI calls these directly; the agent service calls them for the signed-in user. Every endpoint needs sign-in (`get_current_user`); the acting user never comes from the request body.
+The fixed Project Review workflows (contract C1) and their proposals and approvals (C5). The CLI calls these directly; the agent service calls them for the signed-in user. Every endpoint needs sign-in (`get_api_user`); the acting user never comes from the request body.
+
+With local Slack sign-in enabled, browser requests can use the Slack session
+cookie. Send the `csrf_token` from `/v1/me` as `X-CSRF-Token` on workflow and
+proposal POST requests. Development bearer tokens remain available in
+explicit dev mode, which is forbidden in production. Slack sign-in itself
+is still local-only; see [authentication.md](../authentication.md).
 
 Capabilities and gaps of the three verticals behind these steps: [CONTRACT_INVENTORY.md](CONTRACT_INVENTORY.md).
 

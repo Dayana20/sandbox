@@ -1,7 +1,7 @@
 """
     Fixed workflows (C1) and proposals/approvals (C5) for the Project Review
     Agent. The CLI calls these directly; the agent service calls them on the
-    user's behalf. The acting user always comes from get_current_user, never
+    user's behalf. The acting user always comes from get_api_user, never
     from the request body.
 """
 
@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.responses import error_responses
-from app.auth.deps import CurrentUser, get_current_user
+from app.auth.deps import CurrentUser, get_api_user
 from app.db.models import Proposal, Workflow
 from app.db.session import get_db
 from app.errors import WritesPausedError
@@ -122,7 +122,7 @@ def start_workflow(
     body: WorkflowRequest,
     request: Request,
     response: Response,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
     storage: Callable[[], DocumentStorage] = Depends(storage_factory),
     calendar: Callable[[], CalendarService] = Depends(calendar_factory),
@@ -145,7 +145,7 @@ def start_workflow(
 @router.get("/workflows/{workflow_id}", responses=error_responses(401, 404))
 def get_workflow(
     workflow_id: str,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
 ) -> WorkflowOut:
     return workflow_out(db, engine.get_workflow(db, user.id, workflow_id))
@@ -155,7 +155,7 @@ def get_workflow(
 def cancel_workflow(
     workflow_id: str,
     request: Request,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
 ) -> WorkflowOut:
     '''Cancel a workflow that is waiting for approval. Completed writes are not undone.'''
@@ -165,7 +165,7 @@ def cancel_workflow(
 @router.get("/proposals/{proposal_id}", responses=error_responses(401, 404))
 def get_proposal(
     proposal_id: str,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
 ) -> ProposalOut:
     return proposal_out(engine.get_proposal(db, user.id, proposal_id))
@@ -176,7 +176,7 @@ def decide(
     proposal_id: str,
     body: DecisionRequest,
     request: Request,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
     storage: Callable[[], DocumentStorage] = Depends(storage_factory),
     calendar: Callable[[], CalendarService] = Depends(calendar_factory),
