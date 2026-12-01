@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("AUTH_MODE", "dev")
@@ -33,7 +34,7 @@ from dev.stack import Stack  # noqa: E402
 from services.agent.config import load_settings  # noqa: E402
 from services.agent.model import Model, build_model  # noqa: E402
 
-FAILURES = {
+FAILURES: dict[str, dict[str, Any]] = {
     "issues": {"issue_failures": {"list_issues": ServiceError(
         IssueCode.PROVIDER_ERROR, "Trello is not responding", provider_involved=True)}},
     "calendar": {"calendar_failures": {"create": CalendarError(

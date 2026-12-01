@@ -120,7 +120,7 @@ class _Forward:
         self.client, self.authorization = client, authorization
 
     def request(self, method: str, url: str, timeout: Any = None, headers: dict[str, str] | None = None,
-                **kwargs: Any) -> httpx.Response:
+                **kwargs: Any) -> Any:
         path = url.split(API_HOST, 1)[-1]
         return self.client.request(method, path, headers={**(headers or {}), "Authorization": self.authorization},
                                    **kwargs)
