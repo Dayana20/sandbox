@@ -1,0 +1,85 @@
+{
+  "what": "Manual rehearsal release of the API, agent and PostgreSQL on the disposable OCI VM dsa-m2-lab",
+  "date": "2026-12-01",
+  "not": "Not an official release: nothing was published to GHCR, no workflow ran, and the registry was a temporary one on the VM's loopback",
+  "controlled": "Dropbox credential synthetic and never used by a passing check; calendar and issue providers fake; agent model fake; end-to-end checks used a verification override with development sign-in and in-memory storage",
+  "release": {
+    "git_commit_sha": "cb35988e4aac6bb6d59120b11bbe496a2496e424",
+    "branch": "yashwanth-hw3-m2-release",
+    "ci_on_commit": "Test and Validate: success; Validate Terraform and bootstrap: success",
+    "image_id_config_digest": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d",
+    "registry_manifest_digest": "sha256:042a9453253279b1dc44d670519fe31e576d768a2fed2613e8a15e0752a22b90",
+    "image_reference": "localhost:5000/rehearsal/document-storage@sha256:042a9453253279b1dc44d670519fe31e576d768a2fed2613e8a15e0752a22b90",
+    "platform": "linux/amd64",
+    "build_timestamp": "2026-12-01T14:46:31Z",
+    "rehearsal_build_number": "20261201145115",
+    "image_size_bytes": 370470354,
+    "archive": {"format": "docker save, gzip", "bytes": 100116993, "sha256": "4410aaa75eb4e0ca329a75734b8cd3e347ba887f0af91f911eae2881ae954943"},
+    "temporary_registry_image": "registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+  },
+  "known_good": {
+    "deployment_id": "rehearsal-1",
+    "marked_rehearsal": true,
+    "compatibility_id": "sha256:6f77d1c29c967b243b714a15562952e21213f4c6616142b1d050e7e3356944c2",
+    "database_schema_version": "0006",
+    "rollback_target": "none: this was the first install"
+  },
+  "target": {
+    "identity": "instance id and name matched the disposable Terraform state; recorded SSH host key",
+    "shape": "VM.Standard.E2.1.Micro, 2 vCPU as seen by the guest, 952 MiB memory, 2 GiB swap",
+    "docker": "29.9.3, Compose 5.7.1",
+    "image_store_change": "from the containerd image store to the classic overlay2 store (features.containerd-snapshotter=false); the original daemon.json is kept on the host"
+  },
+  "image_identity_check": {
+    "classic_store_build_machine": "image ID is the configuration digest",
+    "containerd_store_on_vm_before": "image ID was the image manifest digest, so the release tooling would have refused any release",
+    "classic_store_on_vm_after": "same image ID as the build machine"
+  },
+  "transfer": {"copy_seconds": 24, "load_seconds": 50, "archive_checksum_verified": true, "image_id_matches_smoke_tested_build": true},
+  "smoke_test_before_transfer": "publish-image.yml smoke steps on the exact image: imports, partner provenance, API health and root, uid 10001, alembic heads, agent health",
+  "database": {
+    "command": "sudo scripts/release_data.sh <repository>@sha256:<digest>",
+    "seconds": 104,
+    "result": "empty database, migrations 0001 to 0006, health.sh 5 of 5, release_data_ok",
+    "backup": "skipped by design: nothing to back up before the first migration",
+    "network": "docstore-backend is internal; no database host port"
+  },
+  "deployment": {
+    "command": "python3 -m scripts.deploy_release deploy --rehearsal ...",
+    "seconds": 49,
+    "result": "host_verified_pending_external_checks, then finalize: succeeded",
+    "running_images_match_release": true,
+    "forced_settings": "ENV=production, AUTH_MODE=session in both containers",
+    "development_token": "401 from the API and the agent",
+    "secrets_found_in_release_state": false,
+    "restore_after_smoke_tests": "rebaseline: succeeded, no compatibility field changed"
+  },
+  "gateway": {
+    "config": "infra/nginx/document-storage.conf from the release checkout; the copy installed at provisioning lacked the /agent/ route",
+    "certificate": "self-signed test certificate with the VM address, 8 days, verified with curl --cacert; without it verification failed",
+    "external_checks": {"run": 2, "checks_each": 21, "failures": 0},
+    "authenticated_requests": "API and agent readiness pass; application routes answer 401 because the gateway removes Authorization and there is no production sign-in"
+  },
+  "private_ports": "8000, 8001, 5000, 5432 and 111 did not answer from outside",
+  "end_to_end": {"checks": 49, "passed": 49, "with": "verification override, Nginx stopped"},
+  "persistence": {
+    "after": ["database restart", "API restart", "agent restart", "database container recreated"],
+    "tables_compared_row_by_row": 14,
+    "differences": 0
+  },
+  "ready_after_seconds": {"database_restart_api": 4.4, "api_restart": 28.1, "agent_restart": 15.8, "database_recreated_api": 7.0, "first_deploy_api_healthy": 17, "first_deploy_agent_healthy": 16},
+  "resources": {
+    "method": "host /proc and container cgroup files every 2 s; cgroup totals include file cache",
+    "idle_280s": {"host_available_mib_typical": 508, "host_available_mib_lowest": 495, "swap_used_mib_peak": 140, "cpu_busy_mean_percent": 13, "api_mib_typical_peak": [102, 116], "agent_mib_typical_peak": [85, 96], "db_mib_typical_peak": [43, 47]},
+    "deploy_49s": {"host_available_mib_lowest": 454, "swap_used_mib_peak": 76, "cpu_busy_mean_percent": 72, "cpu_stolen_mean_percent": 52},
+    "smoke_131s": {"host_available_mib_lowest": 417, "swap_used_mib_peak": 181, "cpu_busy_mean_percent": 74, "cpu_stolen_mean_percent": 54, "api_mib_typical_peak": [115, 168], "agent_mib_typical_peak": [79, 100], "db_mib_typical_peak": [32, 38]},
+    "restarts_64s": {"host_available_mib_lowest": 437, "swap_used_mib_peak": 110, "cpu_busy_mean_percent": 83, "cpu_stolen_mean_percent": 61},
+    "limits_mib": {"api": 512, "agent": 192, "db": 192},
+    "disk": {"root_used_gb_before": 4.9, "root_used_gb_after": 5.9, "root_available_gb_after": 42, "docker_gb": 1.9, "database_volume_mb": 48},
+    "container_restarts_by_policy": 0,
+    "oom_events": 0,
+    "not_measured": "load, large uploads, overload, backup or restore on this host"
+  },
+  "production": {"touched": false, "health": [{"at": "2026-12-01T14:54:40Z", "result": "HTTP 200, status ok"}, {"at": "2026-12-01T15:07:14Z", "result": "HTTP 200, status ok"}], "verified": "TLS with the operating system's trust store, from outside only"},
+  "left_on_host": "stack running; Nginx enabled; temporary registry stopped with its volume; image archive and rehearsal evidence in ~/rehearsal; test certificate and gateway password"
+}

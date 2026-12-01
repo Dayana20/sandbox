@@ -292,11 +292,15 @@ terraform apply create.tfplan                   # only if ACCEPTED and approved
    `sudo chown root:www-data /etc/nginx/.htpasswd && sudo chmod 0640 /etc/nginx/.htpasswd`
 5. `~/sandbox/.env`, mode 600, with test or synthetic values and
    `CALENDAR_IMPL=fake`, `TRACKER_IMPL=fake`.
-6. `sudo docstore-enable-gateway <public-ip>`
+6. `sudo docstore-enable-gateway <public-ip>`. It installs the config copied to
+   the host at provisioning; to install a release's own config, set
+   `DOCSTORE_SHARE` to that checkout's `infra/nginx`.
 7. Registry access: give the release script a **separate** read-only GHCR token
    on standard input when deploying. Do not store it on the host.
 8. Deploy a published digest with the Milestone 2 tooling (see the main
-   document). Until an image is published this step is blocked.
+   document). Until an image is published, only a
+   [manual rehearsal](../../docs/HW3-M2-DISPOSABLE-RUNBOOK.md#deploying-the-application-by-hand)
+   is possible. Either way the host needs Docker's classic image store first.
 
 ### Tear down
 

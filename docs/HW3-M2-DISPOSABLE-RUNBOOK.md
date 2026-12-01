@@ -1,8 +1,9 @@
 # Disposable environment runbook (Phase 2D): provision, verify, destroy
 
-**Status: Phase 2D complete, 2026-12-01.** `dsa-m2-lab` is provisioned,
-verified and running ([record](#live-record-2026-12-01)). **Destroy it by
-2026-12-08.** No application is deployed on it.
+**Status, 2026-12-01.** `dsa-m2-lab` is provisioned, verified and running
+([record](#live-record-2026-12-01)), with a
+[manual rehearsal release](#rehearsal-record-2026-12-01) of the API, agent and
+database on it. **Destroy it by 2026-12-08.**
 
 A disposable environment is a second VM with its own network and Terraform state,
 for deployment, rollback, database recovery and failure exercises. It holds no
@@ -150,20 +151,116 @@ The SSH host key is accepted on first use.
 `evidence.json` is a summary without identifiers, addresses or keys. It is the
 only file meant for the repository.
 
-## Preparing the application deployment later
+## Deploying the application by hand
 
-Not done by provisioning. When there is a release to deploy:
+A rehearsal, not a release: no GHCR, no workflow. The VM must hold only
+synthetic values. Docker needs `sudo`, as on production. If your address has
+changed, SSH stops working: the plan guard accepts creation and teardown only.
 
-- `~/sandbox` already holds `secrets/` and `.release-state/`, so `git clone` into
-  it fails; use `git init` there and fetch.
-- Add synthetic `.env` and `db.env` values (`CALENDAR_IMPL=fake`,
-  `TRACKER_IMPL=fake`), never production's.
-- TLS and the gateway: [Finish the host](../infra/terraform/README.md#finish-the-host-by-hand).
-  The agent's port 8001 stays on loopback; there is no gateway route for it yet.
-- Docker needs `sudo`, as on production.
-- Digest deployment and rollback also need a published image, which does not exist.
-- If your address changes, SSH stops working: the plan guard accepts creation and
-  teardown only, so destroy and create again, or review a rule change separately.
+1. **Image store, once per new host.** Ubuntu hosts built by this tooling start
+   with Docker's containerd image store, where an image's ID is not its
+   configuration digest, so the release script refuses every release. Switch to
+   the classic store before any image is loaded: add
+   `"features": {"containerd-snapshotter": false}` to `/etc/docker/daemon.json`,
+   check it with `sudo dockerd --validate --config-file /etc/docker/daemon.json`,
+   and `sudo systemctl restart docker`. `sudo docker info -f '{{.Driver}} {{.DriverStatus}}'`
+   must not mention `io.containerd.snapshotter`.
+2. **Checkout.** `~/sandbox` already holds `secrets/` and `.release-state/`, so
+   use `git init` there, fetch the release commit and check it out.
+3. **Settings,** mode 600: `db.env` with new random passwords, `.env` with the
+   `docstore_app` URL, `CALENDAR_IMPL=fake`, `TRACKER_IMPL=fake` and a synthetic
+   Dropbox value, and `agent.env` with the `docstore_agent` URL
+   ([example](../agent.env.example)). Never production's.
+4. **Image.** Build from a clean export of a commit that CI passed, for
+   `linux/amd64` with `--provenance=false` and the `org.opencontainers.image`
+   `source`, `revision` and `created` labels. Run `publish-image.yml`'s smoke
+   steps on it. `docker save`, compress, record the SHA-256, copy, verify the
+   checksum, `docker load`, and check the image ID is the one you tested.
+5. **Temporary registry,** loopback only:
+   `sudo docker run -d --name rehearsal-registry -p 127.0.0.1:5000:5000 -v rehearsal-registry:/var/lib/registry registry:2`,
+   then `sudo docker push localhost:5000/rehearsal/document-storage:<tag>`.
+6. **Rehearsal manifest,** written from what the host holds:
+
+   ```sh
+   python3 -m scripts.rehearsal_manifest --reference <repository>@sha256:<digest> \
+     --tested-image-id sha256:<id> --archive image.tar.gz --commit <sha> \
+     --branch <branch> --out ~/rehearsal/evidence --docker-sudo
+   ```
+
+7. **Database:** `sudo scripts/release_data.sh <repository>@sha256:<digest>`.
+8. **Release,** from `~/sandbox`:
+
+   ```sh
+   python3 -m scripts.deploy_release deploy --rehearsal \
+     --manifest ~/rehearsal/evidence/release-manifest.json \
+     --trusted-origin ~/rehearsal/evidence/trusted-origin.json \
+     --compose-file compose.production.yaml --runtime-env "$HOME/sandbox/.env" \
+     --agent-env "$HOME/sandbox/agent.env" --secrets-dir "$HOME/sandbox/secrets" \
+     --state-dir "$HOME/sandbox/.release-state" \
+     --authorized-image-repository localhost:5000/rehearsal/document-storage \
+     --deployment-id <id> --docker-sudo --readiness-timeout 180 --command-timeout 300
+   ```
+
+9. **Gateway.** Put a test certificate and a password file in place
+   ([Finish the host](../infra/terraform/README.md#finish-the-host-by-hand)), then
+   `sudo DOCSTORE_SHARE="$HOME/sandbox/infra/nginx" docstore-enable-gateway <public-ip>`.
+   The variable matters: the config installed at provisioning is older than the
+   release and has no `/agent/` route.
+10. **External checks,** from your machine, as
+    `deploy-image-oci.yml` does them, with `curl --cacert`, never `-k`. Only
+    then repeat step 8 with `finalize` instead of `deploy`.
+
+**Smoke tests** need a sign-in the release does not have. Stop Nginx, recreate
+`api` and `agent` with `tests/stack/compose.verification.yaml` added (same image,
+development sign-in, controlled providers, loopback only), and run
+`sudo python3 tests/stack/verify.py`. Afterwards restore the release with
+`deploy_release rebaseline --rehearsal --confirm <compatibility id>` and start
+Nginx. Never leave the override running.
+
+**For the next release or a rollback exercise:** `sudo docker start
+rehearsal-registry`. A rehearsal release and an official one never replace or
+roll back to each other; to move this host to an official release, remove the
+two application containers and move `.release-state/` aside first.
+
+## Rehearsal record, 2026-12-01
+
+Sanitized evidence:
+[`phase1-disposable-deployment.json`](evidence/phase1-disposable-deployment.json).
+
+| | |
+| --- | --- |
+| Commit | `cb35988e4aac6bb6d59120b11bbe496a2496e424`, CI passed |
+| Image ID (configuration digest) | `sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d` |
+| Registry digest (temporary registry) | `sha256:042a9453253279b1dc44d670519fe31e576d768a2fed2613e8a15e0752a22b90` |
+| Transferred archive | 100 MB, SHA-256 `4410aaa75eb4e0ca329a75734b8cd3e347ba887f0af91f911eae2881ae954943`; copy 24 s, load 50 s |
+| Database | `release_data.sh`: migrations 0001 to 0006, health 5 of 5, 104 s including the PostgreSQL pull |
+| Release | `rehearsal-1`: deployed and host-verified in 49 s, finalized. Known-good, first install, so there is no earlier release to roll back to yet |
+| Gateway and network | 21 of 21 external checks, twice. 8000, 8001, 5000, 5432 and 111 closed from outside |
+| End to end | 49 of 49 with the verification override; then restored by re-baselining |
+| Persistence | 14 tables identical, row by row, after restarting the database, API and agent and recreating the database container |
+| Ready again after a restart | database 4 s, API 28 s, agent 16 s |
+| Production | Not connected to except its public `/health` (200, `status: ok`) before and after |
+
+**Resources** (2-second samples; container figures include file cache):
+
+| | Idle, 280 s | Highest during deploy, smoke tests and restarts | Limit |
+| --- | --- | --- | --- |
+| API | 102 MiB | 168 MiB | 512 MiB |
+| Agent | 85 MiB | 108 MiB | 192 MiB |
+| PostgreSQL | 43 MiB | 75 MiB | 192 MiB |
+| Host memory available | 508 MiB | lowest 417 MiB | 952 MiB total |
+| Swap used | 140 MiB peak | 181 MiB peak | 2 GiB |
+| CPU busy | 13% | mean 72 to 83%, of which 52 to 61% stolen | 2 vCPU |
+
+Disk: 4.9 GB used before, 5.9 GB after, 42 GB free; database volume 48 MB. No
+container restarted by itself and nothing ran out of memory. **This is not a
+capacity result:** no load, large upload, overload or backup was run on this
+host. The stolen CPU time is the micro shape being throttled, and it is why
+startup is slow.
+
+**Limitations.** Providers and the model were not real. The released services
+have no sign-in, so through the gateway only health and readiness succeed.
+Rollback has not been exercised here. The certificate is a test certificate.
 
 ## Teardown
 

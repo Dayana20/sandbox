@@ -79,6 +79,7 @@ Live run of steps 3–7 with a server crash in the middle: [docs/evidence/m2-app
 | --- | --- |
 | Approval rules and restart survival, live (7.4, 9.5) | [docs/evidence/m2-approval-safety.md](docs/evidence/m2-approval-safety.md), 11/11 checks; tests in `tests/test_v1_workflows.py` |
 | Three verticals, configuration swap, dependency failure (M1) | [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md) |
+| Manual rehearsal release on a disposable OCI VM (not an official release; providers and model controlled) | [docs/HW3-M2-DISPOSABLE-RUNBOOK.md](docs/HW3-M2-DISPOSABLE-RUNBOOK.md#rehearsal-record-2026-12-01), [evidence](docs/evidence/phase1-disposable-deployment.json) |
 | Backup and restore into a disposable database | [docs/evidence/phase3-db-recovery.json](docs/evidence/phase3-db-recovery.json) |
 | Integrated stack built and run locally, releases and rollbacks (providers and model controlled) | [docs/HW3-M2-INTEGRATION.md](docs/HW3-M2-INTEGRATION.md), `tests/stack/` |
 | Agent tests and evaluations | `tests/agent/`, [docs/evals/README.md](docs/evals/README.md); real-model runs pending (Annie, needs the key) |
@@ -100,8 +101,8 @@ Live run of steps 3–7 with a server crash in the middle: [docs/evidence/m2-app
 ## A8. Open items
 
 Done in Stage 1F: the agent runs as its own service with the `docstore_agent`
-role (`compose.production.yaml`; the database is `compose.data.yaml`). Nothing is
-deployed.
+role (`compose.production.yaml`; the database is `compose.data.yaml`). A manual
+rehearsal runs on a disposable VM; nothing new is deployed to production.
 
 | Item | Owner | Blocks |
 | --- | --- | --- |
@@ -109,6 +110,8 @@ deployed.
 | Production sign-in (Slack sign-in is on `hw3-production-auth`, unmerged), and which credential clients send the agent ([options](docs/HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway-undecided-and-blocking)) | Dayana, with Annie, Laya, Yashwanth | Any user on the deployed product |
 | Gateway forwarding that credential (the `/agent/` route exists; `Authorization` is still removed) | Yashwanth | Agent behind the gateway |
 | Image publication, protected environments and workflow registration | Dayana (owner), Yashwanth | Deployment |
+| Production host's [image store](docs/HW3-M2-RELEASE-ENGINEERING.md#the-hosts-image-store) checked | Yashwanth | First digest release to production |
+| Rollback, recovery, load and failure exercises on the disposable VM (destroy it by 2026-12-08) | Yashwanth | Level 5 |
 | Real-model evaluations (5 runs per case) | Annie | Level 3 evidence |
 | CLI / Slack client | Laya | Level 2 |
 | Product brief, security self-review, launch decision | Whole team | Milestone 2 |

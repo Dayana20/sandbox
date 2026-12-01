@@ -379,15 +379,16 @@ Roadmap as clarified by the owner on 2026-11-30.
 | 1A: immutable image building and GHCR publishing | Implemented and tested locally. **Nothing published** | `publish-image.yml`, partner provenance check, pinned `Dockerfile`; `test_publish_image_workflow.py` (26); local build and smoke test; `ef72cf9` | `ghcr-publishing` environment, branch protection, first publication |
 | 1B: digest-based deployment | Implemented and tested locally | `deploy-image-oci.yml`, `compose.production.yaml`, `deploy_release.py`, manifest validation; `test_release_manifest.py` (20), `test_digest_deployment.py` (34), `test_deploy_image_workflow.py` (29); `2c3175a` | Deployment environment, read-only GHCR identity, first real deployment |
 | 1C: release tracking and automated rollback | Implemented and tested locally | Durable release state (`2c3175a`), rollback and interrupted-run recovery (`acfe838`); `test_rollback_reliability.py` (138) | First real run |
-| 1D: controlled deployment and rollback testing | **Partly covered, locally only** | `tests/stack/host/run.sh`: releases and rollbacks of the API and agent against a local registry on a capped host. The earlier single-service demos are superseded | Cloud deployment and rollback evidence, including the public checks and the protected workflow, which no demonstration exercised |
-| 1E: disposable environment recovery demonstration | **Partly covered, locally only** | Recovery with disposable containers and the registry stopped: `docs/evidence/stage1c-local-recovery.json`. A disposable cloud environment was provisioned and verified on 2026-12-01 (Phase 2D); no recovery or application has run on it | Recovery evidence from that environment |
-| 1F: final integration into `hw3-milestone2` and production deployment | **Integrated and verified locally** on this branch, 2026-12-01. Not merged into `hw3-milestone2`, not published or deployed | [HW3-M2-INTEGRATION.md](HW3-M2-INTEGRATION.md): multi-service release, migration gate, re-baselining, capped-host rehearsal | Review and merge; production sign-in; environments, registration, publication; disposable then production deployment |
+| 1D: controlled deployment and rollback testing | **Partly covered, locally only** | `tests/stack/host/run.sh`: releases and rollbacks of the API and agent against a local registry on a capped host. On the disposable OCI VM, 2026-12-01: one [manual rehearsal release](HW3-M2-DISPOSABLE-RUNBOOK.md#rehearsal-record-2026-12-01), deployed, checked from outside and finalized | Rollback on the VM; a published image; the protected workflow, which no demonstration exercised |
+| 1E: disposable environment recovery demonstration | **Partly covered** | Recovery with disposable containers and the registry stopped: `docs/evidence/stage1c-local-recovery.json`. A disposable cloud environment was provisioned and verified on 2026-12-01 (Phase 2D) and now runs a rehearsal release; data survived restarts there, but no recovery exercise has run on it | Rollback, backup, restore and failure evidence from that environment |
+| 1F: final integration into `hw3-milestone2` and production deployment | **Integrated and verified locally** on this branch, 2026-12-01. Not merged into `hw3-milestone2` or published; deployed only to the disposable VM by hand | [HW3-M2-INTEGRATION.md](HW3-M2-INTEGRATION.md): multi-service release, migration gate, re-baselining, capped-host rehearsal | Review and merge; production sign-in; environments, registration, publication; disposable then production deployment |
 
 Image signing and attestation are out of scope.
 
-- No release step has run against GitHub, GHCR or OCI.
+- No release step has run against GitHub or GHCR, or against production. The
+  release script has run on the disposable VM, by manual rehearsal.
 - `hw3-milestone2` remains the shared integration and release branch.
-- **Order of work:** the cloud evidence for 1D and 1E needs a published image.
+- **Order of work:** official cloud evidence for 1D and 1E needs a published image.
   `publish-image.yml` publishes only the live tip of `hw3-milestone2`, and a
   manually dispatched workflow must also exist on the default branch. That is
   `main`, whose only workflow is CI and which the team treats as frozen. So some
@@ -401,7 +402,8 @@ Image signing and attestation are out of scope.
 
 ### Pending Stage 1F work: integration blockers
 
-Identified 2026-11-30; **none is fixed**. Evidence for each, and the plan, are in
+Identified 2026-11-30. This is the list as identified; most were resolved in
+Stage 1F, and the current status of each is in
 [HW3-M2-INTEGRATION.md](HW3-M2-INTEGRATION.md).
 
 | ID | Pending blocker |

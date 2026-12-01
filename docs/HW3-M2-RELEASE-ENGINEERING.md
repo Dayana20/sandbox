@@ -28,6 +28,34 @@ On the host: `~/sandbox/.env` (API), `~/sandbox/agent.env` (agent,
 [example](../agent.env.example)), `~/sandbox/db.env` (database), `secrets/`,
 `.release-state/`. The three env files are mode 600.
 
+### Manual rehearsal releases
+
+`deploy_release --rehearsal` (all modes) accepts evidence for an image that was
+built and copied by hand. Without the flag, and so in every workflow, nothing
+changes.
+
+| | Official | Rehearsal |
+| --- | --- | --- |
+| Origin | The publishing run: `publish-image.yml`, `workflow_dispatch`, `hw3-milestone2` | Declares `manual-rehearsal` / `manual_rehearsal`; records the branch |
+| Registry | The authorized GHCR repository | `localhost` or `127.0.0.1` only |
+| Run IDs in the manifest | GitHub run and attempt | A local build number |
+| Written by | The workflow | `scripts/rehearsal_manifest.py`, on the host, from the registry manifest and the loaded image |
+| Known-good record | | Marked `rehearsal`; neither kind may replace or roll back to the other |
+
+Every other check is the same. A rehearsal proves nothing about publication.
+[How to run one](HW3-M2-DISPOSABLE-RUNBOOK.md#deploying-the-application-by-hand).
+
+### The host's image store
+
+The identity checks compare Docker's image ID with the configuration digest.
+That holds with the classic `overlay2` store and **not with the containerd image
+store**, which new Docker installations use: there the ID is a manifest digest,
+and the release is refused before anything is replaced. Found on the disposable
+VM on 2026-12-01. **Check a host before its first digest release**, production
+included: `sudo docker info -f '{{.Driver}} {{.DriverStatus}}'` must not mention
+`io.containerd.snapshotter`. Supporting that store would mean reading the
+configuration digest another way; that is not done.
+
 ### Gates
 
 | Refused before anything is replaced | |
