@@ -116,7 +116,7 @@ printf '%s\n' "$verify_json"
 recovered_at=$(date +%s)
 DATABASE_URL="postgresql+psycopg://docstore_app:$(db_env DOCSTORE_APP_PASSWORD)@$target:5432/docstore"
 export DATABASE_URL
-marker_count=$(docker run --rm --network "$target-net" -e DATABASE_URL --entrypoint python "$(compose config --images | grep api | head -n1)" \
+marker_count=$(docker run --rm --network "$target-net" -e DATABASE_URL --entrypoint python "$(api_image)" \
   -c "import os,sqlalchemy as s;e=s.create_engine(os.environ['DATABASE_URL']);print(e.connect().execute(s.text(\"select count(*) from workflows where idempotency_key='written-after-backup'\")).scalar())")
 passed=$(printf '%s' "$verify_json" | grep -o '"passed": [a-z]*' | awk '{print $2}')
 backup_was_unchanged=$(cmp -s "$WORK/original.age" "$DB_BACKUP_DIR/$backup_id.dump.age" && echo true || echo false)
