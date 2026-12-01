@@ -57,3 +57,17 @@ def test_report_counts_rejections_failures_and_leaks_honestly():
     assert rows["Correctly completed tasks"]["measured"] == 90.0
     assert rows["Cross-user leaks and duplicate runs"]["result"] == "FAIL"
     assert "| Ordinary API p95 |" in text
+
+
+def test_the_limitations_name_the_environment_that_was_tested():
+    runner = Runner("http://127.0.0.1:8000", "http://127.0.0.1:8001", 5)
+    meta = {"scenario": "expected", "commit": "abc", "date": "d", "environment": "disposable OCI VM",
+            "provider_mode": "fake", "model_mode": "scripted", "elapsed_seconds": 100, "duration": 100,
+            "api_rps": 1, "tasks_per_min": 12, "users": 2}
+
+    _, text = load_test.report(meta, runner, {}, Sampler([]), {})
+    _, local = load_test.report({**meta, "environment": "local"}, runner, {}, Sampler([]), {})
+
+    assert "Environment: disposable OCI VM" in text
+    assert "does not measure the OCI VM" not in text
+    assert "does not measure the OCI VM" in local
