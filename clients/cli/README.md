@@ -165,28 +165,8 @@ in-process (`dev/stack.py`). Only the providers are fakes, and the model is scri
 - Ctrl+C cancel
 - server text shown literally
 
-### Suggested CI job (for `.github/workflows/ci.yml`)
-
-```yaml
-  cli:
-    name: CLI tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - run: |
-          python -m pip install -r requirements.txt
-          python -m pip install -e "clients/cli[test]"
-      - working-directory: clients/cli
-        env:
-          DOCUMENTAGENT_SESSION_STORE: file
-        run: |
-          python -m pytest -q
-          ruff check .
-          mypy
-```
+CI (`.github/workflows/ci.yml`, step **Run CLI tests**) installs the CLI and runs these tests
+and `mypy` on every pull request.
 
 ## Teammate cold run (rubric 6.1)
 
