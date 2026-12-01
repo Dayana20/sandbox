@@ -34,6 +34,7 @@ from services.agent.service import (
     RunNotOpen,
     cancel_run,
     continue_run,
+    find_run,
     get_run,
     run_id_for,
     start_run,
@@ -225,6 +226,12 @@ def create_app(
 
     @app.post("/v1/agent/runs", status_code=201)
     def create_run(body: RunRequest, api: ExecutionApi = Depends(caller_api)) -> JSONResponse:
+        # A retry of an accepted request returns its run before admission, so
+        # it is never refused with 429 (or 503 while paused): no new work runs.
+        if body.client_request_id:
+            existing = find_run(store, api, body.client_request_id)
+            if existing is not None:
+                return JSONResponse(existing, status_code=200)
         admit()
         with admission.slot():
             run, created = start_run(store, api, model_factory(), body.message, limits, body.client_request_id)

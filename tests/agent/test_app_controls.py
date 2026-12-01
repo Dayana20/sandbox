@@ -223,3 +223,41 @@ def test_an_api_factory_that_takes_the_authorization_string_still_works():
     http = TestClient(create_app(settings(), store=InMemoryRunStore(), api_factory=api_factory, model_factory=script))
     assert http.post("/v1/agent/runs", json={"message": "Atlas?"}, headers=ALICE).status_code == 201
     assert received and received[0] == "Bearer dev:alice"
+
+
+def test_a_retry_of_an_accepted_run_is_not_refused_when_the_agent_is_saturated(tmp_path, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_model():
+        def wait(messages):
+            entered.set()
+            release.wait(timeout=10)
+            return ModelTurn(text="done")
+        return FakeModel([wait])
+
+    http = make(limit=1, model_factory=slow_model)
+    results = {}
+    thread = threading.Thread(target=lambda: results.update(first=http.post(
+        "/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"}, headers=ALICE)))
+    thread.start()
+    assert entered.wait(timeout=10)
+
+    # The only slot is busy: a retry of job-1 gets its run back, a new request gets 429.
+    retry = http.post("/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"}, headers=ALICE)
+    new = http.post("/v1/agent/runs", json={"message": "two", "client_request_id": "job-2"}, headers=ALICE)
+    assert retry.status_code == 200 and retry.json()["status"] == "running"
+    assert new.status_code == 429
+
+    # While paused, the retry is still answered; new work is refused.
+    flag = tmp_path / "agent.paused"
+    monkeypatch.setenv("AGENT_PAUSE_FILE", str(flag))
+    flag.touch()
+    assert http.post("/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"},
+                     headers=ALICE).status_code == 200
+    flag.unlink()
+
+    release.set()
+    thread.join(timeout=10)
+    assert results["first"].status_code == 201
+    done = http.post("/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"}, headers=ALICE)
+    assert done.status_code == 200 and done.json()["status"] == "completed"
