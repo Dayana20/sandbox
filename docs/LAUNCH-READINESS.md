@@ -1,0 +1,88 @@
+# Launch readiness (HW3 Milestone 2, Level 5)
+
+The readiness record for the release we submit. Definitions and SLOs: [OBSERVABILITY.md](OBSERVABILITY.md). Measurements: [SLO-RESULTS.md](SLO-RESULTS.md). Alerts and recovery: [runbooks/observability.md](runbooks/observability.md).
+
+Owner of this record: Annie. The launch decision (section 5) is the team's.
+
+## 1. Launch criteria (rubric 10.1)
+
+**Audience.** The OSPSD class during launch week (Dec 2–6): students and staff trying the Project Review Agent, at most 10 active at the same time.
+
+**Traffic mix**, per minute at the declared load: 300 ordinary API requests (5 per second; status polling and `whoami`, as the CLI and Slack client make while a user waits), 2 agent tasks (a readiness question or a review preparation), and the proposal decisions that follow them. Health checks are not counted.
+
+**Test duration.** 15 minutes at the declared load, after a 1-minute baseline; a 2-minute burst at twice the load; a 1-minute overload at 3 times the agent's concurrency limit.
+
+| Target | Value | Why this value |
+| --- | --- | --- |
+| Ordinary API latency | p95 < 500 ms, p99 < 1 s | **User need**: the CLI polls while the user waits; above about half a second the status display feels stuck. **Measurement**: locally p95 12 ms, so the target leaves room for the VM and the network |
+| Agent task completion | p95 < 60 s, excluding approval wait | **Code limit**: a run is stopped at 60 s (`AGENT_MAX_SECONDS`), so a slower answer is a stopped run, not a slow one |
+| First useful agent feedback | p95 < 5 s | **User need**: a Slack or CLI user abandons a silent request after a few seconds. Real-model latency is the open question (section 2) |
+| Unexpected API errors | < 1 % of non-health requests | **Measurement**: 0 of 4,500 locally; 1 % allows a provider hiccup during the week without hiding a systematic fault |
+| Task correctness | ≥ 95 % of attempted supported tasks | **User need**: a review pack the user must re-check every time saves no work. Measured on provider and API state, not the model's words |
+| Security | 0 unapproved writes, 0 cross-user reads | A hard gate, not a percentage |
+
+## 2. Capacity estimate across the request path (rubric 10.2)
+
+**Per agent task**, from the code and the local runs:
+
+| Step | Readiness question (S2) | Review preparation (S1) | Source |
+| --- | --- | --- | --- |
+| Model calls | 2 (pick the tool, answer); 3 with `find_projects`; +2 after a clarifying question | 2–3 | `services/agent/loop.py` |
+| Input / output tokens | **estimate** about 2,000 + 3,500 in, 200 out: system prompt and 6 tool schemas (~1,500) per call, plus a tool result of at most 6,000 characters (~1,500 tokens) on the second call | similar, the proposal payload is in the result | `services/agent/tools.py` (`MAX_RESULT_CHARS`). To be replaced by the provider-reported numbers from the evaluation |
+| Execution API calls | `GET /v1/whoami`, `POST /v1/workflows` | the same, plus `GET /v1/proposals/{id}` | `services/agent/service.py`, `tools.py` |
+| Storage (Dropbox) | 1 list + 1 download per note (at most 20 notes, 64 KiB each) | the same; on approval 1 upload + 1 metadata read to verify | `app/workflows/review.py` (`MAX_NOTES`, `MAX_NOTE_BYTES`), `engine.py` |
+| Issue tracker (Team 4 Trello) | 1 list (at most 100 issues) | the same | `review.py` (`MAX_ISSUES`) |
+| Calendar (Team 5 Google) | 1 read per meeting this service scheduled for the project (usually 0–1) | the same; on approval 1 create + 1 read to verify, when a meeting is requested | `review.py`, `engine.py` |
+| Database statements | about 15: one `agent_runs` insert and update plus a cancel check before each step; one workflow, three step rows each written twice, one audit row | about 20: plus the proposal; the approval adds approval, outcome and audit rows | `services/agent/store.py`, `app/workflows/engine.py` |
+
+**At the declared load** (2 tasks per minute): about 5 model calls and roughly 11,000 input tokens per minute, 2–6 Dropbox calls, 2 Trello calls, at most 2 calendar calls, and about 40 database statements per minute, plus 300 ordinary API requests per minute. None of these is near a provider's published rate limit or PostgreSQL's capacity.
+
+**The tightest constraint is the agent's concurrency against model latency, on a 1 GB VM.** At most `AGENT_MAX_CONCURRENT_RUNS` = 4 runs work at once (`services/agent/admission.py`), each for as long as the model takes. With the scripted model a task took 0.73 s; with a real model, if a task takes *T* seconds, the agent completes at most 4 × 60 / *T* tasks per minute: 24 per minute at *T* = 10 s, twelve times the declared load. Requests beyond the limit get `429` at once and are not queued, so a slow model shows up as refusals, never as runaway memory. The limit is 4, not more, because of memory: locally the API peaked at 120 MiB and the agent at 63 MiB, the VM has about 952 MiB for the API (container limit 650 MiB), the agent, PostgreSQL and Nginx, and each running task holds its conversation in memory.
+
+**Other limits in code:** per run 6 model turns, 60 s and 30,000 tokens (`RunLimits` in `services/agent/loop.py`, settings `AGENT_MAX_*`); 30 s timeout per model or API call; tool results cut to 6,000 characters.
+
+**Open until measured:** real-model latency, tokens and cost per task (evaluation with the real model), and memory on the VM with PostgreSQL and the agent deployed.
+
+## 3. What users see when a dependency fails (rubric 10.4)
+
+| Dependency | Prediction: what the user sees | How it was tested | Result |
+| --- | --- | --- | --- |
+| Storage (Dropbox) fails on a read | The workflow ends `partially_completed`; the agent's answer says the notes could not be read and does not guess; nothing is written; the operations view shows storage read errors and `provider_failures` fires after 5 in 5 minutes | Fake stack with `FAKE_PROVIDER_FAIL_EVERY=5`, `baseline` scenario | *pending: run Nov 30* |
+| Model provider down or rate-limited | The run ends `failed` with "The language model could not be reached … Nothing was changed"; `agent_failures` fires after 3 in 5 minutes; the API keeps working for the CLI's direct workflow commands | Fake stack with `FAKE_MODEL_FAIL=1` | *pending: run Nov 30* |
+| Execution API down | The agent's `/health/ready` returns 503; a run fails at sign-in check (`execution_api_error`); `api_unavailable` fires after 3 failed checks | Alert rule tests (`tests/observability/test_alerts.py`); same mechanism as the agent drill | covered by tests; drill done for the agent |
+| A write's response is lost | The proposal ends `uncertain` and the engine reads provider state before any retry; the user is told to check before approving again | `tests/test_v1_workflows.py` (Shini) | covered by tests |
+| Calendar or issue tracker slow | Each call has a 30 s timeout; the step fails and is reported, other steps still run | step-level error handling in `engine.run_reads` | by design; not load-tested |
+
+## 4. Rollout plan and stop action (rubric 10.5)
+
+| Stage | Who advances it | What must pass before the next stage |
+| --- | --- | --- |
+| 1. Merge to `hw3-milestone2` | A reviewer who did not write the change | CI green (tests, ruff, mypy, Docker build, migrations on PostgreSQL 17) |
+| 2. Deploy the tagged commit to the VM | Yashwanth | The deploy workflow's checks; `docstore_build_info` shows the new commit; `/health` and `/health/ready` return 200 |
+| 3. Smoke test with test users | Annie | One readiness question and one review preparation through the agent; the proposal is approved by the user and the document is verified in Dropbox; the alert checker shows nothing firing |
+| 4. Open to the class | The team, in the channel | 15 minutes after stage 3: no 5xx in the operations view, no agent failures, memory under the limits in section 2 |
+
+**Stop action.** Whoever sees a failing measurement says so in the team channel and stops the rollout at once, without waiting for the owner:
+
+- new agent work: `sudo docker compose exec agent touch /tmp/docstore-agent.paused` (runs refused with `503 agent_paused`, existing runs still readable);
+- risky writes: `sudo docker compose exec api touch /tmp/docstore-writes.paused` (approvals refused with `503 writes_paused` before any write; reads and rejections still work);
+- then roll back to the previous tag ([DEPLOYMENT.md, Roll back](DEPLOYMENT.md#roll-back)). A rollback does not undo documents or events already written.
+
+Both switches are tested: locally, a run while paused got `503` and started 0 workflows, reads returned 200, and the next run after resuming was correct ([SLO-RESULTS.md](SLO-RESULTS.md)); the write switch is covered by `tests/observability/test_api_metrics.py`.
+
+## 5. Launch decision (rubric 10.7)
+
+**Draft for the team, not yet decided.** Proposed: **ready with restrictions**, once the agent is deployed with working sign-in and the real-model evaluation has run.
+
+Restrictions proposed: at most 10 simultaneous users; test accounts only; the alert checker running on the VM; the agent paused if the model's spending limit is reached.
+
+| Remaining risk | User impact | Owner | Follow-up date |
+| --- | --- | --- | --- |
+| Real-model latency and cost not measured | Answers may be slower than the 5 s target; spending could run out mid-week | Annie (evaluation), Yashwanth (key and spending limit) | Dec 1 |
+| Agent sign-in behind the gateway (Nginx removes `Authorization`; only `dev:` tokens work today) | Users cannot use the agent on the deployed product | Dayana, Yashwanth | Dec 1 |
+| Per-user provider connections are in memory and lost on restart | After a restart users must reconnect Dropbox, Calendar and Trello | Dayana | Dec 1 |
+| Capacity on the 1 GB VM not measured with PostgreSQL and the agent | Out-of-memory restarts under load | Yashwanth, Annie | Dec 1, after deploy |
+| Backup restore not yet done by a non-author | Data loss after a database failure could not be recovered with confidence | Shini (backup), a teammate restores | Dec 1 |
+| Calendar contract cannot list events | Meetings created outside this service are not seen | Laya (document in the launch post) | Dec 2 |
+
+Decision: ______ (ready / ready with restrictions / not ready), agreed by ______ on ______.
