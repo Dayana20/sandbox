@@ -64,6 +64,32 @@ All are **pending**. "Merged" means the cause is already on `hw3-milestone2`;
 | B14 | Teammate documents disagree on whether the agent may access the database | Inspected | Merged and branch | F0 |
 | B15 | Container memory limits together exceed the VM's memory | Inspected | Merged and branch | F0 |
 
+### Re-check, 2026-12-01
+
+`hw3-milestone2` is now `06c0eda`, which adds the database service (PR #66) and
+database-backed local authentication (PR #69, migration `0005`). This was a
+reading of files and a trial three-way merge. **Nothing was built or run**, so the
+evidence above still refers to `da834a0`.
+
+| ID | On `06c0eda` |
+| --- | --- |
+| B1 | Still conflicts: `ci.yml`, `requirements.txt` |
+| B2 | Still expected: the merged `Dockerfile` copies `services/`, `migrations/` and `alembic.ini`, which the build allowlist excludes |
+| B3 | Still expected: the new dependencies are not in `requirements-runtime.txt` |
+| B4 | Still expected: the scripts call `alembic` by name |
+| B5 | `/health` still answers `ok` without looking at the database |
+| B6 | Sign-in is still described as local-only, with localhost callbacks. No production sign-in |
+| B7, B8, B9 to B12, B14 | Not re-assessed |
+| B13 | `main` still has only `ci.yml` |
+| B15 | Limits are 650 + 192 + 128 MiB before the agent, on 1 GB |
+
+Provider connections can now be kept in the database, with a new
+`TOKEN_ENCRYPTION_KEY` secret to protect.
+
+The disposable host for F5 [exists](HW3-M2-DISPOSABLE-RUNBOOK.md) until
+2026-12-08. Its SSH accepts one operator address, so GitHub-hosted runners cannot
+reach it: run the release script directly.
+
 ## Findings
 
 ### Docker (B2, B3, B4)

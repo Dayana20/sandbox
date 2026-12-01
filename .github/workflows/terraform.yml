@@ -83,6 +83,8 @@ jobs:
         run: >-
           python -m pytest --noconftest -q
           tests/test_terraform_check_plan.py tests/test_terraform_infra.py
+          tests/test_terraform_check_disposable_plan.py
+          tests/test_terraform_disposable_workflow.py
 
       # The real provider against a fake API on localhost: the documented
       # imports followed by a plan.
@@ -99,4 +101,4 @@ jobs:
           sudo apt-get install -y --no-install-recommends cloud-init shellcheck
           sh infra/terraform/scripts/render_cloud_init.sh "$RUNNER_TEMP/user-data.yaml"
           cloud-init schema -c "$RUNNER_TEMP/user-data.yaml"
-          shellcheck infra/terraform/bootstrap/*.sh infra/terraform/scripts/*.sh infra/terraform/scripts/adoption/*.sh
+          shellcheck infra/terraform/bootstrap/*.sh infra/terraform/scripts/*.sh infra/terraform/scripts/adoption/*.sh infra/terraform/scripts/disposable/*.sh

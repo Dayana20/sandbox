@@ -355,11 +355,17 @@ Terraform, bootstrap, the plan checker, tests and a validation workflow were
 written and validated offline in Phase 2B.
 
 **After Phase 2C (2026-12-01):** production's six network and compute resources
-are in Terraform state. No disposable environment exists. Results, open
-follow-ups and readiness for Phase 2D are in
+are in Terraform state. Results and open follow-ups are in
 [HW3-M2-TERRAFORM.md](HW3-M2-TERRAFORM.md#production-adoption-phase-2c6). The
 certificate renewal is still unverified and the notification subscription still
 pending ([follow-ups](HW3-M2-TERRAFORM.md#operational-follow-ups)).
+
+| Phase | Status on 2026-12-01 |
+| --- | --- |
+| 2A: audit | Complete |
+| 2B: Terraform implementation | Complete |
+| 2C: production adoption | Technically complete |
+| 2D: disposable environment | **Complete.** Provisioned and verified; kept until 2026-12-08 ([record](HW3-M2-DISPOSABLE-RUNBOOK.md#live-record-2026-12-01)) |
 
 Open decisions: who approves plans; whether a separate compartment can be
 provided; x86 or ARM64 for the later services; whether there will be a domain.
@@ -374,7 +380,7 @@ Roadmap as clarified by the owner on 2026-11-30.
 | 1B: digest-based deployment | Implemented and tested locally | `deploy-image-oci.yml`, `compose.production.yaml`, `deploy_release.py`, manifest validation; `test_release_manifest.py` (20), `test_digest_deployment.py` (34), `test_deploy_image_workflow.py` (29); `2c3175a` | Deployment environment, read-only GHCR identity, first real deployment |
 | 1C: release tracking and automated rollback | Implemented and tested locally | Durable release state (`2c3175a`), rollback and interrupted-run recovery (`acfe838`); `test_rollback_reliability.py` (138) | First real run |
 | 1D: controlled deployment and rollback testing | **Partly covered, locally only** | `demo_digest_deployment.py` and `demo_rollback.py` against a local registry | Cloud deployment and rollback evidence, including the public checks and the protected workflow, which no demonstration exercised |
-| 1E: disposable environment recovery demonstration | **Partly covered, locally only** | Recovery with disposable containers and the registry stopped: `docs/evidence/stage1c-local-recovery.json`. A disposable cloud environment is defined in Terraform but has never been created | Recovery evidence from a disposable cloud environment |
+| 1E: disposable environment recovery demonstration | **Partly covered, locally only** | Recovery with disposable containers and the registry stopped: `docs/evidence/stage1c-local-recovery.json`. A disposable cloud environment was provisioned and verified on 2026-12-01 (Phase 2D); no recovery or application has run on it | Recovery evidence from that environment |
 | 1F: final integration into `hw3-milestone2` and production deployment | Not started | None | Integration and production deployment. Once the database and agent exist: multi-service deployment, database migration compatibility and authorized configuration re-baselining |
 
 Image signing and attestation are out of scope.

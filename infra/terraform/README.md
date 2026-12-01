@@ -6,7 +6,9 @@ Operating instructions. Design, inventory, costs and validation results are in
 **Production's six existing network and compute resources were imported on
 2026-12-01**, with nothing added, changed or destroyed
 ([record](../../docs/HW3-M2-TERRAFORM.md#production-adoption-phase-2c6)). The
-adoption steps below are done; do not repeat them. Applying and destroying still
+adoption steps below are done; do not repeat them. A disposable environment was
+provisioned the same day and must be destroyed by 2026-12-08
+([runbook](../../docs/HW3-M2-DISPOSABLE-RUNBOOK.md)). Applying and destroying still
 need explicit approval.
 
 ## Layout
@@ -18,6 +20,8 @@ need explicit approval.
 | `modules/network`, `modules/compute` | Used by disposable environments only |
 | `bootstrap/` | cloud-init and host scripts |
 | `scripts/check_plan.py` | Rejects any production plan that changes infrastructure |
+| `scripts/check_disposable_plan.py` | Rejects a disposable plan that touches anything but its own resources |
+| `scripts/disposable/` | Guarded provisioning, verification and teardown of a disposable environment ([runbook](../../docs/HW3-M2-DISPOSABLE-RUNBOOK.md)) |
 | `scripts/adoption/` | Operator scripts for the production adoption ([runbook](../../docs/HW3-M2-ADOPTION-RUNBOOK.md)) |
 | `scripts/render_cloud_init.sh` | Writes the cloud-init document for validation |
 
@@ -238,6 +242,15 @@ whether the declared configuration is the right one.
 
 ## Disposable environments
 
+**Use `scripts/disposable/disposable.ps1`**, as described in the
+[disposable runbook](../../docs/HW3-M2-DISPOSABLE-RUNBOOK.md). It adds capacity
+checks, state and identity gates and verification. The commands below show what
+Terraform does underneath and have none of those protections.
+
+**Never point this environment at the production state file.** The plan would
+propose destroying the production resources, and `prevent_destroy` would not stop
+it. Run `scripts/check_disposable_plan.py` on every plan.
+
 ### Before creating one
 
 - [ ] Explicit approval to create resources.
@@ -257,7 +270,8 @@ cd infra/terraform/envs/disposable
 cp terraform.tfvars.example terraform.tfvars    # fill in; then cost_and_quota_reviewed = true
 terraform init -backend-config="path=/encrypted/docstore/<environment>.tfstate"
 terraform plan -out=create.tfplan               # review: creates only
-terraform apply create.tfplan
+terraform show -json create.tfplan | python ../../scripts/check_disposable_plan.py -
+terraform apply create.tfplan                   # only if ACCEPTED and approved
 ```
 
 ### Finish the host (by hand)
@@ -288,7 +302,8 @@ terraform apply create.tfplan
 
 ```sh
 terraform plan -destroy -out=destroy.tfplan     # review: only this environment
-terraform apply destroy.tfplan
+terraform show -json destroy.tfplan | python ../../scripts/check_disposable_plan.py --destroy -
+terraform apply destroy.tfplan                  # only if ACCEPTED
 terraform state list                            # must be empty
 ```
 

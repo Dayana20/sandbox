@@ -35,7 +35,8 @@ below say otherwise. The host, application and certificate rows were not.
 | Application | Compose project `sandbox`, service `api`, `127.0.0.1:8000`, `/home/ubuntu/sandbox` at `483e58c` |
 | Certificate | Expires 2026-12-05 08:19:29 UTC; renewal hook present; **automatic renewal not yet verified** |
 
-**Still unknown:** remaining Free Tier quotas.
+Free allowances left after Phase 2D are in the
+[disposable runbook](HW3-M2-DISPOSABLE-RUNBOOK.md#limits-cost-and-retention).
 
 ## Live inventory reconciliation (Phase 2C.4)
 
@@ -220,7 +221,7 @@ calling OCI, connecting to the VM or planning again. Times are UTC.
 | State backup | Same lineage, serial and content as the state. Only the order of the six check results differs |
 | Boot volume backup | `docstore-pre-terraform-adoption-20261130`: manual, full, `AVAILABLE`, 8 GB stored for the 50 GB volume, no expiry |
 | Host backup | `host-20261130T201602.tar.gz.gpg`, 28,873 bytes, symmetric AES-256 header, SHA-256 `82c2c7e28eb302635978e2a4b99260114f896f6f00256d49b96187f9f190cca5` |
-| Public checks unchanged | The saved pre and post files are identical: 11 status results and the certificate end date |
+| Public checks unchanged | The saved pre and post files were identical: 11 status results and the certificate end date. The operator's check of 12-01 06:56 UTC later overwrote `post.txt`, again identical to `pre.txt` |
 | VM and application unchanged | Pre and post host checks agree on boot time, deployed commit, local changes, container image, start time and restart count, the `127.0.0.1:8000` listener, local health, Nginx, services and certificate. Only memory use differs |
 | Live resources just before the import | The saved inventory was compared with the applied plan again: 21 checks, 0 failures. It covers the six resources, both IP addresses, the boot volume and network use |
 
@@ -418,7 +419,7 @@ hash-locked.
 | Item | Status |
 | --- | --- |
 | Production | One E2.1.Micro and a 50 GB boot volume |
-| One disposable E2.1.Micro | Adds 50 GB. Within the free allowance only if the second micro instance and the storage are still unused. **Quota not verified** |
+| One disposable E2.1.Micro | **Created 2026-12-01**, 50 GB. A live check found a free micro instance and storage first. Both free micro instances are now in use. Retained until 2026-12-08 |
 | Other shapes | Billable. Need explicit approval |
 | Public IP | No price line or account-wide allowance was found. Unconfirmed |
 | Boot volume backups | The documented free allowance is five. The pre-adoption backup uses one (8 GB stored). Cost Analysis not rechecked |
@@ -501,7 +502,7 @@ swap creation, certificate issuance, a real teardown.
 | --- | --- | --- |
 | Certificate renewal unverified | Expiry on 2026-12-05 | Check the served expiry from 2026-12-02 |
 | SSH open to `0.0.0.0/0` | Exposed to password and key attacks, depending on unchecked SSH settings | Hardening follow-up |
-| Quotas | Disposable creation may fail or cost money | Console check |
+| Disposable environment past its date | Possible cost and an unattended host | Destroy by 2026-12-08 |
 | Ephemeral public IP | Lost if the instance is ever replaced | Accept, or plan a reserved IP and a domain separately |
 | One manual boot volume backup, no schedule, restore never tried | The recovery point ages | Decide on a schedule and test a restore |
 | Local state on one machine | Loss means re-importing | A second encrypted copy |
@@ -514,6 +515,8 @@ swap creation, certificate issuance, a real teardown.
   [confirmed by the operator](#review-record), without a formal sign-off on the
   pull request. Terraform now tracks the six resources, so any
   production change to them is a reviewed configuration change.
-- **Phase 2D (disposable environment):** ready to plan once quota is checked and
-  creation approved. Provisioning and host bootstrap can be exercised on their
-  own; deployment and rollback exercises wait for a published image.
+- **Phase 2D (disposable environment):** **complete** on 2026-12-01. `dsa-m2-lab`
+  is provisioned through Terraform, verified and running, with no application on
+  it ([record](HW3-M2-DISPOSABLE-RUNBOOK.md#live-record-2026-12-01),
+  [evidence](evidence/phase2d-disposable-environment.json)). Destroy it by
+  2026-12-08. Deployment and rollback exercises wait for a published image.
