@@ -36,8 +36,10 @@ def run_bash(script: str, tmp_path: Path, **values: str) -> subprocess.Completed
     environment = os.environ.copy()
     environment.update(values)
     environment["PATH"] = f"{tmp_path}{os.pathsep}{environment['PATH']}"
-    environment.setdefault("GITHUB_OUTPUT", str(tmp_path / "github-output"))
-    environment.setdefault("RUNNER_TEMP", str(tmp_path / "runner-temp"))
+    # Never the surrounding runner's files: on GitHub these are already set, and
+    # the step under test would write to the real ones.
+    environment["GITHUB_OUTPUT"] = values.get("GITHUB_OUTPUT", str(tmp_path / "github-output"))
+    environment["RUNNER_TEMP"] = values.get("RUNNER_TEMP", str(tmp_path / "runner-temp"))
     Path(environment["RUNNER_TEMP"]).mkdir(exist_ok=True)
     result = subprocess.run(
         ["bash", "-c", script],

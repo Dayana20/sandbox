@@ -48,7 +48,8 @@ def _run_bash(script: str, tmp_path: Path, **environment: str) -> subprocess.Com
     env = os.environ.copy()
     env.update(environment)
     env["PATH"] = f"{tmp_path}{os.pathsep}{env['PATH']}"
-    env.setdefault("GITHUB_OUTPUT", str(tmp_path / "github-output"))
+    # Never the surrounding runner's file, which is already set on GitHub.
+    env["GITHUB_OUTPUT"] = environment.get("GITHUB_OUTPUT", str(tmp_path / "github-output"))
     return subprocess.run(
         ["bash", "-c", script],
         cwd=tmp_path,
