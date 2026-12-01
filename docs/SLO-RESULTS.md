@@ -63,7 +63,7 @@ All files are in [docs/evidence/observability/](evidence/observability/). Latenc
 | --- | --- | --- |
 | Real alert delivered to the team Slack channel and cleared ([drill record](runbooks/observability.md#drill-record-nov-30-2026)) | Annie runs it, a teammate confirms | **done Nov 30**: fired 21:23:22, cleared 21:24:52, both delivered; receipt confirmed by Shini at 21:32 |
 | Teammate follows one failed run with the runbook ([record](runbooks/observability.md#teammate-investigation-record)) | Laya or Dayana | pending |
-| Dependency and model failure runs (`FAKE_PROVIDER_FAIL_EVERY=5`, `FAKE_MODEL_FAIL=1`) | Annie | pending |
+| Dependency and model failure runs (`FAKE_PROVIDER_FAIL_EVERY=5`, `FAKE_MODEL_FAIL=1`) | Annie | **done Dec 1**: results in [LAUNCH-READINESS.md, section 3](LAUNCH-READINESS.md#3-what-users-see-when-a-dependency-fails-rubric-104) |
 | Real-model latency, tokens and cost per task, with price source and date | Annie, with Yashwanth's key | pending (docs/evals) |
 | Same measurements on the OCI VM, read-only scenarios, from a laptop | Yashwanth and Annie | pending: needs the agent deployed |
 | CLI and Slack feedback time | Laya | pending |
