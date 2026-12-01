@@ -5,6 +5,12 @@
 [manual rehearsal release](#rehearsal-record-2026-12-01) of the API, agent and
 database on it. **Destroy it by 2026-12-08.**
 
+**Phase 2 capacity testing is complete** ([report](HW3-M2-CAPACITY.md)): the release was
+loaded and overloaded on this host, restored and re-verified, and the operator
+confirmed `-Action verify -State deployed` and `-Action destroy-plan`
+([record](evidence/capacity/operator-verification.json)). The VM still exists and
+the teardown has **not** been run.
+
 A disposable environment is a second VM with its own network and Terraform state,
 for deployment, rollback, database recovery and failure exercises. It holds no
 production data, state or application credentials.
@@ -335,7 +341,14 @@ local files as above.
 
 ## Teardown
 
-**Due by 2026-12-08.** Not yet run against OCI; it is tested offline only.
+**Due by 2026-12-08.** `destroy` has not been run; the VM still exists.
+
+**Teardown plan, made by the operator on 2026-12-01** (`-Action destroy-plan`, after the capacity
+testing): 0 to add, 0 to change, 6 to destroy; every guard check passed; the configuration, the
+provider lock file and the variables match the prepared plan; SHA-256
+`a99a9c8ef7a9d32ec88edb53db5397fa613d7b17339f44452d264b29968b8040`. The plan file stays in the
+operator's environment folder and is not committed; the hash approves nothing without it and the
+typed confirmation. If the plan is remade, the hash changes: use the new one.
 
 1. Save anything the exercises produced that is still on the host.
 2. `-Action destroy-plan`. It must list six `delete` actions and nothing else.

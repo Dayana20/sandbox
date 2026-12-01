@@ -6,6 +6,9 @@ providers and a scripted model. **Production was not touched.** The release was
 restored afterwards and checked against its pre-test identity
 ([section 11](#11-restoring-the-release)).
 
+**Status: Phase 2 is complete** ([section 15](#15-phase-2-completion-status)). The operator has also run the
+OCI-side verification and the teardown plan ([section 11](#11-restoring-the-release)); the VM still exists.
+
 **What this is.** A measurement of this VM and this code: where the first
 bottleneck is, how the services behave past it, and a launch capacity that can
 be defended. **What it is not.** A measurement of Dropbox, Google, Trello or a
@@ -299,7 +302,8 @@ compared with the record taken before the first test
 | From outside | health 200, `/health/provider` and `/agent/` 401 without a login, `http` redirects to `https`, an announced 151 MiB + 1 body gets 413; ports 8000, 8001, 5432 and 5000 closed |
 | Containers over the whole run | 0 restarts, 0 OOM kills |
 | Production | not contacted |
-| **Deployed-host verification** (`disposable.ps1 -Action verify -State deployed`, after the run) | **100 of 100 checks passed, 0 failed** at 22:40 UTC: the three expected containers only, each healthy with 0 restarts; the release record, image, commit and registry digest equal the recorded rehearsal; production mode and no local-only switch; secret files readable only by the deploy user; API and agent on loopback only, gateway and SSH public, nothing else listening; TLS verified against the host's own certificate; `/health` 200, protected routes 401, redirect 301, 413 on an oversize announcement; ports 8000, 8001, 5432, 5000 and 111 closed from outside; production `/health` 200. [Record](evidence/capacity/deployed-host-verification.json), [output](evidence/capacity/deployed-host-verification.txt) |
+| **Operator's own run** of `disposable.ps1 -Action verify -State deployed` (with the OCI key, which the assistant cannot use) | **operator-reported:** `verify-state`, `verify-cloud` and `verify-host` (deployed) all with 0 failures; the three containers healthy with 0 restarts and no OOM events; release `cb35988e4aac`, its image identity and registry digest verified; internal ports unreachable from outside; gateway TLS, authentication rejection, HTTPS redirection and upload rejection passed; production ingress and egress rules unchanged; production `/health` 200 over verified TLS; the updated single-address ingress restriction confirmed. [Record](evidence/capacity/operator-verification.json) |
+| **Deployed-host verification** (`disposable.ps1 -Action verify -State deployed`, host half, run by the assistant after the run) | **100 of 100 checks passed, 0 failed** at 22:40 UTC: the three expected containers only, each healthy with 0 restarts; the release record, image, commit and registry digest equal the recorded rehearsal; production mode and no local-only switch; secret files readable only by the deploy user; API and agent on loopback only, gateway and SSH public, nothing else listening; TLS verified against the host's own certificate; `/health` 200, protected routes 401, redirect 301, 413 on an oversize announcement; ports 8000, 8001, 5432, 5000 and 111 closed from outside; production `/health` 200. [Record](evidence/capacity/deployed-host-verification.json), [output](evidence/capacity/deployed-host-verification.txt) |
 
 A schema hash could not be compared: `pg_dump` output differs between two
 consecutive runs. The pre-test row counts were captured once and I overwrote that
@@ -352,7 +356,8 @@ before the watchdog stopped it; and every step is one run.
 
 ## 14. Evidence and reproduction
 
-Everything is in [docs/evidence/capacity/](evidence/capacity/): the deployed-host
+Everything is in [docs/evidence/capacity/](evidence/capacity/): the operator's confirmation
+([operator-verification.json](evidence/capacity/operator-verification.json), marked as reported), the deployed-host
 verification ([the two states and what each checks](HW3-M2-DISPOSABLE-RUNBOOK.md#two-states-bootstrap-and-deployed)),
 the result of every step (JSON and Markdown; the per-call arrays are kept only for the launch
 run), the per-window resource analysis, the upload logs, the safety stops, the
@@ -366,3 +371,43 @@ samples.txt and marks.txt>`. The scripts that drove the VM are in
 host is the disposable VM, a guard added after the run. The disposable VM's
 source-address change that made this run possible is recorded in
 [HW3-M2-DISPOSABLE-RUNBOOK.md](HW3-M2-DISPOSABLE-RUNBOOK.md#when-your-address-changes-manual-change-2026-12-01).
+
+## 15. Phase 2 completion status
+
+Phase 2 asked for measured infrastructure capacity, demonstrated controlled overload behavior and a
+defensible initial launch capacity.
+
+| Criterion | Where | Status |
+| --- | --- | --- |
+| Baseline, launch workload, ramps and uploads measured on the OCI shape | sections 3 to 6, 9 | **done**: single runs, with controlled providers and a scripted model |
+| Controlled overload, with automatic safety stops, and recovery | sections 7 and 8 | **done**: four stops, no restart or OOM kill, recovery in under 2 s |
+| Initial launch capacity and restrictions | sections 1 and 12 | **done**, with the restrictions below kept as written |
+| Release restored and its identity proved | section 11 | **done**, and confirmed again by the operator's own run |
+| Disposable environment still consistent with Terraform, teardown still valid | [runbook](HW3-M2-DISPOSABLE-RUNBOOK.md#when-your-address-changes-manual-change-2026-12-01) | **done**: `destroy-plan` by the operator, 0 to add, 0 to change, 6 to destroy, every guard check passed |
+
+**Operator-confirmed, 2026-12-01** (reported by the operator, who ran both commands in their own window; the
+assistant did not run or read back these OCI-side steps): `-Action verify -State deployed` passed
+`verify-state`, `verify-cloud` and `verify-host` with 0 failures, and `-Action destroy-plan` produced a plan
+of 0 to add, 0 to change and 6 to destroy, with every guard check passing and the configuration, provider
+lock file and variables matching the prepared plan. Nothing was destroyed. The plan's SHA-256 is in the
+[runbook](HW3-M2-DISPOSABLE-RUNBOOK.md#teardown); the plan file, the state, the cloud identifiers and the
+address are not in the repository.
+
+**Unchanged by this update.** Sections 1 to 14 stand as written, including every limitation in
+[section 13](#13-what-is-measured-estimated-and-unverified), every recommended restriction in
+[section 12](#12-recommended-limits-and-launch-restrictions) (files of 10 MiB or less, one larger upload at
+a time, at most 10 active users and 5 to 6 requests a second, nothing else on the host) and the findings for
+the owners in [section 10](#10-findings-for-the-owners). The restrictions are recommendations; none is applied
+in any configuration.
+
+**Still open, none of it blocking Phase 2:**
+
+1. The disposable VM exists and is due for teardown by 2026-12-08. A `destroy-plan` is not a `destroy`; the
+   rollback and database-recovery exercises of the next phase need the VM, so destroy it after them.
+2. The unverified items of section 13 (real providers and model, Nginx cost for ordinary requests, repeat
+   runs, real file sizes) need other environments and are not part of this phase.
+3. The findings of section 10 are with their owners, and so is the review of the two documents that this
+   change edits ([SLO-RESULTS.md](SLO-RESULTS.md) and [LAUNCH-READINESS.md](LAUNCH-READINESS.md): one
+   pending row and one risk row each, no figure changed).
+4. The firewall admits one operator address; if it changes again, SSH and the gateway time out until the
+   three rules are edited (see the runbook).

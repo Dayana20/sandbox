@@ -1,0 +1,45 @@
+{
+ "what": "Operator confirmation of the live verification and the teardown plan for the disposable VM dsa-m2-lab, at the end of Phase 2 capacity testing",
+ "date": "2026-12-01",
+ "source": "operator-reported. The operator ran both commands in their own PowerShell window with the OCI key, which the assistant cannot use. The assistant did not run, and could not read back, the OCI-side steps (verify-state and verify-cloud need the key; destroy-plan needs it too). The assistant's own host-side run of the same deployed checks is in deployed-host-verification.json and agrees.",
+ "commands": [
+  "disposable.ps1 -Action verify -State deployed",
+  "disposable.ps1 -Action destroy-plan"
+ ],
+ "verify_deployed": {
+  "verify_state_failures": 0,
+  "verify_cloud_failures": 0,
+  "verify_host_deployed_failures": 0,
+  "reported": [
+   "all three expected containers healthy, 0 restarts, no OOM events",
+   "known-good release cb35988e4aac: image identity and registry digest verified",
+   "internal service ports not reachable from outside",
+   "gateway TLS, authentication rejection, HTTPS redirection and upload rejection checks passed",
+   "production ingress and egress rules unchanged",
+   "production /health 200 over verified TLS",
+   "the updated single-address ingress restriction for ports 22, 80 and 443 confirmed (the address is not recorded in the repository)"
+  ]
+ },
+ "destroy_plan": {
+  "to_add": 0,
+  "to_change": 0,
+  "to_destroy": 6,
+  "guard_failures": 0,
+  "matches_prepared_plan": [
+   "configuration",
+   "provider lock file",
+   "variables"
+  ],
+  "plan_sha256": "a99a9c8ef7a9d32ec88edb53db5397fa613d7b17339f44452d264b29968b8040",
+  "destroyed": false,
+  "note": "The hash identifies a plan file that exists only in the operator's local environment folder. Approving a teardown also needs that file and the typed confirmation 'DESTROY m2-lab'. Nothing was destroyed and the VM still exists."
+ },
+ "not_in_the_repository": [
+  "Terraform state",
+  "plan files",
+  "cloud identifiers",
+  "addresses",
+  "credentials",
+  "the environment folder's logs and variables"
+ ]
+}
