@@ -79,7 +79,12 @@ if [ "$state" = deployed ]; then
     say "ctr_${key}_memory" "$(inspect "$name" '{{.HostConfig.Memory}}')"
     say "ctr_${key}_pids" "$(inspect "$name" '{{.HostConfig.PidsLimit}}')"
     say "ctr_${key}_restart_policy" "$(inspect "$name" '{{.HostConfig.RestartPolicy.Name}}')"
+    # The single quotes are required: $p and $b are variables of Docker's Go template, which Docker must
+    # receive literally. In double quotes the shell would expand them (to nothing) before Docker saw them.
+    # shellcheck disable=SC2016
     say "ctr_${key}_published" "$(inspect "$name" '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostIp}}:{{.HostPort}}->{{$p}} {{end}}{{end}}')"
+    # Same reason: $k and $v are Go template variables, not shell variables.
+    # shellcheck disable=SC2016
     say "ctr_${key}_networks" "$(inspect "$name" '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}')"
     say "ctr_${key}_mounts" "$(inspect "$name" '{{range .Mounts}}{{.Destination}} {{end}}')"
   done
