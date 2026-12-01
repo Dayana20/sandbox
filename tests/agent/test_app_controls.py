@@ -35,8 +35,8 @@ def script():
 def make(limit=4, model_factory=script, apis=None):
     apis = apis if apis is not None else []
 
-    def api_factory(credential):
-        api = FakeApi(user=credential.authorization.removeprefix("Bearer dev:"))
+    def api_factory(authorization):
+        api = FakeApi(user=authorization.removeprefix("Bearer dev:"))
         apis.append(api)
         return api
 
@@ -168,16 +168,19 @@ def test_a_user_cancels_a_working_run_by_its_client_request_id():
 def cookie_client():
     apis: list[FakeApi] = []
 
-    def api_factory(credential):
-        # The session cookie "sess-<name>" belongs to <name>; Bearer works as before.
-        if credential.authorization:
-            api = FakeApi(user=credential.authorization.removeprefix("Bearer dev:"))
-        else:
-            api = FakeApi(user=credential.session_cookie.removeprefix("sess-"))
+    def api_factory(authorization):
+        api = FakeApi(user=authorization.removeprefix("Bearer dev:"))
         apis.append(api)
         return api
 
-    http = TestClient(create_app(settings(), store=InMemoryRunStore(), api_factory=api_factory, model_factory=script))
+    def session_api_factory(credential):
+        # The session cookie "sess-<name>" belongs to <name>.
+        api = FakeApi(user=credential.session_cookie.removeprefix("sess-"))
+        apis.append(api)
+        return api
+
+    http = TestClient(create_app(settings(), store=InMemoryRunStore(), api_factory=api_factory,
+                                 session_api_factory=session_api_factory, model_factory=script))
     return http, apis
 
 
@@ -205,3 +208,18 @@ def test_a_browser_post_with_the_token_runs_as_the_cookies_user():
     assert http.get(f"/v1/agent/runs/{run_id}").status_code == 200
     http.cookies.set("local_slack_session", "sess-bob")
     assert http.get(f"/v1/agent/runs/{run_id}").status_code == 404
+
+
+def test_an_api_factory_that_takes_the_authorization_string_still_works():
+    # Callers that pass their own api_factory (the CLI's test stack) give it
+    # the Authorization string, as before the cookie support was added.
+    received = []
+
+    def api_factory(authorization):
+        assert isinstance(authorization, str)
+        received.append(authorization)
+        return FakeApi(user="alice")
+
+    http = TestClient(create_app(settings(), store=InMemoryRunStore(), api_factory=api_factory, model_factory=script))
+    assert http.post("/v1/agent/runs", json={"message": "Atlas?"}, headers=ALICE).status_code == 201
+    assert received and received[0] == "Bearer dev:alice"

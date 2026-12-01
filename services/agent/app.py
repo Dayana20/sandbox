@@ -73,7 +73,8 @@ def error(status: int, code: str, message: str) -> JSONResponse:
 def create_app(
     settings: AgentSettings | None = None,
     store: RunStore | None = None,
-    api_factory: Callable[[Credential], ExecutionApi] | None = None,
+    api_factory: Callable[[str], ExecutionApi] | None = None,
+    session_api_factory: Callable[[Credential], ExecutionApi] | None = None,
     model_factory: Callable[[], Model] | None = None,
 ) -> FastAPI:
     """Tests pass their own store, API and model; production builds them from settings."""
@@ -86,7 +87,12 @@ def create_app(
         store = SqlRunStore(get_sessionmaker())
 
     if api_factory is None:
-        def api_factory(credential: Credential) -> ExecutionApi:
+        def api_factory(authorization: str) -> ExecutionApi:
+            return HttpExecutionApi(settings.execution_api_url, authorization, settings.request_timeout_seconds)
+
+    if session_api_factory is None:
+        # A browser session: the cookie and its CSRF token (services/agent/auth.py).
+        def session_api_factory(credential: Credential) -> ExecutionApi:
             return HttpExecutionApi(settings.execution_api_url, credential, settings.request_timeout_seconds)
 
     if model_factory is None:
@@ -141,7 +147,12 @@ def create_app(
         credential = credential_from(authorization, request.cookies, x_csrf_token)
         if credential is None:
             raise HTTPException(status_code=401)
-        api = api_factory(credential)
+        # api_factory keeps its original contract (the Authorization string),
+        # so existing callers such as the CLI's test stack are unaffected.
+        if credential.authorization is not None:
+            api = api_factory(credential.authorization)
+        else:
+            api = session_api_factory(credential)
         check_csrf(credential, api, request.method)
         return api
 
