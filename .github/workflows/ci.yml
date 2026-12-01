@@ -97,7 +97,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      # The shared suite from ospsd26-cloud-storage PR #6, pinned to one commit.
+      # The 0.2.0 package tag predates the suite; pin the compatible suite separately.
       - name: Checkout shared conformance suite
         uses: actions/checkout@v7
         with:
@@ -115,6 +115,23 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+
+      - name: Verify installed shared contract pin
+        run: |
+          python -c '
+          import json
+          from importlib.metadata import distribution
+
+          dist = distribution("cloud-storage-api")
+          direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
+          vcs = direct_url.get("vcs_info", {})
+          if (dist.version != "0.2.0" or vcs.get("vcs") != "git"
+              or vcs.get("requested_revision") != "0.2.0"
+              or direct_url.get("url") != "https://github.com/Dayana20/ospsd26-cloud-storage.git"
+              or direct_url.get("subdirectory") != "src/cloud_storage_api"):
+              raise SystemExit("Expected cloud-storage-api installed from the shared 0.2.0 tag.")
+          print("Verified cloud-storage-api 0.2.0 from the shared repository tag.")
+          '
 
       - name: Check Dropbox secrets are set
         run: |
@@ -144,7 +161,7 @@ jobs:
         working-directory: shared
         run: |
           python -m pytest conformance/tests -m "not proposed" \
-            -o addopts="--import-mode=importlib" -p no:cacheprovider \
+            -o pythonpath= -o addopts="--import-mode=importlib" -p no:cacheprovider \
             -v -rf --junitxml=../conformance-agreed.xml
 
       # Rules still marked "proposed" in the suite. Reported, not enforced.
@@ -154,7 +171,7 @@ jobs:
         working-directory: shared
         run: |
           python -m pytest conformance/tests -m "proposed" \
-            -o addopts="--import-mode=importlib" -p no:cacheprovider \
+            -o pythonpath= -o addopts="--import-mode=importlib" -p no:cacheprovider \
             -v -rf --junitxml=../conformance-proposed.xml
 
       - name: Summary

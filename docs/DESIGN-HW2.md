@@ -208,6 +208,15 @@ Normalization (`clean_up_path`) to allow users to find a path without using an a
 
 **Contract revision adopted:** tag `0.2.0`. `requirements.txt` installs `cloud_storage_api` from that tag; `move` returns its `FileInfo`, and replace and create raise its `InvalidOperationError` and `FileTooLargeError`. Route names are not in the package, so they follow the memo and the shared issues.
 
+The shared `0.2.0` tag predates the conformance suite and does not contain its
+tests. CI therefore checks out the suite separately at commit
+`b77617c218d345c8cde28dbf08cf4d1a5cbaef38`, which uses the `0.2.0` contract.
+CI checks the installed package's version and Git tag, and overrides the suite's
+local `pythonpath` so the tests import the installed contract rather than the
+suite checkout's source tree. The suite calls a reachable local service backed
+by the configured test Dropbox account; it is not evidence that an external
+consumer has tested the deployed service.
+
 ### What changes
 
 | Area | Change | Compatibility effect on existing callers |
