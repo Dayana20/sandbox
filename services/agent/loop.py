@@ -26,7 +26,7 @@ from services.agent.tools import TOOLS, ToolInput, parse_arguments
 
 logger = logging.getLogger(__name__)
 
-TOOL_VERSION = "2026-12-01.3"
+TOOL_VERSION = "2026-12-02.1"
 
 # Run statuses (contract C2).
 COMPLETED = "completed"
@@ -123,6 +123,9 @@ def run_agent(
     # project tool may not use one of them in this message: the user has to
     # choose first, and their answer arrives as the next message.
     ambiguous: set[str] = set()
+    # Trello lists offered to the user in this message. The model may not pick
+    # one of them itself: the user's answer arrives as the next message.
+    unchosen_lists: set[str] = set()
 
     for step in range(1, limits.max_steps + 1):
         result.steps = step
@@ -188,6 +191,14 @@ def run_agent(
                         "message": f"These projects all match: {', '.join(sorted(ambiguous))}. "
                                    "Ask the user which one they mean with ask_user.",
                     }})
+                elif call.name in PROJECT_TOOLS and getattr(parsed, "trello_list_id", None) in unchosen_lists:
+                    # The model picked one of the user's lists instead of asking.
+                    outcome_label, error_code, is_error = "rejected", "trello_list_not_chosen", True
+                    content = json.dumps({"error": {
+                        "code": "trello_list_not_chosen",
+                        "message": "The user has several Trello lists and has not chosen one. "
+                                   "Ask the user which one with ask_user.",
+                    }})
                 else:
                     call_number += 1
                     outcome = tool.run(api, parsed, f"agent:{run_id}:{call_number}")
@@ -205,6 +216,7 @@ def run_agent(
                         stop = "unauthenticated"
                     if len(outcome.matches) > 1:
                         ambiguous.update(key.upper() for key in outcome.matches)
+                    unchosen_lists.update(outcome.list_choices)
 
             entry = TraceEntry(
                 step=step, tool=call.name, arguments_digest=_digest(call.arguments),

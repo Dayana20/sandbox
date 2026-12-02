@@ -163,7 +163,20 @@ changed here.
 - **Projects come from the user's own Dropbox.** `list_projects` calls `GET /v1/projects`. A user who has not connected
   Dropbox gets the API's `provider_not_connected`, never the shared account's list. Only local and evaluation stacks
   (`ENV` other than `production`) still read `GET /files`; Compose forces `ENV=production`.
-- **Tests.** The two `xfail` marks are removed and both runs pass through the real gateway. `tests/agent/test_forwarded_origin.py`
+- **The Trello list (found in the final integration audit).** In production the API refuses a workflow without
+  `inputs.trello_list_id`. The agent now chooses it in code, from the signed-in user's own lists
+  (`GET /v1/connections/trello/lists`, their own Trello connection), before any workflow starts
+  (`choose_trello_list` in `services/agent/tools.py`): a user with one list gets it; a user with several is asked which one
+  (`trello_list_required`, then `ask_user`), and the loop refuses a list the model picks itself before the user answers
+  (`trello_list_not_chosen`); an id that is not one of the user's lists is refused (`unknown_trello_list`), and a malformed
+  one never reaches the API. The API then reads that list with the user's own token. A new tool, `find_trello_lists`, lists
+  them. Local and evaluation stacks need no list and are unchanged.
+- **Tests.** The two `xfail` marks are removed and both runs pass through the real gateway.
+  `tests/test_agent_production_workflow.py` runs one request end to end in production mode: the real agent asked over
+  HTTPS, real HTTP to a production-mode API trusting only the forwarded origin, the user's own Dropbox, Trello and calendar
+  connections, the list question and answer, the proposal, the user's approval, and the review document read back from
+  that user's storage, with the chosen list's issue in it and nothing from the other list or the other user.
+  `tests/agent/test_trello_list.py` covers each selection rule. `tests/agent/test_forwarded_origin.py`
   covers the headers, the plain-HTTP case, `/v1/projects`, the missing-connection error and the production setting.
 
 ## 5. The lab configuration
@@ -350,7 +363,9 @@ is forwarded that it could use.
 14. Annie's change (section 4) must be in the lab's image. Add `10.254.254.3` to the API's `FORWARDED_ALLOW_IPS` and the
     gateway address to `agent.env`, `rebaseline` as in step 8, and repeat step 9 (all four). Then a signed-in agent run
     with the terminal client (`DOCUMENTAGENT_AGENT_URL=https://syncflow-m2-lab-61202.duckdns.org/agent`) and one from the
-    signed-in browser session, each answering `201` and `completed`.
+    signed-in browser session, each answering `201` and `completed`. Then a real workflow: a user with Dropbox and Trello
+    connected asks to prepare a review, answers which Trello list, approves in the CLI, and the document appears in their
+    own Dropbox.
 
 ## 7. Rollback
 

@@ -58,6 +58,8 @@ class FakeApi:
         self.calls: list[tuple[str, Any]] = []
         self.proposal_status = "awaiting_approval"
         self.projects = ["ATLAS", "ORION-API", "ORION-WEB", "ZEUS"]
+        # None: like a local stack, no Trello list is needed (and nothing is recorded).
+        self.lists: list[dict[str, str]] | None = None
 
     def whoami(self) -> str:
         if self.whoami_error:
@@ -91,6 +93,14 @@ class FakeApi:
         if self.error:
             raise self.error
         return list(self.projects)
+
+    def trello_lists(self) -> list[dict[str, str]] | None:
+        if self.lists is None:
+            return None
+        self.calls.append(("trello_lists", None))
+        if self.error:
+            raise self.error
+        return [dict(item) for item in self.lists]
 
     def cancel_workflow(self, workflow_id: str) -> dict[str, Any]:
         self.calls.append(("cancel_workflow", workflow_id))

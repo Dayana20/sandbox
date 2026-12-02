@@ -35,6 +35,8 @@ class ExecutionApi(Protocol):
 
     def list_projects(self) -> list[str]: ...
 
+    def trello_lists(self) -> list[dict[str, str]] | None: ...
+
     def cancel_workflow(self, workflow_id: str) -> dict[str, Any]: ...
 
     def csrf_token(self) -> str: ...
@@ -104,6 +106,24 @@ class HttpExecutionApi:
         if not isinstance(projects, list):
             raise ApiError(None, "bad_response", "Execution API returned an unexpected project list")
         return sorted(str(p) for p in projects)
+
+    def trello_lists(self) -> list[dict[str, str]] | None:
+        """
+            The signed-in user's open Trello lists (id, name, board), from
+            their own Trello connection. In production every workflow reads
+            one of them, so the agent must pass its id. None for local and
+            evaluation stacks, whose workflows read the shared issue tracker.
+        """
+        if self.shared_storage:
+            return None
+        body = self._call("GET", "/v1/connections/trello/lists")
+        lists = body.get("lists") if isinstance(body, dict) else None
+        if not isinstance(lists, list) or not all(
+            isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ("id", "name", "board"))
+            for item in lists
+        ):
+            raise ApiError(None, "bad_response", "Execution API returned an unexpected Trello list")
+        return [{"id": item["id"], "name": item["name"], "board": item["board"]} for item in lists]
 
     def cancel_workflow(self, workflow_id: str) -> dict[str, Any]:
         return self._call("POST", f"/v1/workflows/{workflow_id}/cancel")
