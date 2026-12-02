@@ -232,7 +232,7 @@ jobs:
           docker run --rm "$IMAGE" python -c \
             "import calendar_contract, cloud_storage_api, dropbox, issue_tracker_contract, redis, team5_calendar, team_4_issue_tracker_trello"
           docker run --rm "$IMAGE" python -c \
-            "import json; p=json.load(open('/usr/local/share/partner-provenance.json')); assert len(p)==5; assert p['calendar-contract']['reference_object']=='d98635f43ab726a3708bc487ef9e23f3e801c272'; assert p['issue-tracker-contract']['reference_object']=='83bb9f79b90e5684a33f53b915d00c2ca5f08ab0'; assert p['team-4-issue-tracker-trello']['reference_object']=='ce00648eeb6fccbbcd5bf85b90672db1c8b3c5af'"
+            "import json; p=json.load(open('/usr/local/share/partner-provenance.json')); assert len(p)==5; assert p['calendar-contract']['reference_object']=='d98635f43ab726a3708bc487ef9e23f3e801c272'; assert p['issue-tracker-contract']['reference_object']=='83bb9f79b90e5684a33f53b915d00c2ca5f08ab0'; assert p['team-4-issue-tracker-trello']['reference_object']=='c3bab4aecb0c68de5b4c672b5982c295f9d0acb1'"
 
           name="release-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           container="$(docker run --detach --rm --name "$name" \
