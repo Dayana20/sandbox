@@ -1,14 +1,22 @@
-"""Read a selected Trello list using the signed-in user's OAuth connection."""
+"""Read a selected Trello list as the signed-in user, through Team 4's implementation.
+
+team-4-issue-tracker-trello 1.2.0 takes the key, token and list in its
+constructor, so each request builds a provider for that user's own Trello
+token and the list they picked: no shared account, and no environment
+variable is read or changed. The board and list picker
+(app/integrations/trello_picker.py) is not part of the issue tracker contract
+and keeps using the user's OAuth1 session.
+
+Errors are translated exactly as before, so the workflow API answers the same.
+"""
 
 import json
 import re
 from datetime import UTC, datetime
-from typing import Any
 
-import requests
-from issue_tracker_contract import Issue
-from pydantic import ValidationError
+from issue_tracker_contract import ErrorCode, Issue, ServiceError
 from requests_oauthlib import OAuth1Session
+from team_4_issue_tracker_trello import TrelloIssueProvider
 
 from app.auth.connection_store import ConnectionStore
 from app.auth.crypto import CryptoError, TokenCipher
@@ -19,7 +27,8 @@ from app.errors import InvalidRequestError, PermissionDeniedError, ProviderError
 LIST_ID = re.compile(r"^[0-9a-f]{24}$")
 
 
-def user_trello_client(store: ConnectionStore, user_id: str) -> OAuth1Session:
+def _user_trello_credentials(store: ConnectionStore, user_id: str) -> tuple[str, str]:
+    """The user's own Trello token and token secret, or the reason they cannot be used."""
     connection = store.get_connection(user_id, "issues")
     if connection is None or connection.status == "disconnected":
         raise ProviderNotConnected()
@@ -42,7 +51,11 @@ def user_trello_client(store: ConnectionStore, user_id: str) -> OAuth1Session:
         raise CryptoError("Trello credentials could not be read.") from None
     if expiry <= datetime.now(UTC):
         raise ProviderReauthRequired()
+    return token, token_secret
 
+
+def user_trello_client(store: ConnectionStore, user_id: str) -> OAuth1Session:
+    token, token_secret = _user_trello_credentials(store, user_id)
     return OAuth1Session(
         client_key=settings.trello_api_key, client_secret=settings.trello_app_secret,
         resource_owner_key=token, resource_owner_secret=token_secret,
@@ -58,31 +71,18 @@ class UserTrelloList:
         self._list_id = list_id
 
     def list_issues(self, *, limit: int) -> list[Issue]:
-        oauth = user_trello_client(self._store, self._user_id)
+        token, _ = _user_trello_credentials(self._store, self._user_id)
+        provider = TrelloIssueProvider(api_key=settings.trello_api_key, token=token, list_id=self._list_id)
         try:
-            response = oauth.get(
-                f"https://api.trello.com/1/lists/{self._list_id}/cards",
-                params={"filter": "open", "fields": "id,name"},
-                timeout=15, allow_redirects=False,
-            )
-        except requests.RequestException:
+            return provider.list_issues(limit=limit)
+        except ServiceError as error:
+            status = (error.cause or "").removeprefix("provider_status=")
+            if status == "401":
+                raise ProviderReauthRequired() from None
+            if status == "403":
+                raise PermissionDeniedError("Trello denied access to the selected list.") from None
+            if status == "404":
+                raise InvalidRequestError("Trello list was not found or is inaccessible.") from None
+            if error.code is ErrorCode.SERVICE_NOT_CONFIGURED:
+                raise StorageNotConfiguredError("Trello OAuth is not configured.") from None
             raise ProviderError("Trello list request failed.") from None
-        finally:
-            oauth.close()
-        if response.status_code == 401:
-            raise ProviderReauthRequired()
-        if response.status_code == 403:
-            raise PermissionDeniedError("Trello denied access to the selected list.")
-        if response.status_code == 404:
-            raise InvalidRequestError("Trello list was not found or is inaccessible.")
-        if response.status_code != 200:
-            raise ProviderError("Trello list request failed.")
-        try:
-            cards: Any = response.json()
-            if not isinstance(cards, list):
-                raise ValueError("Invalid card list")
-            issues = [Issue(id=card["id"], title=card["name"]) for card in cards]
-            issues.sort(key=lambda issue: issue.id, reverse=True)
-            return issues[:limit]
-        except (ValueError, TypeError, KeyError, ValidationError):
-            raise ProviderError("Trello returned an invalid card list.") from None
