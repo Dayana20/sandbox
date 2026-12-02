@@ -1,0 +1,222 @@
+{
+ "date_utc": "2026-12-02",
+ "window": "02:20 to 02:50 UTC",
+ "purpose": "Pre-maintenance preparation for the Docker image-store migration. The migration itself was NOT run and is not authorized. No address, key, passphrase or raw log is recorded.",
+ "drift_against_plan": {
+  "result": "none",
+  "identical_facts": 34,
+  "only_differences": [
+   "disk use (+158 MB, the archive)",
+   "load and memory in the ordinary way"
+  ],
+  "container": {
+   "id_prefix": "3d4a09a807ac",
+   "started": "2026-11-29T03:28:38Z",
+   "restarts": 0,
+   "image": "sha256:8a6aa002949eb2f51166af1089f092399469461a54e0357e7835093d8e9c2972"
+  }
+ },
+ "tools_on_host": {
+  "directory": "~/docker-migration (mode 700, outside the Git checkout)",
+  "docker_store_check_sh_sha256_prefix": "112b37b4c24136e3",
+  "docker_store_identity_py_sha256_prefix": "e257c57f50ddd91f",
+  "match_committed_files": true,
+  "python": "3.12.3",
+  "note": "the check script was updated after the first copy (guard, wait-docker, wait-health and same modes, bounded timeouts) and copied again; the identity helper is unchanged"
+ },
+ "image_archive": {
+  "exported_while_running": true,
+  "priority": "nice 19, ionice idle",
+  "duration_seconds": 35,
+  "bytes": 164678656,
+  "sha256": "1a1b0c6109b590e433df62d505e580922ada0035e1d1bb2466ecad69b6c2745d",
+  "blobs": 17,
+  "bad_blobs": 0,
+  "config_digest": "sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77",
+  "config_digest_equals_required": true,
+  "tags": [
+   "sandbox-api:latest"
+  ],
+  "top_level_index": "sha256:8a6aa002949eb2f51166af1089f092399469461a54e0357e7835093d8e9c2972",
+  "location_on_host": "/var/backups/docker-store-migration-20261202T0223Z (root-only, mode 600)",
+  "application_during_export": {
+   "health_samples": 31,
+   "all_http_200": true,
+   "slowest_seconds": 0.099,
+   "host_peak_steal_percent": 72,
+   "host_lowest_idle_percent": 2,
+   "host_max_io_wait_percent": 25
+  }
+ },
+ "encrypted_copy_on_laptop": {
+  "method": "streamed over SSH into gpg AES-256, no plaintext file written",
+  "encrypted_bytes": 163732155,
+  "plaintext_checksum_while_streaming_equals_host": true,
+  "independent_verification": {
+   "decrypted_stream_sha256_equals_expected": true,
+   "blobs_verified": 17,
+   "bad_blobs": 0,
+   "config_digest_equals_required": true,
+   "wrong_passphrase_exit_code": 2
+  },
+  "location": "outside Git and outside synced folders",
+  "passphrase": "random, 48 characters, in a file readable only by the operator's Windows account; never printed (operator action: move to a password manager)"
+ },
+ "host_configuration_backup": {
+  "method": "tar streamed over SSH into gpg AES-256, nothing written on the host",
+  "encrypted_bytes": 38099,
+  "members": 128,
+  "plaintext_stream_sha256": "76854b0a4f95ee7e3a703e77de8f14b7d210716f2888f00957d865ed790ff8c6",
+  "decrypts_to_streamed_checksum": true,
+  "covers": [
+   "sandbox .env",
+   "sandbox secrets directory",
+   "sandbox compose.yaml",
+   "/etc/nginx (both gateway files, login file)",
+   "/etc/letsencrypt (both certificates, keys, renewal settings, deploy hook)",
+   "renewal cron file",
+   "/etc/docker (empty)",
+   "/etc/containerd",
+   "SSH daemon settings",
+   "authorized keys",
+   "runtime record"
+  ],
+  "excluded_on_purpose": [
+   "SSH host private keys"
+  ],
+  "runtime_state_capture": {
+   "encrypted_bytes": 7482,
+   "lines": 603,
+   "secret_looking_lines": 0
+  }
+ },
+ "original_containerd_store": {
+  "containerd_kib_before": 2483288,
+  "containerd_kib_after": 2483288,
+  "images": 1,
+  "containers": 1,
+  "pruned": false,
+  "docker_diff_unchanged": true
+ },
+ "external_health": {
+  "before": "20 of 20 passed (both names)",
+  "after": "20 of 20 passed (both names)",
+  "script": "scripts/production_external_checks.sh"
+ },
+ "certificates": {
+  "address": {
+   "not_before": "2026-12-02T00:25:23Z",
+   "not_after": "2026-12-08T16:25:22Z",
+   "renewed_by_schedule": true
+  },
+  "domain": {
+   "not_before": "2026-12-01T18:41:43Z",
+   "not_after": "2027-03-01T18:41:42Z"
+  },
+  "cron_lines": 2,
+  "tls_config_changed": false
+ },
+ "commands_checked_on_host": {
+  "dockerd_validate_forward_config": "configuration OK",
+  "dockerd_validate_rollback_config": "configuration OK",
+  "dockerd_validate_broken_file": "refused",
+  "compose_up_dry_run": "Running (no change planned)",
+  "compose_config_quiet": "ok",
+  "daemon_json_after": "absent",
+  "verify_tool_on_current_containerd_host": {
+   "failed": [
+    "classic store active",
+    "image ID equals configuration digest",
+    "container runs that image"
+   ],
+   "passed": [
+    "platform linux/amd64",
+    "exactly one container",
+    "runtime configuration unchanged",
+    "health ok"
+   ],
+   "expected": true
+  }
+ },
+ "oci_boot_volume_backup": {
+  "created": true,
+  "reported_by": "the operator (not seen by the assistant: it needs the OCI key passphrase)",
+  "verified_independently": false,
+  "name": "document-storage-api-pre-docker-store-migration-20261202",
+  "lifecycle_state": "AVAILABLE",
+  "type": "FULL",
+  "source": "MANUAL",
+  "volume_size_gb": 50,
+  "unique_backup_size_gb": 9,
+  "free_tier_retained": true,
+  "created_utc": "2026-12-02T02:53:43Z",
+  "taken_after": [
+   "image archive 02:23 UTC",
+   "host configuration backup 02:2x UTC"
+  ],
+  "host_changed_since": false,
+  "backups_now": "two (the pre-adoption backup of 2026-11-30 and this one), within the allowance of five",
+  "expected_cost": "none (Free-tier retained)",
+  "if_ever_charged": "about 0.23 USD a month for 9 GB at the earlier, unconfirmed Object Storage price",
+  "next_step": "operator checks Cost Analysis the next day; keep until the migration is accepted and M2 has run"
+ },
+ "rollback_safety_corrections": {
+  "audit_found": [
+   "six unbounded until-loops in the plan and the checklist",
+   "guards written as '|| echo STOP' or '|| { echo; false; }' that do not halt a pasted block",
+   "no timeout on docker save, docker load, compose up or systemctl restart",
+   "the rollback overwrote /etc/docker/daemon.json without checking it was still the file the procedure wrote"
+  ],
+  "fixed": [
+   "every command line is an && chain that halts at its first failure",
+   "new read-only check modes: guard running|none (fails closed when Docker does not answer), wait-docker, wait-health, same",
+   "bounded waits (120 s Docker, 300 s health) and timeouts (docker save 900 s, docker load 600 s, compose up 300 s, systemctl restart 180 s)",
+   "the rollback runs 'same forward-daemon.json /etc/docker/daemon.json' before writing, so an unrelated setting is never overwritten; an absent file means the store was never switched",
+   "the prober is bounded to an hour"
+  ],
+  "new_modes_run_on_the_production_host_read_only": {
+   "guard_running_while_container_runs": "FAIL (correct)",
+   "guard_none_while_container_exists": "FAIL (correct)",
+   "wait_docker_5": "PASS",
+   "wait_health_5": "PASS",
+   "wait_health_unreachable_3s": "gave up after 3 s",
+   "same_identical": "PASS",
+   "same_different": "FAIL",
+   "same_missing": "FAIL",
+   "chain_stops_at_failed_guard": true,
+   "state_unchanged": "container running, 0 restarts, daemon.json absent"
+  }
+ },
+ "recheck_after_oci_backup": {
+  "time_utc": "2026-12-02T03:02Z",
+  "non_volatile_facts_differing_from_the_first_inventory": 0,
+  "container": "same id prefix, started 2026-11-29, 0 restarts",
+  "containerd_kib": 2483288,
+  "daemon_json": "absent",
+  "health": "ok",
+  "external_checks": "20 of 20 passed",
+  "certificates": {
+   "address_not_after": "2026-12-08T16:25:22Z",
+   "domain_not_after": "2027-03-01T18:41:42Z"
+  },
+  "memory_available_mib": 622,
+  "disk_available": "40G"
+ },
+ "tests": {
+  "file": "tests/test_docker_store_tools.py",
+  "passed": 33,
+  "environment": "30 on Windows plus the 3 POSIX shim tests in WSL (Linux); CI runs all of them",
+  "covers": [
+   "archive identity and tamper detection",
+   "no secret values in summaries",
+   "bounded waits and halting guards in the procedure documents",
+   "the guard, wait and same modes against stand-in docker, ss and curl, including fail-closed when Docker is down"
+  ]
+ },
+ "merge_conflicts": {
+  "pr": 99,
+  "mergeable": "clean",
+  "reviews_or_comments": 0,
+  "note": "the PR adds files only; no conflict to resolve"
+ }
+}

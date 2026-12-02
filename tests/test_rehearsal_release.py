@@ -40,11 +40,20 @@ def host_image(**changes: Any) -> dict[str, Any]:
     return image
 
 
+def smoke_receipt(**changes: Any) -> dict[str, Any]:
+    """What the smoke test script writes after it has run against the image."""
+    receipt: dict[str, Any] = {"image_id": IMAGE_ID, "git_commit_sha": SHA, "result": "passed", "failed_step": "",
+                               "executed_at": "2026-12-01T10:05:00Z"}
+    receipt.update(changes)
+    return receipt
+
+
 def generated(**changes: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     values: dict[str, Any] = {
         "reference": REFERENCE, "image": host_image(), "config_digest": IMAGE_ID,
         "archive_sha256": "d" * 64, "tested_image_id": IMAGE_ID, "commit": SHA,
         "branch": "yashwanth-hw3-m2-release", "build_number": "20261201100000",
+        "smoke_report": smoke_receipt(),
     }
     values.update(changes)
     return rehearsal_manifest.evidence(**values)

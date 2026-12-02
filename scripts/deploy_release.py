@@ -143,6 +143,22 @@ class DeploymentConfig:
     agent_port: int = 8001
     # A manual rehearsal with a registry on this host (release_manifest.py).
     rehearsal: bool = False
+    # Who ran the external checks (public HTTPS, gateway, closed ports) before this finalization. The tool cannot see
+    # them; it records what its caller states, and says so (external_checks_record).
+    external_checks_source: str | None = None
+
+
+# What the records say about the external checks, by who states that they passed. Nothing here is verified by this tool.
+EXTERNAL_CHECK_RECORDS = {
+    "protected_workflow": "passed_by_protected_workflow",
+    "operator_manual": "passed_by_operator_manual_checks",
+}
+UNSTATED_EXTERNAL_CHECKS = "asserted_by_caller_source_not_stated"
+
+
+def external_checks_record(config: DeploymentConfig) -> str:
+    """The value recorded as `external_checks`: the caller's stated source, never a guess in favour of the workflow."""
+    return EXTERNAL_CHECK_RECORDS.get(config.external_checks_source or "", UNSTATED_EXTERNAL_CHECKS)
 
 
 @dataclass(frozen=True)
@@ -1516,7 +1532,7 @@ def complete_promotion_records(
         "deployment_id": config.deployment_id,
         "result": "succeeded",
         "candidate": committed,
-        "external_checks": "passed_by_protected_workflow",
+        "external_checks": external_checks_record(config),
         "history_file": str(attempt_path.relative_to(config.state_dir)),
         "recorded_at": committed.get("updated_at"),
     }
@@ -2125,7 +2141,7 @@ def finalize_rollback(
         {
             "status": "rollback_succeeded",
             "running": running,
-            "external_checks": "passed_by_protected_workflow",
+            "external_checks": external_checks_record(config),
             "external_recovery_verification": "passed",
             "completed_at": now,
             "updated_at": now,
@@ -2465,6 +2481,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--rehearsal", action="store_true",
         help="manual rehearsal: accept a labelled rehearsal manifest from a registry on this host",
     )
+    parser.add_argument(
+        "--external-checks-source", choices=sorted(EXTERNAL_CHECK_RECORDS),
+        help="who ran the external checks before finalize/recover; recorded as stated, never verified. "
+        "protected_workflow is for the deployment workflow only and is refused with --rehearsal",
+    )
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--authorized-image-repository", required=True)
     parser.add_argument("--deployment-id", required=True)
@@ -2490,6 +2511,8 @@ def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
         raise DeploymentError("host port is invalid")
     if args.host_port == args.agent_port:
         raise DeploymentError("the API and agent need different ports")
+    if args.rehearsal and args.external_checks_source == "protected_workflow":
+        raise DeploymentError("a manual rehearsal has no protected workflow; use --external-checks-source operator_manual")
     if args.mode != "rebaseline" and not (args.manifest and args.trusted_origin):
         raise DeploymentError(f"{args.mode} needs --manifest and --trusted-origin")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.agent_container_name):
@@ -2515,7 +2538,7 @@ def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
         min_available_memory_mb=args.min_available_memory_mb, docker_sudo=args.docker_sudo,
         registry_auth=auth, allow_unknown_memory=args.allow_unknown_memory,
         docker_storage_path=args.docker_storage_path,
-        rehearsal=args.rehearsal,
+        rehearsal=args.rehearsal, external_checks_source=args.external_checks_source,
     )
 
 

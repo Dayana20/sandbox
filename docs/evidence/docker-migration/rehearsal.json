@@ -1,0 +1,44 @@
+{
+ "date": "2026-12-01 (laptop, WSL2)",
+ "environment": "isolated Docker engine run from a throwaway directory: static docker 29.9.3, its own containerd 2.4.2 and runc 1.5.2 (the production versions), own socket and data root, no firewall changes; Docker Desktop and the disposable VM were not used",
+ "script": "scripts/rehearse_docker_store_migration.sh run-all",
+ "report": "rehearsal-report.txt",
+ "stand_in": "the M1 Dockerfile and compose.yaml at commit 483e58c, built with BuildKit through buildx (so the image is an OCI index with an attestation, like production), synthetic environment and secrets, no production data",
+ "starting_point_matches_production": {
+  "no_daemon_json": true,
+  "image_store": "containerd",
+  "docker_image_id_is_index_digest": true,
+  "docker_diff": [
+   "C /app",
+   "A /app/secrets"
+  ]
+ },
+ "checks_passed": "all (see the report): store switch, invisibility of the old state, archive identity, load, recreate without building, verification script, runtime configuration identical, rollback by explicit setting, daemon.json removal is not a rollback, forward again",
+ "timings_seconds_laptop_class": {
+  "stop_application": 1.4,
+  "switch_store": 2.2,
+  "load_archive": 15.7,
+  "recreate": 1.5,
+  "until_health_ok": 1.6,
+  "total_interruption": 22.3,
+  "earlier_manual_run_total": 28.0,
+  "note": "a laptop with a fast disk and no CPU steal; the production host's CPU is throttled (steal 19% idle), so production will be slower. Not a production measurement"
+ },
+ "storage_seen_in_the_first_run_kib": {
+  "containerd_store_after_build": 1874432,
+  "classic_overlay2_after_load_and_one_container": 573968
+ },
+ "identifiers_of_the_stand_in": "differ from run to run; the three kinds are in the report: Docker image ID (index digest), amd64 manifest digest, configuration digest",
+ "release_tool_checks": {
+  "containerd_store": "verify_image refuses: pulled image configuration ID does not match the manifest",
+  "classic_store": "verify_image passes its ID comparison (it then stops only at the registry-digest check, because the stand-in was never pushed)",
+  "legacy_m1_rollback_target": "preserve_legacy_image and verify_rollback_image succeed in both stores"
+ },
+ "limitations": [
+  "Not the production host: no CPU throttling, different disk, no Nginx, no real network.",
+  "The engine's containerd is a second process started by the script; production's is a system service, with the same version and the same `--containerd` arrangement.",
+  "The stand-in image is not the production image (it was built from the same source at the same commit, now); the production image's archive does not exist yet.",
+  "No reboot was tested.",
+  "Rollback was timed only as part of the manual runs, not separately."
+ ]
+}
