@@ -1,11 +1,24 @@
-# The Slack bot: gateway routing and deployment assessment (optional, extra credit)
+# The Slack bot: deployment (optional, extra credit)
 
-Written 2026-12-02 from PR #105 (`laya/slack-bot`, `adecd9c`) and PR #103's gateway. **Nothing here is deployed, and the bot is not part of
-the core release:** the terminal client and everything in [HW3-M2-GATEWAY-AUTH.md](HW3-M2-GATEWAY-AUTH.md) work without it. This branch
-(`yashwanth-hw3-m2-slack-gateway`, no pull request) holds only the gateway side, until the authentication contract in section 2 is agreed with
-Laya and Annie.
+Branch `yashwanth-hw3-m2-slack-deployment`, stacked on PR #105 (`laya/slack-bot`, `6eb945f`) with `hw3-milestone2` merged in. **Nothing
+here is deployed.** The bot stays optional: a release without its env file is exactly the two-service release it was before, and the
+core CLI release does not depend on any of this.
 
-## 1. What is prepared: two POST routes, one optional file
+## 1. Architecture
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Packaging | **The same immutable image** as the API and the agent: `clients/slack/docbot` and the CLI's HTTP clients (`clients/cli/documentagent`) are copied in (`Dockerfile`, `.dockerignore`); label `org.docstore.slack-bot=1` | One digest is one release: identity, publication, rollback and evidence stay as they are. The bot imports only `httpx`, `fastapi` and `uvicorn`, already pinned runtime dependencies (`tests/test_slack_deployment.py` checks it), so no dependency or provenance change. The earlier separate-image option assumed a new dependency (`rich`) and a release tool that knew two services; neither holds now |
+| Service | `slack` in `compose.production.yaml`, behind the `slack` profile | Not rendered or started unless the release tool is given `--slack-env`; uid 10001, `127.0.0.1:8002`, 128 MiB (65.5 MiB measured at idle), 0.25 CPU, 64 processes, read-only root, no capabilities, no volumes, health check on `/health` |
+| Token exchange | Network `slack-api` (internal, `10.254.254.8/29`): the API at `.10` under the name `execution-api`, the bot at `.11`. `DOCBOT_TOKEN_URL=http://execution-api:8000` is set by Compose | `POST /v1/auth/slack/bot-token` is outside the API's HTTPS-origin check and verifies the bot's secret and Slack's signature itself. The gateway keeps it behind its login |
+| User calls | `DOCBOT_API_URL` / `DOCBOT_AGENT_URL` = the production origin and `/agent` (the HTTPS gateway), over the bot's own network `slack-egress` | The API's origin check and the gateway's Bearer forwarding apply exactly as for the CLI. No new trusted address: `FORWARDED_ALLOW_IPS` is unchanged on both services |
+| Isolation | The bot is **not** on `backend` (database), `agent-api` or the default network; nothing else is on `slack-egress` | The release tool refuses a rendered Compose that puts the bot anywhere else |
+
+**Known limitation (same as the agent's today):** on `slack-api` the bot can reach any API route, including the legacy shared-account
+routes the gateway protects with its login (`/files`, `/workflows/meeting`), which have no authentication in the API. The agent has the same
+reach on `agent-api`. Closing it means authenticating those routes in the API: a separate decision.
+
+## 2. Gateway: two POST routes, one optional file
 
 `infra/nginx/optional/slack-bot.conf` is **not installed by default**. Both 443 servers `include /etc/nginx/docstore-optional/*.conf;`
 (an empty or missing directory is fine; Nginx 1.24 tested), so the committed gateway is the same with or without the bot, and removing
@@ -29,81 +42,37 @@ until then): a correctly signed request is accepted; unsigned, wrong secret, sta
 signature are all `401`; spoofed `Authorization`, cookie, bot secret and forwarded headers, or a valid gateway login, do not make an
 unsigned request acceptable. `scripts/lab_gateway_checks.sh` with `CHECK_SLACK_BOT=1` checks the same from outside with no secret.
 
-## 2. The authentication contract (to agree before this is merged)
+## 3. Release tool (`scripts/deploy_release.py`)
 
-1. **`/v1/auth/slack/bot-token` is internal.** The bot reaches it on the host's loopback (or the Docker network) with `X-Bot-Secret` plus
-   Slack's own signed request. The API's production origin check does not cover that path, so it works over plain HTTP. This is why no
-   gateway exemption exists or is needed.
-2. **Finding: the bot's calls after that are refused in production mode, the same way as the agent's.** The bot sends the 5-minute credential
-   to `DOCBOT_API_URL` and `DOCBOT_AGENT_URL`, both `http://127.0.0.1:...` by default and by its README. The API refuses a workflow,
-   proposal or whoami request that did not arrive as HTTPS for the production host (`403`), exactly as in
-   `test_the_api_refuses_the_agents_plain_http_call_to_the_container_address`. The bot's local stack uses development sign-in (its README), which is why this does not show there.
-3. **Do not fix it with a trusted network.** No address, network or "internal" flag may stand in for the origin check or the credential.
-4. **Recommended: split the bot's URLs, so it needs nothing from Annie's change.** Everything the bot calls with a user's credential is a
-   route the gateway already forwards a Bearer token to (`POST /v1/workflows`, `GET /v1/proposals/{id}`, `POST .../decision`, and the agent's
-   `POST /v1/agent/runs` and `.../messages`; the token is an ordinary `sfcli_` credential). So:
-   `DOCBOT_API_URL=https://<domain>` and `DOCBOT_AGENT_URL=https://<domain>/agent` for the user's calls, and a **new** setting for the token
-   call that stays internal (for example `DOCBOT_TOKEN_URL=http://127.0.0.1:8000`). That is a small change to `clients/slack/docbot` (Laya).
-   It adds no trusted address and no bypass, and the bot then behaves like the CLI.
-5. **If Annie's design is adopted instead** (the caller says which request it is acting for, and the API trusts the caller's address), the
-   bot would need the same, plus its own address in `FORWARDED_ALLOW_IPS`. That widens trust to one more process; prefer 4.
-6. **Open questions:** Annie, which of 4 or 5 does the agent's fix use (the bot should not differ)? Laya, will the bot take a separate token
-   URL? Shini, the replay table (below).
-
-## 3. Deployment assessment: the minimum reliable approach
-
-**Facts, measured or read from the code:**
-
-| Fact | Value |
+| Behaviour | Detail |
 | --- | --- |
-| Bot memory (PR #105's code, Python 3.14.10, `uvicorn[standard]` 0.54.0, one worker) | **65.5 MiB resident at idle, unchanged after 60 signed requests** (measured locally; made-up secrets, no network). Allow 128 MiB |
-| Memory on the 1 GB VM (952 MiB) | Measured peaks: API 364 of 512, agent 127 of 192, database 61 of 192, at least 349 MiB available under load ([capacity](HW3-M2-CAPACITY.md)). The limits already add up to 896 MiB; a 128 MiB bot makes 1024 MiB on paper, about 620 MiB of real peaks |
-| What the bot needs | Python 3.14 (its `requires-python`), `fastapi`, `uvicorn`, `httpx` (already in the image) and **`rich`** (the CLI's formatter, which the bot imports) and the `documentagent` and `docbot` packages |
-| What the release image holds | `app`, `services`, a few scripts. **Not** `clients/`, **not** `rich`. The production host's Python is 3.12.3 (seen in the preflight), so a host-side virtual environment needs a Python 3.14 that is not installed |
-| The release tool | Knows exactly two services (`api`, `agent`): identity, readiness, known-good record and rollback are written for those two (`deploy_release.py`, `api_service`, `agent_service`) |
-| The bot's health | `GET /health` on its own port; the gateway never exposes it |
+| Turning it on | `--slack-env <file>`; `run_digest_deployment.sh` passes `~/sandbox/slack.env` when that file exists, for every mode, so a deployment, its finalization and its rollback agree |
+| Off | The compatibility record, Compose commands (no `--profile`), interpolation and started services are **byte-for-byte as before**, so known-good records made before the bot stay compatible |
+| On | One digest starts `api`, `agent` and `slack`; identity, readiness (`/health`) and the known-good record cover all three; the record gains the bot's env path, names, keyed fingerprint, container and port |
+| Image capability | The bot is started only from an image labelled `org.docstore.slack-bot=1`; checked before replacement and before a rebaseline turns it on |
+| Env file | Only `SLACK_SIGNING_SECRET`, `SLACK_BOT_API_SECRET`, `DOCBOT_API_URL` (= the production origin), `DOCBOT_AGENT_URL` (= origin + `/agent`). Refused: a database URL, provider, model or agent settings, other `SLACK_*` secrets, `DOCBOT_TOKEN_URL`, `DOCBOT_DEV_SIGN_IN`; secrets that differ from the API's (compared, never printed); production sign-in off |
+| Rendered Compose | Bot on `slack-api` and `slack-egress` only, no volumes, read-only root, fixed token URL, dev sign-in `0`; when off, the bot must not be rendered at all |
+| Rollback | Replacement and rollback remove every release container the target does not run. Rolling back the **first** release to Milestone 1 removes the agent and the bot. A rollback target recorded without the bot never gets it back. A leftover bot that no release recorded stops a release before anything changes |
+| Turning it on or off later | A configuration change: `rebaseline`. It records the current configuration and runs what it says (it removes the bot when turned off) |
+| Publication | `publish-image.yml`'s smoke test checks the label, imports the bot, starts it as uid 10001 (local sign-in, throwaway secret) and requires `/health`; `scripts/recovery/smoke.sh` checks the import when the label is present |
 
-| | A. A service on the host (systemd, a virtual environment) | B. A third service in `compose.production.yaml` (extend the digest-pinned architecture) | C. A separate optional Compose project, its own small image pinned by digest |
-| --- | --- | --- | --- |
-| Release identity | None: a checkout and whatever `pip` installed | Same digest as the API: good, **but** the image must gain `clients/`, `rich` and a Dockerfile change, so the **core** release image changes for an extra-credit feature, and the tool does not record or verify the third container | Its own digest, recorded by hand in the evidence; the core image is untouched |
-| Supervision | systemd `Restart=on-failure` | Docker `restart: unless-stopped` | Docker `restart: unless-stopped` |
-| Health | A `curl` on `127.0.0.1:8002/health` by hand | The same in Compose; the tool would ignore it | Compose healthcheck on `/health`; the external check is `CHECK_SLACK_BOT=1` |
-| Rollback | Stop the unit; downgrade the checkout by hand | Needs new code in the release tool and its tests (readiness, known-good, rollback for a third service) | `docker compose -p ... down` for the bot; the core release is untouched; the bot's image changes only by pinning a previous digest |
-| Can it block the core release? | Needs a new interpreter on the host | **Yes**: image, tool and tests change | **No** |
-| Work before the lab | A Python 3.14 install, a unit file, a checkout on the host | A Dockerfile change, a runtime dependency and provenance update, tool changes, tests | One small Dockerfile for `clients/slack` + `clients/cli`, one Compose file, a manual `docker save`/`load` like the rehearsal image |
+## 4. Enabling it on a host (after #105 is merged and released; not before)
 
-**Recommendation: C.** It is the only option that cannot delay or change the core CLI release, gives the bot an immutable identity, a
-supervisor and a health check, and rolls back by removing one project. B is the right long-term shape if the bot becomes core, and is
-not minimal tonight; A adds a host dependency (a second Python) that the platform deliberately avoids. **Not built here:** the
-Dockerfile and Compose file for C are written once the contract in section 2 is settled, because the URLs and secrets in them depend on it.
-
-## 4. Exact requirements to run it on the lab (all optional; none is on the core path)
-
-1. **Contract** (section 2) agreed, and the bot's token URL split (Laya).
-2. **Database:** migration `0010_slack_request_replays` reviewed by Shini and applied; **and `DELETE` on `slack_request_replays` granted to the API's
-   role** (the bot's replay cleanup deletes rows, and `docstore_app` has no `DELETE`; the same defect as for `provider_oauth_transactions`,
-   [GATEWAY-AUTH section 9](HW3-M2-GATEWAY-AUTH.md)). Check: `SELECT has_table_privilege('docstore_app','slack_request_replays','DELETE')` prints `t`.
-3. **API settings** (in the runtime environment file, never in git): `SLACK_SIGNING_SECRET` (16+ characters) **and** `SLACK_BOT_API_SECRET`
-   (32+ characters), both or neither (the API refuses to start with one), on top of the production sign-in settings. Then `rebaseline`.
-4. **The bot's own settings:** the same two secrets, the public API and agent URLs, the internal token URL; no `DOCBOT_DEV_SIGN_IN`. Mode 600.
-5. **The bot container:** its own image by digest, `user 10001`, `mem_limit 128m`, `pids_limit 64`, `restart: unless-stopped`, port
-   `127.0.0.1:8002:8002`, healthcheck on `/health`, joined to the core project's default network (external) and able to reach the public
-   name (`extra_hosts: <domain>:host-gateway`, and the firewall must allow the bridge to reach port 443).
-6. **Gateway:** `install -d /etc/nginx/docstore-optional`, install `slack-bot.conf` there, `nginx -t`, reload. Then
+1. **Subnet:** `10.254.254.8/29` must not overlap anything on the VM: the read-only check in the final runbook (section 8.4) with this subnet.
+2. **API settings:** `SLACK_SIGNING_SECRET` and `SLACK_BOT_API_SECRET` in `~/sandbox/.env` (mode 600), both or neither.
+3. **Bot settings:** `~/sandbox/slack.env` from `infra/lab/slack.env.example`, mode 600, the same two values, the host's origin.
+4. **Rebaseline** the current release (it must be a Slack-capable image). The tool refuses otherwise and says why.
+5. **Gateway:** install `infra/nginx/optional/slack-bot.conf` into `/etc/nginx/docstore-optional/`, `nginx -t`, reload; then
    `CHECK_SLACK_BOT=1 bash scripts/lab_gateway_checks.sh <domain>`.
-7. **Slack app:** Request URLs `https://<domain>/slack/commands` and `/slack/interactions`; scope `commands`; reinstall. Each user signs in with
-   Slack once (`/v1/auth/slack/start`).
-8. **Verify by hand** in the workspace: `/docagent help`, `readiness <project>`, a review with Approve and Reject, and a user who has not
-   signed in (they get the sign-in link).
-9. **Rollback:** stop the bot project; remove `slack-bot.conf` and reload (the two routes disappear); unset the two secrets in the API's file and
-   `rebaseline` only if the API's routes should go too. The core release is not touched by any step.
+6. **Egress:** from the bot container, `https://<domain>/health` must answer (the host firewall must let the Docker bridge reach port 443).
+7. **Slack app:** Request URLs `https://<domain>/slack/commands` and `/slack/interactions`; users sign in with Slack once.
+8. **Turning it off:** remove `slack.env`, rebaseline (the bot is removed), remove `slack-bot.conf` and reload.
 
-## 5. Blockers by owner
+## 5. Integration dependencies (not done here)
 
-| Owner | Blocker |
+| Owner | Dependency |
 | --- | --- |
-| **Laya** | Split the bot's token URL from its user-call URLs (section 2, item 4); agree the contract; `rich` and the `clients/` packages in whatever image carries the bot |
-| **Annie** | The agent's origin-check fix and which mechanism it uses (the bot must not need a different one) |
-| **Shini** | Review `0010`; the `DELETE` grants (this and `provider_oauth_transactions`) |
-| **Yashwanth** | After the contract: the Dockerfile and Compose file for option C, merge this branch with #103 |
-| **Dayana** | Nothing new: Slack sign-in and the allowed-workspace list the bot reuses are hers and already built |
+| **Laya** | `clients/slack/docbot/config.py` accepts only a loopback or HTTPS token URL, so it **refuses** `DOCBOT_TOKEN_URL=http://execution-api:8000` and the containerised bot will not start. Needed: accept the internal API name (for example plain HTTP to the host `execution-api` only). Not changed here |
+| **Laya, Shini** | PR #105 updated against `hw3-milestone2`; migration `0011`'s role-existence guard; privilege tests |
+| **Laya, Shini** | Publication validation dependencies for the Slack client, if the bot's own tests join the root suite (today they run in their own CI step) |
+| **Yashwanth** | After #105's final version: merge it into this branch, rerun `tests/test_slack_deployment.py` and the Nginx suite (the real bot behind the real gateway runs when its code is present), then the lab steps in section 4 |
