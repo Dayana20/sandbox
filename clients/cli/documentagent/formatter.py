@@ -24,6 +24,7 @@ STEP_LABELS: dict[str, str] = {
 # Agent tool name (services/agent/tools.py) -> what the user sees.
 TOOL_LABELS: dict[str, str] = {
     "find_projects": "Look up matching projects",
+    "find_trello_lists": "Look up your Trello lists",
     "review_readiness": "Check notes, issues and meetings",
     "prepare_project_review": "Prepare the review document",
     "get_workflow_status": "Check a workflow",

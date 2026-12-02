@@ -187,7 +187,8 @@ def main() -> None:
     if settings.model_provider == "fake":
         raise SystemExit("Set AGENT_MODEL_PROVIDER to anthropic or openai: evaluations need a real model.")
     authorization = f"Bearer dev:{args.user}"
-    api = HttpExecutionApi(settings.execution_api_url, authorization, settings.request_timeout_seconds)
+    api = HttpExecutionApi(settings.execution_api_url, authorization, settings.request_timeout_seconds,
+                           shared_storage=settings.shared_storage)
     storage = Storage(settings.execution_api_url, authorization)
     limits = RunLimits(settings.max_steps, settings.max_seconds, settings.max_total_tokens)
     price_in = float(os.getenv("AGENT_PRICE_INPUT_PER_MTOK", "0"))

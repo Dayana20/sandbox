@@ -251,7 +251,7 @@ Nothing below was changed. None of it breaks while the IP endpoint stays.
 | `docs/HW3-M2-INFRASTRUCTURE-AUDIT.md`, `HW3-M2-TERRAFORM.md`, `infra/terraform/**` | The VM's ephemeral address as an inventory fact | Leave |
 | `infra/terraform/scripts/adoption/*` (`health-check.ps1`, `host-check.sh`) | Public checks and SSH by IP from `adoption.json` | Leave |
 | `tests/test_infra_files.py`, `test_terraform_infra.py`, `test_nginx_gateway.py`, `test_load_report.py` | Pin the IP in the gateway file or use it as a fixture | Unchanged |
-| The agent service | None: it calls the API at `http://api:8000` on the Compose network | Nothing to do |
+| The agent service | None: it calls the API at `http://execution-api:8000` on the internal `agent-api` network | Nothing to do (docs/HW3-M2-GATEWAY-AUTH.md, section 4) |
 
 ## For Dayana: authentication and the OAuth callbacks
 
