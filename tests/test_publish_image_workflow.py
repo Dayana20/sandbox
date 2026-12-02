@@ -477,3 +477,16 @@ def test_ci_covers_milestone2_without_expanding_live_provider_secrets():
     assert "hw3-milestone1" in conformance_if
     assert "hw3-milestone2" not in conformance_if
     assert "mypy ." in ci_text
+
+
+def test_publication_installs_the_cli_client_exactly_as_ci_does():
+    # Run 46987872787 failed at mypy (rich, keyring missing): ci.yml installed the CLI client
+    # and the publishing validation did not. Installed after the provenance check, before the tests.
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    ci_step = next(s for s in ci["jobs"]["test"]["steps"] if s.get("name") == "Install the CLI client")
+    names = step_names("validate")
+
+    assert named_steps("validate")["Install the CLI client"]["run"] == ci_step["run"]
+    assert names.index("Verify partner dependency provenance") < names.index("Install the CLI client")
+    assert names.index("Install the CLI client") < names.index("Run required tests")
+    assert names.index("Install the CLI client") < names.index("Check types")
