@@ -13,8 +13,36 @@ addresses, keys, passwords or raw logs.
 | Final release identity equals starting identity? | Yes: `rec-s1-deploy-b`, `d932d82`, same image ID and digest. `last-outcome.json`: `candidate_result: failed`, `rollback_result: rollback_succeeded`, `external_recovery_verification: passed`, `known_good_preserved: true` |
 | Data comparison result | `snapshot.py compare before after`: `IDENTICAL: the invariants hold` |
 | Operator interventions and anything not covered by the runbook | See below |
-| Environment restored and verified? | Rehearsal registry stopped by the performer. The operator's deployed-host verification, production `/health` check and removal of the performer's temporary key and address: confirmed by Yashwanth (see the PR) |
+| Environment restored and verified? | Rehearsal registry stopped by the performer. The operator's deployed-host verification, production `/health` check and removal of the performer's temporary key and address: confirmed by Yashwanth (see the PR). **Corrected below: only part of this was confirmed** |
 | Pass / fail / not verified, and why | **Pass.** The failing release never became known-good, the host rolled back by itself from the verified local image, outside checks passed, and the release and data afterwards are identical to before |
+
+## Correction and provenance (added 2026-12-02, after the exercise)
+
+The row "Environment restored and verified?" above overstates what was checked. As reported by the observer:
+
+| Restoration item | State |
+| --- | --- |
+| Rehearsal registry stopped | Done (performer) |
+| Performer's SSH public key removed from the lab | Done; a search for it returned **0** entries (observer) |
+| Performer's three temporary ingress rules removed; the original four rules present | Done (observer, OCI) |
+| Performer's SSH sessions ended | **Not independently confirmed** |
+| Operator's full deployed-host verification (`disposable.ps1 -Action verify -State deployed`) after the exercise | **Not rerun** |
+| Production `/health` after the exercise | **Not rechecked** |
+
+The **Pass** verdict concerns the recovery itself and stands. The three open items are recorded as open in
+[HW3-M2-FINAL-EXECUTION-RUNBOOK.md](../../HW3-M2-FINAL-EXECUTION-RUNBOOK.md#55-closing-the-exercise) and must be done
+before any further lab change.
+
+**Where each figure comes from.**
+
+| Evidence | Source | Kind |
+| --- | --- | --- |
+| Timeline, detection 111.1 s, rollback 51.6 s, `last-outcome.json` fields, `IDENTICAL`, three healthy containers | The performer's terminal on the lab (`timeline.py`, `last-outcome.json`, `snapshot.py`, `docker ps`) and the two screenshots | **Teammate-reported**, from the release tool's own records |
+| Outside outage: 1,761 samples, 272 failed (`502`), 1 outage, 139.11 s observed, 140.13 s upper bound | The observer's outside prober (`probe`), raw file `probe-shini.txt` | **Independently observed** from outside the VM. Recomputed from the raw file on 2026-12-02: first failed sample 18:10:13.360, last 18:12:32.467 UTC; window 18:06:31 to 18:21:31 UTC. The raw file stays with the operator and is not committed |
+| Outside checks before `finalize` | The observer (`external.py checks`) | Independently observed; recorded by the tool as stated, not verified by it |
+
+The outside outage ends at 18:12:32, before the tool's `rollback_external_verification` at 18:12:55: the restored API
+answered the gateway before the tool finished its own host checks.
 
 ## Timeline (from `timeline.py indep-shini-1`)
 
