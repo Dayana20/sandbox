@@ -23,13 +23,14 @@ reuses the existing SQLAlchemy database setup and `users` table:
 | `0005` | Adds Slack identities, sessions, provider connections, and Slack/provider OAuth transaction tables linked to existing users. |
 | `0006` | Adds `revoked_at` to provider connections. This is a separate migration because some local test databases had already applied `0005`; changing `0005` would not update them. |
 | `0007` | Adds independent, hashed CLI credentials with expiry and revocation. |
+| `0008` | Serializes provider lifecycle changes and invalidates earlier authorization starts. |
 
 `0005` creates the tables; it does not transfer connections from the
 in-memory prototype. Those accounts must be connected again when first using
 database-backed mode. `0006` leaves existing connections intact and gives
 them a null `revoked_at` value. The store ignores revoked records and clears
-that value when a connection is saved again. A user-facing disconnect and
-provider-side revocation are not implemented yet.
+that value when a connection is saved again. Disconnect behavior and its
+provider-specific limitations are described below.
 
 Session tokens and OAuth state are stored as hashes. Provider credentials,
 CSRF tokens, and OAuth verifier material are encrypted with
@@ -112,8 +113,8 @@ app credentials and register their exact `DROPBOX_USER_REDIRECT_URI`,
 `TRELLO_USER_REDIRECT_URI`, and `GOOGLE_CALENDAR_REDIRECT_URI` callbacks on the
 same HTTPS origin as Slack. The routes check session, CSRF, user and transaction
 binding and store encrypted credentials in the database. Restart the app after
-changing configuration. Disconnect, provider-side revocation, and the agent's
-real-session flow are not implemented;
+changing configuration. Provider disconnect is implemented as described below,
+but real-provider revocation and the agent's real-session flow need integrated testing;
 **do not treat this as a complete production-ready user flow**.
 
 Google prohibits raw non-localhost IP addresses in production OAuth redirect
@@ -236,9 +237,9 @@ Check and apply migrations to that exact SQLite URL:
 .venv/bin/alembic -x "url=$DATABASE_URL" current
 ```
 
-`heads` should show `0006 (head)`, and the final `current` should show
-`0006 (head)`. An existing `0005` database only needs the additive `0006`
-upgrade. A fresh database runs all earlier migrations in order. The explicit
+`heads` should show `0008 (head)`, and the final `current` should show
+`0008 (head)`. An existing `0007` database needs the additive `0008`
+upgrades. A fresh database runs all earlier migrations in order. The explicit
 `-x` URL ensures Alembic targets this test database even if
 `MIGRATION_DATABASE_URL` is set elsewhere. Never use these local commands on
 a shared or production database; coordinate those migrations with the
@@ -311,6 +312,56 @@ a fully isolated multi-provider flow. Existing local workflow requests without
 Dropbox, Google Calendar, and Trello have been connected with real accounts
 in local testing. If Trello reports `App not found`, check that the API key
 and OAuth app secret belong to the same Trello app.
+
+### Disconnect and reconnect
+
+The enabled provider routes accept `POST /v1/connections/{provider}/disconnect`
+for `dropbox`, `calendar`, or `trello`. Browser requests require a Slack session
+and CSRF token; database-backed CLI bearer credentials are also accepted.
+Disconnect blocks subsequent user-scoped access and invalidates earlier OAuth
+transactions, including callbacks already exchanging credentials. Operations
+that already obtained credentials or started provider requests are not cancelled.
+
+Dropbox and Trello attempt provider-side revocation. The API returns
+`{"status":"disconnected","provider_revocation":"confirmed"}` only when the
+provider confirms success, and then erases the stored encrypted credential.
+On an error or uncertain outcome, it returns `502`, keeps local access blocked,
+and retains the encrypted credential for retry. The status endpoint returns
+`revocation_pending`; repeat the disconnect request to retry. Reconnection is
+blocked while revocation is pending. A provider may reject a retry after it
+already processed a request whose response was lost; in that case, the API
+cannot safely claim success and an operator must investigate rather than bypass
+the pending state. Revoking a grant can affect other uses of the same provider
+account or grant. Test with disposable accounts first.
+
+Calendar disconnect is **local only** and erases the local credential. Its
+response says `provider_revocation: "manual"`; to remove Google's project-wide
+grant, use [Google account third-party connections](https://myaccount.google.com/connections).
+Removing that grant can affect other clients and scopes in the same Google
+Cloud project. An already-running OAuth callback can still receive credentials
+from the provider after local disconnect, although it cannot save them.
+
+In the signed-in browser, on `https://localhost:8000/v1/me`, open the developer
+console and run the following for an account you are willing to disconnect:
+
+```javascript
+(async () => {
+  const provider = "dropbox"; // Change to "trello" or "calendar".
+  const me = await fetch("/v1/me", {cache: "no-store"}).then(r => r.json());
+  const result = await fetch(`/v1/connections/${provider}/disconnect`, {
+    method: "POST",
+    headers: {"X-CSRF-Token": me.csrf_token}
+  });
+  console.log(result.status, await result.json());
+})();
+```
+
+Open the corresponding `/v1/connections/{provider}` status page afterward.
+It should show `not_connected` on success or `revocation_pending` on an
+unconfirmed Dropbox/Trello revocation. Repeat the connection snippet above to
+reconnect only after disconnect succeeds. Real provider behavior, especially
+Trello's OAuth 1.0 token deletion, must still be verified with a disposable
+account; mocked tests do not establish that the provider accepted a request.
 
 ### Verify the database-backed flow survives a restart
 

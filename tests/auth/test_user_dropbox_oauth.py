@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
@@ -126,6 +127,47 @@ def test_logout_during_exchange_prevents_saving(client, monkeypatch):
     )
     assert callback(c, state).status_code == 401
     assert c.app.state.user_connection_store.get_connection(alice.user_id, "storage") is None
+
+
+def test_invalidated_transaction_during_exchange_cannot_save_connection(client):
+    c, _, dbx = client
+    alice = sign_in(c)
+    state = state_from(start(c, alice))
+
+    def invalidate_during_exchange():
+        c.app.state.user_connection_store.invalidate_transactions(alice.user_id, "storage")
+        return SimpleNamespace(
+            account_id="dbid:account", name=SimpleNamespace(display_name="User")
+        )
+
+    dbx.users_get_current_account.side_effect = invalidate_during_exchange
+    assert callback(c, state).status_code == 400
+    assert c.app.state.user_connection_store.get_connection(alice.user_id, "storage") is None
+
+
+def test_disconnect_blocks_and_retries_provider_failure(client):
+    c, _, dbx = client
+    assert c.post("/v1/connections/dropbox/disconnect").status_code == 401
+    alice = sign_in(c)
+    assert callback(c, state_from(start(c, alice))).status_code == 200
+    pending_state = state_from(start(c, alice))
+    assert c.post("/v1/connections/dropbox/disconnect").status_code == 403
+    dbx.auth_token_revoke.side_effect = requests.Timeout("private-token")
+    response = c.post(
+        "/v1/connections/dropbox/disconnect", headers={"X-CSRF-Token": alice.csrf_token}
+    )
+    assert response.status_code == 502 and "private-token" not in response.text
+    assert c.get("/v1/connections/dropbox").json() == {"status": "revocation_pending"}
+    assert callback(c, pending_state).status_code == 400
+    assert start(c, alice).status_code == 409
+    dbx.auth_token_revoke.side_effect = None
+    response = c.post(
+        "/v1/connections/dropbox/disconnect", headers={"X-CSRF-Token": alice.csrf_token}
+    )
+    assert response.json() == {"status": "disconnected", "provider_revocation": "confirmed"}
+    assert c.get("/v1/connections/dropbox").json() == {"status": "not_connected"}
+    assert c.app.state.user_connection_store._connections[(alice.user_id, "storage")].refresh_token_encrypted == ""
+    assert callback(c, state_from(start(c, alice))).status_code == 200
 
 
 def test_invalid_state_missing_scopes_and_no_key(client, monkeypatch):
