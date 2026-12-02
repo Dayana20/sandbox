@@ -163,6 +163,30 @@ jobs:
           fi
           [ "$(git rev-parse HEAD)" = "$RELEASE_SHA" ]
 
+      # GitHub's runners use Docker's containerd image store, where `docker image inspect .Id` is the
+      # manifest digest. This workflow and scripts/deploy_release.py compare the image ID with the
+      # registry's configuration digest, which holds only in the classic store, the store the lab and
+      # production run (docs/HW3-M2-RELEASE-ENGINEERING.md, "The host's image store"). Publication run
+      # 46992994526 failed on exactly that. Switch before any image is built or loaded; refuse if it did not take.
+      - name: Use the classic Docker image store
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 - <<'PY'
+          import json, os
+          path = "/etc/docker/daemon.json"
+          config = json.load(open(path)) if os.path.exists(path) and os.path.getsize(path) else {}
+          config.setdefault("features", {})["containerd-snapshotter"] = False
+          with open(path, "w") as handle:
+              json.dump(config, handle, indent=2)
+          PY
+          sudo systemctl restart docker
+          if docker info --format '{{.DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            echo "::error::Docker still uses the containerd image store"
+            exit 1
+          fi
+          docker info --format 'storage driver: {{.Driver}}'
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -376,6 +400,30 @@ jobs:
             echo "::error::Release request is stale; ${AUTHORIZED_BRANCH} changed during approval"
             exit 1
           fi
+
+      # GitHub's runners use Docker's containerd image store, where `docker image inspect .Id` is the
+      # manifest digest. This workflow and scripts/deploy_release.py compare the image ID with the
+      # registry's configuration digest, which holds only in the classic store, the store the lab and
+      # production run (docs/HW3-M2-RELEASE-ENGINEERING.md, "The host's image store"). Publication run
+      # 46992994526 failed on exactly that. Switch before any image is built or loaded; refuse if it did not take.
+      - name: Use the classic Docker image store
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 - <<'PY'
+          import json, os
+          path = "/etc/docker/daemon.json"
+          config = json.load(open(path)) if os.path.exists(path) and os.path.getsize(path) else {}
+          config.setdefault("features", {})["containerd-snapshotter"] = False
+          with open(path, "w") as handle:
+              json.dump(config, handle, indent=2)
+          PY
+          sudo systemctl restart docker
+          if docker info --format '{{.DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            echo "::error::Docker still uses the containerd image store"
+            exit 1
+          fi
+          docker info --format 'storage driver: {{.Driver}}'
 
       - name: Download tested image artifact
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
