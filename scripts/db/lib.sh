@@ -47,6 +47,9 @@ running_compose_file() {
 # independent recovery exercise on Dec 2.
 require_same_compose_files() {
   running=$(running_compose_file)
+  # A release host (the release tool keeps .release-state/ here) always runs the
+  # database from compose.data.yaml, even when its container does not exist now.
+  if [ -z "$running" ] && [ -d .release-state ]; then running=compose.data.yaml; fi
   [ -n "$running" ] || return 0
   ours=$(basename "${COMPOSE_FILE:-compose.yaml}")
   ours=${ours%%:*}

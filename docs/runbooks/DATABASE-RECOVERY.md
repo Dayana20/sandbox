@@ -76,7 +76,16 @@ Decide this with the team: everything written after the backup will be lost.
    db scripts/db/promote_restore.sh docstore-restore-<time>
    db scripts/db/health.sh
    ```
-   It stops the API, the agent and the database, checks that the database really stopped, starts it on the restored volume and waits until it is healthy. Success ends with `promote_ok live_volume=… previous_volume=…`; only then does it write `DB_VOLUME_NAME=docstore-restore-<time>-data` into `.env` (keeping the file's owner and mode), so later `docker compose` commands and deploys keep using the restored data. If the switch fails it says `switch failed`, starts the database again on the previous volume, and leaves `.env` and the restored copy as they were: read its error, fix the cause, run it again. To switch back later, edit that line and run `db docker compose up -d db`. Remove the old volume only later, by hand, once everyone agrees it is not needed.
+   Before changing anything it checks that `DB_VOLUME_NAME` (your shell, or `.env`) names the volume the database actually runs on; if not, it stops and says so. It then stops the API, the agent and the database, checks that the database really stopped, starts it on the restored volume, waits until it is healthy and checks that the restored volume is the one mounted. Only then does it write `DB_VOLUME_NAME=docstore-restore-<time>-data` into `.env`, keeping the file's owner and mode (a new `.env` belongs to the user who ran `sudo`), so later `docker compose` commands and deploys keep using the restored data. What it ends with:
+
+   | Last line | Meaning | Do |
+   | --- | --- | --- |
+   | `promote_ok live_volume=… previous_volume=…` | Switched | Step 7 |
+   | `switch failed (…). The database is back on <previous> and healthy` | Nothing changed: `.env` and the restored copy are as they were | Fix the cause it names, run it again |
+   | `ROLLBACK FAILED (…)` | The database is down; nothing was deleted | Section 2, then escalate (section 5) |
+   | Any other `error:` before "stopping" | Refused before changing anything | Do what it says (usually `COMPOSE_FILE`, `DOCSTORE_IMAGE` or `DB_VOLUME_NAME`) |
+
+   **On a release host, the release owner must rebaseline before the next deploy.** `DB_VOLUME_NAME` in `.env` is part of the configuration fingerprint the release tool records, so the release tool's record no longer matches the host: before the next deploy, the known-good release is recreated with the new configuration (`python3 -m scripts.deploy_release rebaseline …`, Yashwanth; [HW3-M2-FINAL-EXECUTION-RUNBOOK.md](../HW3-M2-FINAL-EXECUTION-RUNBOOK.md), "Database recovery"). To switch back later, edit that line and run `db docker compose up -d db`. Remove the old volume only later, by hand, once everyone agrees it is not needed.
 7. **Before starting the API again**, do section 4.
 8. **Clean up** the key: `shred -u /tmp/key.txt`. (If you did not promote a restore target, remove it with `db scripts/db/cleanup_restore.sh docstore-restore-<time>`.)
 
