@@ -9,7 +9,7 @@ contacts neither production nor the disposable VM. Every figure comes from a rep
 
 | Question | Answer |
 | --- | --- |
-| Is the **infrastructure ready to rehearse** the final integrated release? | **Yes, with conditions.** The immutable release, rollback, recovery and capacity behaviour were exercised on the disposable VM with controlled providers and the scripted model. The VM must stay until the final rehearsal |
+| Is the **infrastructure ready to rehearse** the final integrated release? | **Yes, with conditions.** The immutable release, rollback, recovery and capacity behaviour were exercised on the disposable VM with controlled providers and the scripted model. The VM is retained until the final rehearsal is complete |
 | Is the **production launch ready**? | **No-go for now.** Production still runs the Milestone 1 application. Authentication, the agent's recovery behaviour (D1), database restoration by someone other than its author, deployed alerting, the production image store, official image publication and an independent recovery exercise are all unresolved. This document does not declare production readiness |
 
 ## Contents
@@ -76,7 +76,7 @@ documents cite, and must be checked against the assignment sheet.
 | Image store | **containerd** (Docker 29.9.3). The release tooling refuses it: [unresolved](#r-10) | Classic overlay2, as the tooling requires |
 | Terraform | Network and instance adopted into local state on 2026-12-01 (six resources, no change). The host itself (Docker, Nginx, certificates, DNS, cron) is **not** managed | Created through Terraform on 2026-12-01 with its own state folder (six resources) |
 | TLS | Let's Encrypt, publicly trusted: a short-lived certificate for the address (ends 2026-12-05 08:19 UTC) and one for `syncflow.duckdns.org` (ends 2027-03-01) | A test certificate; clients verify against the certificate the host published, never the operating system's store |
-| Retention | Permanent | **Destroy by 2026-12-08** (a tag and a promise, not automatic) |
+| Retention | Permanent | **Retained until the final integrated rehearsal is complete**, then destroyed. The recorded date of 2026-12-08 is a tag and a promise, not automatic deletion; it is extended only by an explicit, recorded decision if the rehearsal runs past it |
 
 Do not read this as "production runs Milestone 2". Production has not been deployed with the M2 stack, and no
 production configuration was changed in Phases 2 to 4.
@@ -295,7 +295,7 @@ login, and every user's review documents use one shared Dropbox account.
 | --- | --- | --- |
 | Production, for the address (short-lived) | Ends 2026-12-05 08:19 UTC. Cron renews three times a day; the first run inside Let's Encrypt's suggested window is about 01:17 UTC on 2026-12-02. A staging dry run succeeded | **Pending: renewal not yet observed** (operator action 2) |
 | Production, for the domain | Issued 2026-12-01, ends 2027-03-01; staging dry run succeeded; renewal expected from late January 2027 | **Dry run verified; real renewal not yet due** |
-| Disposable | A test certificate valid for the rehearsal; not renewed | n/a (teardown by 2026-12-08) |
+| Disposable | A test certificate valid for the rehearsal; not renewed | n/a (a self-signed test certificate issued for 8 days; an extension past 2026-12-08 also needs a new one) |
 | Renewal failure alerting | Host TLS expiry is not in the alert checker | **Pending** (owner: Yashwanth) |
 
 ## 6. Cost and resources
@@ -305,7 +305,7 @@ login, and every user's review documents use one shared Dropbox account.
 | Expected compute and storage cost | Two `E2.1.Micro` instances and 100 of 200 GB of boot storage fit Oracle's Always Free allowance (read 2026-12-01); both free micro instances are in use, so **a third environment or a larger shape is not free** | Expected: none. **Not confirmed by billing** |
 | Actual billing | The owner reported $0 to date; the recorded 30-day cost query before the disposable VM existed was 0. **No billing data covers the days since the disposable VM and the Phase 2 and 3 activity** | **Pending** |
 | Public IPv4 and other charges | The pricing page states no price for public IPv4 addresses; boot-volume backups (one stored) and egress were not re-checked | **Unverified** |
-| Disposable expiry | **2026-12-08**; Oracle may reclaim a micro instance idle for 7 days | Open |
+| Disposable retention | Until the final rehearsal is complete; **2026-12-08** is the recorded date, extended only by an explicit recorded decision. Oracle may reclaim a micro instance idle for 7 days | Open |
 | Guarded teardown | Operator ran `destroy-plan` on 2026-12-01: 0 to add, 0 to change, 6 to destroy, all guards passed. Two-step `destroy` with a typed confirmation, then `TEARDOWN VERIFIED`, then a Cost Analysis check the next day. **Not executed** | Ready, not run |
 | Cost monitoring | Owner: Yashwanth (tenancy, VM, address, bill). No automated budget alert is evidenced | Manual |
 
@@ -332,7 +332,7 @@ stated environment.
 | Emergency write pause, new-run pause | Wrong writes, model outage | Anyone on the team, then the owner | [observability runbook](runbooks/observability.md), [OBSERVABILITY.md section 7](OBSERVABILITY.md#7-overload-and-stop-controls) | **Locally only** (Annie) | A pause file is lost on restart; **not exercised on a deployed host** |
 | Alert investigation and escalation | Any alert | Per rule: Yashwanth, Annie, Shini | [observability runbook](runbooks/observability.md) | One local drill (author-run) | Teammate investigation record blank |
 | TLS renewal failure | Expiry within a few days | Yashwanth | [DEPLOYMENT.md](DEPLOYMENT.md#certificate-renewal) (and the domain document, unpushed) | Dry runs only | No expiry alert |
-| Disposable teardown | By 2026-12-08, after the exercises | Yashwanth | [teardown](HW3-M2-DISPOSABLE-RUNBOOK.md#teardown) | `destroy-plan` only | Needs the OCI passphrase |
+| Disposable teardown | After the final rehearsal is complete (recorded date 2026-12-08, extended explicitly if needed) | Yashwanth | [teardown](HW3-M2-DISPOSABLE-RUNBOOK.md#teardown) | `destroy-plan` only | Needs the OCI passphrase |
 
 ## 8. Independent teammate exercise: handoff
 
@@ -488,8 +488,8 @@ but not verified, **P** partially verified, **Pending**, **N/A**.
 
 The release mechanism, rollback paths, interrupted-deployment recovery, registry loss, process and dependency
 failures and capacity were exercised on the production shape with measurements and preserved data. The disposable VM
-is healthy on rehearsal release B. **Conditions:** keep the VM until the final rehearsal (extend the 2026-12-08
-date deliberately and record it); treat everything as controlled-provider evidence; run the independent teammate
+is healthy on rehearsal release B. **Conditions:** retain the VM until the final rehearsal is complete, and
+extend the recorded 2026-12-08 date only by an explicit, recorded decision if the rehearsal goes beyond it; treat everything as controlled-provider evidence; run the independent teammate
 exercise and the official-image rehearsal there before production.
 
 ### Final production launch readiness: not ready (no-go for now)
@@ -506,7 +506,7 @@ decision line.** Passing infrastructure experiments does not make the product la
 
 | Owner | Blocking work |
 | --- | --- |
-| **Yashwanth** | Rehearse and perform the production image-store migration; verify certificate renewal; push the domain branch and PR; run the alert checker and host checks on the deployed VM; enforce or formally accept the upload and rate restrictions at the gateway; first official publication and disposable deployment with Dayana; cost verification; extend the disposable VM's date only deliberately |
+| **Yashwanth** | Rehearse and perform the production image-store migration; verify certificate renewal; push the domain branch and PR; run the alert checker and host checks on the deployed VM; enforce or formally accept the upload and rate restrictions at the gateway; first official publication and disposable deployment with Dayana; cost verification; extend the disposable VM's recorded date only by an explicit decision |
 | **Dayana** | Review and finish #87 and #88; callbacks and provider configuration; gateway map review; migration 0007; repository environments, protections and workflow registration for publication |
 | **Annie** | Decide D1 and D2; verify the retry fix and admission behaviour on the VM; real-model latency against the 5 s target; run an alert drill with a non-author; exercise the stop switches on the deployed host; collect launch-week SLO values |
 | **Shini** | Database restore by a non-author from an off-host copy with RPO and RTO; backup freshness probe; migration 0007 with the restore tools |
