@@ -28,6 +28,33 @@ require_db_env() {
   [ -f .env ] || die ".env is missing (cp .env.example .env); compose needs it even for database jobs"
   [ -f "$DB_ENV_FILE" ] || die "$DB_ENV_FILE is missing (copy db.env.example and set the passwords)"
   if grep -q 'change-me' "$DB_ENV_FILE"; then die "$DB_ENV_FILE still has placeholder passwords"; fi
+  require_same_compose_files
+}
+
+# The Compose file the running database was started from, as Docker recorded it
+# on the container ("" when there is no such container yet, e.g. a first start).
+running_compose_file() {
+  files=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' \
+    "$(db_container)" 2>/dev/null || true)
+  [ -n "$files" ] && basename "${files%%,*}"
+  return 0
+}
+
+# Refuse to run against a different Compose project than the live database's.
+# On a release host the database runs from compose.data.yaml; without
+# COMPOSE_FILE these scripts would address compose.yaml, miss the running
+# containers, and (for a switch-over) fail on their names. Found in the
+# independent recovery exercise on Dec 2.
+require_same_compose_files() {
+  running=$(running_compose_file)
+  [ -n "$running" ] || return 0
+  ours=$(basename "${COMPOSE_FILE:-compose.yaml}")
+  ours=${ours%%:*}
+  [ "$running" = "$ours" ] \
+    || die "the database runs from $running, but these commands would use $ours. Set COMPOSE_FILE=$running and run again (docs/runbooks/DATABASE-RECOVERY.md, 'Before you start')"
+  if [ "$running" = compose.data.yaml ] && [ -z "${DOCSTORE_IMAGE:-}" ]; then
+    die "on a release host, set DOCSTORE_IMAGE to the running release (image_reference in .release-state/known-good.json), so checks use that image instead of building one (docs/runbooks/DATABASE-RECOVERY.md, 'Before you start')"
+  fi
 }
 
 # Read one value from db.env without printing it or putting it on a command line.
