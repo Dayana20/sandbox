@@ -1,6 +1,7 @@
 """Where the CLI keeps the product session between runs.
 
-Only the product session token and the signed-in email are stored; never
+Only the product's own credentials are stored (the short access token, the
+refresh token, when the access token expires, and who it belongs to); never
 provider tokens or passwords. The OS credential store (macOS Keychain,
 Windows Credential Manager, Secret Service on Linux) is used through
 `keyring`. If none is available, a file readable only by the user is used.
@@ -9,14 +10,16 @@ Windows Credential Manager, Secret Service on Linux) is used through
 import json
 import os
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import NotRequired, Protocol, TypedDict
 
 SERVICE_NAME = "documentagent"
 
 
 class Session(TypedDict):
-    token: str
-    email: str
+    token: str  # what is sent as "Authorization: Bearer <token>"
+    email: str  # the user id the server returned (shown in the prompt)
+    refresh_token: NotRequired[str]  # PKCE sign-in only; rotated on every refresh
+    expires_at: NotRequired[float]  # epoch seconds when `token` stops working
 
 
 class SessionStore(Protocol):
@@ -116,6 +119,11 @@ def _parse(raw: str | None) -> Session | None:
         data = json.loads(raw)
     except ValueError:
         return None
-    if isinstance(data, dict) and isinstance(data.get("token"), str):
-        return Session(token=data["token"], email=str(data.get("email", "")))
-    return None
+    if not isinstance(data, dict) or not isinstance(data.get("token"), str):
+        return None
+    session = Session(token=data["token"], email=str(data.get("email", "")))
+    if isinstance(data.get("refresh_token"), str):
+        session["refresh_token"] = data["refresh_token"]
+    if isinstance(data.get("expires_at"), (int, float)):
+        session["expires_at"] = float(data["expires_at"])
+    return session

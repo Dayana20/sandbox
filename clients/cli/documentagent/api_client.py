@@ -4,6 +4,9 @@ Matches the routes on hw3-milestone2 (docs/WORKFLOW_API.md):
 
     GET  /health, GET /files?path=, POST /workflows/meeting   (HW2 / Milestone 1)
     GET  /v1/whoami                                          who the token belongs to
+    POST /v1/auth/cli/logout                                 revoke this CLI credential (#87)
+    GET  /v1/projects                                        the user's project keys (#87)
+    GET  /v1/connections/trello/lists                        the user's Trello lists (#87)
     POST /v1/workflows                                       C1: run a fixed workflow
     GET  /v1/workflows/{id}, POST /v1/workflows/{id}/cancel
     GET  /v1/proposals/{id}                                  C5: the exact change
@@ -44,6 +47,22 @@ class ApiClient:
     def whoami(self) -> dict[str, Any]:
         result: dict[str, Any] = self.http.request("GET", "/v1/whoami")
         return result
+
+    # --- sign-in and discovery (Dayana's #87) ------------------------------
+
+    def revoke_cli_credential(self) -> None:
+        """Revoke the CLI credential this request is signed with (204)."""
+        self.http.request("POST", "/v1/auth/cli/logout")
+
+    def projects(self) -> list[str]:
+        result: dict[str, Any] = self.http.request("GET", "/v1/projects")
+        return [str(key) for key in result.get("projects", [])]
+
+    def trello_lists(self) -> list[dict[str, Any]]:
+        """[{id, name, board}]. Today the server accepts only a browser session here."""
+        result: dict[str, Any] = self.http.request("GET", "/v1/connections/trello/lists")
+        lists: list[dict[str, Any]] = result.get("lists", [])
+        return lists
 
     # --- fixed workflows (C1) ------------------------------------------------
 

@@ -35,7 +35,7 @@ NEXT_STEPS: dict[str, str] = {
     "provider_error": "A connected service failed. Check which step failed above, then try again.",
     "provider_unavailable": "A connected service is temporarily down. Nothing was saved. Try again in a minute.",
     "provider_not_configured": "The server isn't connected to that service yet. Tell the team (see README).",
-    "provider_not_connected": "Connect that service in your browser first (see README: Connecting services).",
+    "provider_not_connected": "Connect that service in your browser first (see README: Signing in on a server).",
     "provider_reauth_required": "Your connection to that service expired. Reconnect it in your browser.",
     "writes_paused": "Saving is paused by the operator. Nothing changed; approve again later with /approve <id>.",
     "database_unavailable": "The server's database is down. Nothing changed. Try again in a few minutes.",
