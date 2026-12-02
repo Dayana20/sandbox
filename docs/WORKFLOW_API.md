@@ -7,6 +7,9 @@ cookie. Send the `csrf_token` from `/v1/me` as `X-CSRF-Token` on workflow and
 proposal POST requests. Development bearer tokens remain available in
 explicit dev mode, which is forbidden in production. Production Slack sign-in
 is opt-in and not yet deployed; see [authentication.md](../authentication.md).
+With database-backed Slack sign-in, separately issued CLI bearer credentials
+can also authenticate `/v1` workflow and project requests without cookie CSRF.
+Production gateway handling of bearer headers remains to be coordinated.
 
 Production-session workflow requests must also include `trello_list_id` in
 `inputs`: the full 24-character lowercase hexadecimal ID of the Trello list
@@ -29,6 +32,7 @@ Capabilities and gaps of the three verticals behind these steps: [CONTRACT_INVEN
 | `POST /v1/workflows/{id}/cancel` | Cancels a workflow waiting for approval. Completed writes are not undone |
 | `GET /v1/proposals/{id}` | The exact change approval would make: target path, full document content, meeting times, version and hash |
 | `POST /v1/proposals/{id}/decision` | `{"decision": "approve" or "reject", "proposal_version", "proposal_hash"}`. Approval runs each action once, verifies it by reading it back, and records the outcome. Repeating the same decision returns the recorded result |
+| `GET /v1/projects` | Lists valid project folder names from the signed-in user's Dropbox connection; no shared-account fallback |
 
 Another user's workflow or proposal id is `404`, so the API never confirms it exists. Errors use the HW1 body `{"error": {"code", "message"}}`; a failed step also carries `code`, `status`, `message` and `retryable` in its `error`.
 

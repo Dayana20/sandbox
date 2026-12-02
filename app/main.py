@@ -430,6 +430,10 @@ def create_app() -> FastAPI:
             from app.db.session import get_sessionmaker
 
             app.state.local_slack_store = DatabaseSlackStore(get_sessionmaker())
+            app.state.cli_credential_store = app.state.local_slack_store
+            from app.auth.cli import router as cli_router
+
+            app.include_router(cli_router)
         else:
             app.state.local_slack_store = LocalSlackStore()
         app.state.slack_oauth = create_slack_oauth(
@@ -522,9 +526,10 @@ def create_app() -> FastAPI:
                 path in ("/v1/me", "/v1/whoami", "/v1/auth/logout",
                          "/v1/auth/slack/start", "/v1/auth/slack/callback")
                 or path == "/v1/workflows"
-                or path in ("/v1/trello-picker", "/v1/connections/trello/lists")
+                or path in ("/v1/trello-picker", "/v1/connections/trello/lists", "/v1/projects")
                 or path.startswith((
-                    "/v1/connections/", "/v1/auth/dropbox/", "/v1/auth/trello/", "/v1/auth/calendar/"
+                    "/v1/connections/", "/v1/auth/dropbox/", "/v1/auth/trello/",
+                    "/v1/auth/calendar/", "/v1/auth/cli"
                 ))
                 or path.startswith(("/v1/workflows/", "/v1/proposals/"))
             ) and (

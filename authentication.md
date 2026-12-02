@@ -22,6 +22,7 @@ reuses the existing SQLAlchemy database setup and `users` table:
 | `0004` | Shini's infrastructure migration grants the agent role access to `agent_runs` on PostgreSQL. |
 | `0005` | Adds Slack identities, sessions, provider connections, and Slack/provider OAuth transaction tables linked to existing users. |
 | `0006` | Adds `revoked_at` to provider connections. This is a separate migration because some local test databases had already applied `0005`; changing `0005` would not update them. |
+| `0007` | Adds independent, hashed CLI credentials with expiry and revocation. |
 
 `0005` creates the tables; it does not transfer connections from the
 in-memory prototype. Those accounts must be connected again when first using
@@ -41,9 +42,42 @@ database deletes.
 The database-backed provider connection mode needs review with the database
 owner. In session mode, `/v1/whoami` and `/v1` workflow and
 proposal endpoints also accept the Slack session cookie. Their state-changing
-requests require the `X-CSRF-Token` returned by `/v1/me`. Development bearer
-tokens remain available only in explicitly configured dev mode, which is
-forbidden in production.
+requests require the `X-CSRF-Token` returned by `/v1/me`. CLI bearer
+credentials are separate from browser sessions; development bearer tokens
+remain available only in explicitly configured dev mode, forbidden in production.
+
+## CLI credentials and project discovery
+
+After Slack sign-in, a user can visit `/v1/auth/cli` and explicitly generate a
+credential. The page displays it once, without caching it; the user can paste
+it into the CLI's `/login --token` command. The API stores only a SHA-256 hash,
+not the token. Each token expires seven days after issuance and remains valid
+across restarts until revoked, expired, the user is disabled, or the Slack
+workspace is no longer allowed.
+
+The page calls `POST /v1/auth/cli/credentials` with the browser session cookie
+and `X-CSRF-Token`. The JSON response contains `token` and `expires_at`; never
+log or persist the response. The CLI must store the token in its OS keychain and
+send `Authorization: Bearer <token>` on requests. Bearer requests do not need a
+CSRF token. If both credentials are sent, the explicit Authorization header is
+used and an invalid header does not fall back to the cookie.
+
+`POST /v1/auth/cli/logout` revokes the presented bearer credential. It does not
+revoke the browser session; browser logout does not revoke CLI credentials.
+The CLI must discard its stored credential after a successful logout. The API
+does not yet offer a sign-out-everywhere option.
+
+`GET /v1/projects` accepts the session cookie or CLI bearer and returns
+`{"projects": ["ATLAS", ...]}`: valid project-key folder names under
+`/projects` in that user's Dropbox. A missing `/projects` folder returns an
+empty list; a missing user connection fails without using the shared account.
+The agent must adopt this endpoint instead of the legacy `/files` route.
+
+These routes require the database-backed Slack store and migration `0007`.
+Production use additionally requires reviewed gateway routing for the browser
+page and bearer header; the current Nginx configuration strips Authorization.
+The separate CLI-to-agent integration, agent-to-API routing, and live logout
+replay tests remain pending.
 
 ## Production Slack sign-in (not yet deployed)
 
@@ -109,7 +143,8 @@ actual Docker networking setup.
 The existing gateway configuration remains unchanged. The optional
 [`slack-auth-map.conf`](infra/nginx/slack-auth-map.conf) is a replacement for
 its existing `map` block, **not an additional map**. It bypasses Basic auth
-only for Slack login, session identity/logout, Dropbox, Trello, and Calendar connection
+only for Slack login, session identity/logout, CLI credential and project routes,
+Dropbox, Trello, and Calendar connection
 routes, the list picker, and the specified `/v1` workflow and proposal methods;
 the API must enforce session and CSRF checks
 on those paths. All other paths retain the gateway login. The deployment owner

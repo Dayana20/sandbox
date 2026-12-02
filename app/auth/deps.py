@@ -30,6 +30,16 @@ def get_api_user(
     if settings.auth_mode == "dev" and authorization is not None:
         return get_current_user(authorization)
 
+    if authorization is not None:
+        match = re.fullmatch(r"Bearer (sfcli_[A-Za-z0-9_-]{43})", authorization)
+        store = getattr(request.app.state, "cli_credential_store", None)
+        if not match or store is None:
+            raise Unauthenticated()
+        identity = store.get_cli_user(match.group(1))
+        if identity is None or identity[1] not in request.app.state.slack_allowed_workspace_ids:
+            raise Unauthenticated()
+        return CurrentUser(id=identity[0])
+
     if getattr(request.app.state, "local_slack_store", None) is None:
         raise Unauthenticated()
 

@@ -18,11 +18,11 @@ from starlette.responses import RedirectResponse
 
 from app.auth.slack import SESSION_COOKIE, TEAM_CLAIM, USER_CLAIM
 from app.auth.connection_store import ProviderConnection
-from app.auth.crypto import TokenCipher
+from app.auth.crypto import TokenCipher, hash_state
 from app.auth.errors import Unauthenticated
 from app.auth.provider_oauth import save_provider_connection
 from app.core.config import settings
-from app.db.models import Base
+from app.db.models import Base, CliCredential, User
 from app.main import create_app
 from tests.fakes import FakeDocumentStorage
 
@@ -123,9 +123,131 @@ def test_production_session_login_restart_and_logout(production_settings, monkey
         assert client.get("/v1/whoami").status_code == 401
 
 
+def test_cli_credential_is_independent_hashed_and_revocable(production_settings):
+    app = create_app()
+    cookie, session = app.state.local_slack_store.create_session("T123", "alice")
+    other_cookie, other = app.state.local_slack_store.create_session("T123", "bob")
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.get("/v1/auth/cli").status_code == 401
+        client.cookies.set(SESSION_COOKIE, cookie)
+        page = client.get("/v1/auth/cli")
+        assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+        assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+        assert client.post("/v1/auth/cli/credentials").status_code == 403
+        result = client.post("/v1/auth/cli/credentials", headers={"X-CSRF-Token": session.csrf_token})
+        assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+        token = result.json()["token"]
+        expires = datetime.fromisoformat(result.json()["expires_at"])
+        assert timedelta(days=6, hours=23) < expires - datetime.now(UTC) <= timedelta(days=7)
+        with production_settings() as db:
+            row = db.get(CliCredential, hash_state(token))
+            assert row is not None and row.user_id == session.user_id
+            assert token != row.token_hash
+        client.cookies.set(SESSION_COOKIE, other_cookie)
+        bearer = {"Authorization": f"Bearer {token}"}
+        assert client.get("/v1/whoami", headers=bearer).json() == {"id": session.user_id}
+        assert client.get("/v1/whoami", headers={"Authorization": "Bearer invalid"}).status_code == 401
+        # A bearer request is not subject to the cookie's CSRF requirement.
+        bad_workflow = client.post("/v1/workflows", headers=bearer, json={
+            "scenario": "review_readiness", "idempotency_key": "test",
+            "inputs": {"project_key": "atlas"},
+        })
+        assert bad_workflow.status_code == 400
+        assert bad_workflow.json()["error"]["code"] == "invalid_request"
+        assert client.post("/v1/auth/logout", headers={"X-CSRF-Token": other.csrf_token}).status_code == 204
+        assert client.get("/v1/whoami", headers=bearer).status_code == 200
+        client.cookies.set(SESSION_COOKIE, cookie)
+        assert client.post("/v1/auth/logout", headers={"X-CSRF-Token": session.csrf_token}).status_code == 204
+        assert client.get("/v1/whoami", headers=bearer).status_code == 200
+    with TestClient(create_app(), base_url="https://129.80.227.209") as client:
+        assert client.get("/v1/whoami", headers=bearer).status_code == 200
+        assert client.post("/v1/auth/cli/logout", headers=bearer).status_code == 204
+        assert client.get("/v1/whoami", headers=bearer).status_code == 401
+        assert client.post("/v1/auth/cli/logout", headers=bearer).status_code == 401
+
+
+def test_cli_logout_does_not_revoke_browser_session(production_settings):
+    app = create_app()
+    cookie, session = app.state.local_slack_store.create_session("T123", "alice")
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, cookie)
+        token = client.post("/v1/auth/cli/credentials", headers={
+            "X-CSRF-Token": session.csrf_token,
+        }).json()["token"]
+        assert client.post("/v1/auth/cli/logout", headers={"Authorization": f"Bearer {token}"}).status_code == 204
+        assert client.get("/v1/whoami").json() == {"id": session.user_id}
+        assert client.post("/v1/auth/cli/logout", headers={
+            "X-CSRF-Token": session.csrf_token,
+        }).status_code == 401
+
+
+@pytest.mark.parametrize("reason", ["expired", "disabled", "workspace"])
+def test_cli_credentials_fail_closed(production_settings, reason):
+    app = create_app()
+    cookie, session = app.state.local_slack_store.create_session("T123", "alice")
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, cookie)
+        token = client.post("/v1/auth/cli/credentials", headers={
+            "X-CSRF-Token": session.csrf_token,
+        }).json()["token"]
+        if reason == "workspace":
+            app.state.slack_allowed_workspace_ids = frozenset({"other"})
+        else:
+            with production_settings.begin() as db:
+                if reason == "expired":
+                    row = db.query(CliCredential).one()
+                    row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+                else:
+                    db.get(User, session.user_id).disabled_at = datetime.now(UTC)
+        assert client.get("/v1/whoami", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_projects_use_only_the_requesting_users_dropbox(production_settings, monkeypatch):
+    monkeypatch.setattr(settings, "dropbox_app_key", "app-key")
+    shared = Mock(side_effect=AssertionError("Shared Dropbox must not be used"))
+    monkeypatch.setattr("app.dependencies.get_document_storage", shared)
+    storages = {name: FakeDocumentStorage() for name in ("alice", "bob")}
+    for name, storage in storages.items():
+        storage.create_folder(f"/projects/{name.upper()}")
+    monkeypatch.setattr(
+        "app.auth.provider_clients.dropbox.Dropbox",
+        lambda **kwargs: kwargs["oauth2_refresh_token"],
+    )
+    monkeypatch.setattr(
+        "app.auth.provider_clients.DropboxStorage", lambda token: storages[token.removesuffix("-refresh")]
+    )
+    app = create_app()
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.get("/v1/projects").status_code == 401
+        for name in ("alice", "bob", "unconnected"):
+            token, session = app.state.local_slack_store.create_session("T123", name)
+            if name != "unconnected":
+                app.state.user_connection_store.save_connection(ProviderConnection(
+                    user_id=session.user_id, provider="storage", account_id=name, account_name=name,
+                    scopes=("read",), status="connected",
+                    refresh_token_encrypted=TokenCipher().encrypt(name + "-refresh", session.user_id),
+                ))
+            client.cookies.set(SESSION_COOKIE, token)
+            response = client.get("/v1/projects")
+            if name == "unconnected":
+                assert response.status_code == 409
+                assert response.json()["error"]["code"] == "provider_not_connected"
+            else:
+                assert response.json() == {"projects": [name.upper()]}
+                assert response.headers["cache-control"] == "no-store"
+                credential = client.post("/v1/auth/cli/credentials", headers={
+                    "X-CSRF-Token": session.csrf_token,
+                }).json()["token"]
+                client.cookies.clear()
+                assert client.get("/v1/projects", headers={
+                    "Authorization": f"Bearer {credential}",
+                }).json() == {"projects": [name.upper()]}
+    shared.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "base_url",
-    ["http://129.80.227.209", "https://example.com", "https://129.80.227.209:8443"],
+    ["http://129.80.227.209", "http://api:8000", "https://example.com", "https://129.80.227.209:8443"],
 )
 def test_production_auth_requires_configured_https_origin(production_settings, base_url):
     with TestClient(create_app(), base_url=base_url) as client:
@@ -464,6 +586,78 @@ def test_production_workflow_never_calls_shared_provider_factories(production_se
     assert steps["read_storage"]["status"] == "completed"
     assert steps["read_calendar"]["error"]["code"] == "provider_not_connected"
     assert steps["read_issues"]["error"]["code"] == "provider_not_connected"
+
+
+def test_production_workflow_reads_and_approved_writes_use_each_users_dropbox(
+    production_settings, monkeypatch
+):
+    from app.integrations.calendar import InMemoryCalendarService, _MappedCalendarService
+
+    monkeypatch.setattr(settings, "dropbox_app_key", "app-key")
+    shared = Mock(side_effect=AssertionError("Shared Dropbox must not be used"))
+    monkeypatch.setattr("app.api.routes.v1_workflows.get_document_storage", shared)
+    monkeypatch.setattr(
+        "app.integrations.user_calendar.UserGoogleCalendar",
+        lambda store, user_id: _MappedCalendarService(InMemoryCalendarService()),
+    )
+    monkeypatch.setattr(
+        "app.integrations.user_trello.UserTrelloList",
+        lambda store, user_id, list_id: SimpleNamespace(list_issues=lambda **kwargs: []),
+    )
+    storages = {name: FakeDocumentStorage() for name in ("alice", "bob")}
+    for name, storage in storages.items():
+        storage.upload("/projects/ATLAS/notes/note.md", f"{name} note".encode())
+    dropbox_client = Mock(side_effect=lambda **kwargs: kwargs["oauth2_refresh_token"])
+    monkeypatch.setattr("app.auth.provider_clients.dropbox.Dropbox", dropbox_client)
+    monkeypatch.setattr(
+        "app.auth.provider_clients.DropboxStorage",
+        lambda token: storages[token.removesuffix("-refresh")],
+    )
+    app = create_app()
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        for name in ("alice", "bob", "unconnected"):
+            token, session = app.state.local_slack_store.create_session("T123", name)
+            if name != "unconnected":
+                app.state.user_connection_store.save_connection(ProviderConnection(
+                    user_id=session.user_id, provider="storage", account_id=name,
+                    account_name=name, scopes=("read", "write"),
+                    refresh_token_encrypted=TokenCipher().encrypt(name + "-refresh", session.user_id),
+                    status="connected",
+                ))
+            client.cookies.set(SESSION_COOKIE, token)
+            headers = {"X-CSRF-Token": session.csrf_token}
+            response = client.post("/v1/workflows", headers=headers, json={
+                "scenario": "prepare_project_review", "idempotency_key": "review",
+                "inputs": {
+                    "project_key": "atlas", "review_date": "2026-12-04",
+                    "trello_list_id": "a" * 24,
+                },
+            })
+            assert response.status_code == 201
+            workflow = response.json()
+            if name == "unconnected":
+                assert workflow["status"] == "failed"
+                assert workflow["steps"][0]["error"]["code"] == "provider_not_connected"
+                continue
+            assert workflow["status"] == "awaiting_approval"
+            proposal = client.get(f"/v1/proposals/{workflow['proposal_id']}").json()
+            content = proposal["payload"]["actions"][0]["content"]
+            assert f"{name} note" in content
+            assert ("bob note" if name == "alice" else "alice note") not in content
+            decision = client.post(
+                f"/v1/proposals/{proposal['proposal_id']}/decision", headers=headers,
+                json={
+                    "decision": "approve", "proposal_version": proposal["version"],
+                    "proposal_hash": proposal["proposal_hash"],
+                },
+            )
+            assert decision.status_code == 200
+            assert decision.json()["status"] == "verified_completed"
+            assert storages[name].download("/projects/ATLAS/reviews/2026-12-04.md").decode() == content
+    assert [call.kwargs["oauth2_refresh_token"] for call in dropbox_client.call_args_list] == [
+        "alice-refresh", "alice-refresh", "bob-refresh", "bob-refresh",
+    ]
+    shared.assert_not_called()
 
 
 def test_production_workflow_uses_session_users_trello_and_selected_list(production_settings, monkeypatch):
