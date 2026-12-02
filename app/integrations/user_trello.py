@@ -13,9 +13,13 @@ Errors are translated exactly as before, so the workflow API answers the same.
 import json
 import re
 from datetime import UTC, datetime
+from ssl import SSLContext
+from typing import Any
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from issue_tracker_contract import ErrorCode, Issue, ServiceError
 from requests_oauthlib import OAuth1Session
+import team_4_issue_tracker_trello.provider as _team4_provider
 from team_4_issue_tracker_trello import TrelloIssueProvider
 
 from app.auth.connection_store import ConnectionStore
@@ -25,6 +29,31 @@ from app.core.config import settings
 from app.errors import InvalidRequestError, PermissionDeniedError, ProviderError, StorageNotConfiguredError
 
 LIST_ID = re.compile(r"^[0-9a-f]{24}$")
+
+
+class _RefuseRedirects(HTTPRedirectHandler):
+    """Never follow a redirect: Team 4's requests carry the user's token in a header,
+    and urllib would send it on to wherever the redirect points."""
+
+    def redirect_request(self, req: Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None  # urllib then reports the 3xx as an HTTPError, which Team 4 translates
+
+
+_NO_REDIRECTS = build_opener(_RefuseRedirects)
+
+
+def _urlopen_without_redirects(
+    url: str | Request, data: Any = None, timeout: float | None = 30.0, *, context: SSLContext | None = None,
+) -> Any:
+    """urlopen's signature; Team 4 passes only a Request and a timeout. Certificates are
+    verified with the default context, as urlopen does when no context is given."""
+    return _NO_REDIRECTS.open(url, data, timeout)
+
+
+# team-4-issue-tracker-trello 1.2.0 follows redirects (it calls urllib's urlopen), unlike
+# our earlier adapter (allow_redirects=False). Until Team 4 refuses them itself (reported
+# to them), its requests in this process go through an opener that refuses redirects.
+_team4_provider.urlopen = _urlopen_without_redirects
 
 
 def _user_trello_credentials(store: ConnectionStore, user_id: str) -> tuple[str, str]:

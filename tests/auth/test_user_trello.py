@@ -159,3 +159,46 @@ def test_list_selection_is_part_of_persisted_workflow_inputs():
     assert validate_inputs("review_readiness", {"project_key": "atlas", "trello_list_id": "a" * 24}) == {
         "project_key": "ATLAS", "trello_list_id": "a" * 24,
     }
+
+
+def test_a_redirect_is_refused_and_the_users_token_never_reaches_another_host(store, monkeypatch):
+    """Team 4 1.2.0 uses urllib, which follows redirects and forwards headers; our adapter must not."""
+    import http.server
+    import threading
+
+    reached = []
+
+    class OtherHost(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            reached.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"[]")
+
+        def log_message(self, *args):
+            pass
+
+    class RedirectingTrello(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{other.server_address[1]}{self.path}")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    other = http.server.HTTPServer(("127.0.0.1", 0), OtherHost)
+    trello = http.server.HTTPServer(("127.0.0.1", 0), RedirectingTrello)
+    for server in (other, trello):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        save(store, "alice")
+        monkeypatch.setattr("team_4_issue_tracker_trello.provider.KEY_TOKEN_API_BASE",
+                            f"http://127.0.0.1:{trello.server_address[1]}/1")
+        with pytest.raises(ProviderError):
+            UserTrelloList(store, "alice", ALICE_LIST).list_issues(limit=10)
+        assert reached == []  # the redirect was not followed, so the token went nowhere else
+    finally:
+        for server in (other, trello):
+            server.shutdown()
+            server.server_close()
