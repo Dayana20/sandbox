@@ -58,6 +58,11 @@ def apply_production_settings(monkeypatch, tmp_path: Path, *, origin: str = LAB_
     }
     for key, value in values.items():
         monkeypatch.setattr(settings, key, value)
+    # The Slack bot's routes (a separate PR) are mounted only when its secrets are set. Set them when the setting exists, so the
+    # route walk in tests/test_gateway_routes.py sees them and fails until someone decides who authenticates each one.
+    for key, value in (("slack_signing_secret", "t" * 32), ("slack_bot_api_secret", "b" * 40)):
+        if hasattr(settings, key):
+            monkeypatch.setattr(settings, key, value)
     engine = create_engine(f"sqlite:///{tmp_path / 'gateway-auth-test.db'}")
     Base.metadata.create_all(engine)
     sessions = sessionmaker(engine, expire_on_commit=False)
