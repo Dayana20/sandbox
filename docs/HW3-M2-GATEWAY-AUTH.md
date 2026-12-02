@@ -11,7 +11,7 @@ run, and is marked so.
 | Trusted proxy: `FORWARDED_ALLOW_IPS` as an explicit setting, wildcard refused at release time | **Done**; the address itself is a lab fact, found and proved by the checklist |
 | Lab configuration templates, secure handling, checklist, rollback, verification script | **Done** |
 | API sign-in through the gateway (browser session, terminal-client Bearer token) | **Ready for the disposable lab**, behind the gates in section 6 |
-| Agent runs in production mode | **Blocked**: the API refuses the agent's plain-HTTP call. Annie's change (section 4) |
+| Agent runs in production mode | **Built** (section 4, "The change"): tested through the real Nginx, API and agent; not yet run on the lab |
 | Real Slack, Dropbox, Trello and Google sign-in | **Not tested anywhere.** Hand checks on the lab (section 6, stage C) |
 
 ## 1. What the gateway does now
@@ -145,6 +145,40 @@ the gateway. Annie's change.
 **Ownership.** Annie: findings A and B, plus a signed-in agent run on the lab as evidence. Nothing in `services/agent/` was
 changed here.
 
+### The change (Annie, option A)
+
+- **The agent says which request it acts for, only when it has one.** For each request that reached the agent over HTTPS
+  (its Uvicorn believes `X-Forwarded-Proto` only from the gateway, `FORWARDED_ALLOW_IPS` in `agent.env`), every call it
+  makes to the API carries `Host: <the host it was asked for>`, `X-Forwarded-Proto: https` and `X-Forwarded-For: <the
+  caller's address>` (`services/agent/auth.py`, `ForwardedOrigin`; `services/agent/api_client.py`). A plain-HTTP request
+  to the agent claims nothing. The caller's own credential is forwarded as before; the agent still has none.
+- **The agent's address is exact.** `compose.production.yaml` adds an internal network, `agent-api` (`10.254.254.0/29`),
+  with only the API (`10.254.254.2`, name `execution-api`) and the agent (`10.254.254.3`) on it, both fixed. The agent calls
+  `http://execution-api:8000`, so the API always sees it from `10.254.254.3`. The API's `FORWARDED_ALLOW_IPS` lists the
+  gateway address and `10.254.254.3`, nothing broader; the release tool's rules are unchanged.
+- **The API's check is unchanged.** It still needs `https`, the production host and a valid credential. Only the agent's
+  fixed address can claim HTTPS, and the agent only relays a claim its own gateway made. A plain call from anywhere else on
+  the Docker networks, including the agent's other addresses, is still refused (step 9 checks it on the lab;
+  `test_the_api_refuses_the_agents_plain_http_call_to_the_container_address` checks a call that claims nothing).
+- **Projects come from the user's own Dropbox.** `list_projects` calls `GET /v1/projects`. A user who has not connected
+  Dropbox gets the API's `provider_not_connected`, never the shared account's list. Only local and evaluation stacks
+  (`ENV` other than `production`) still read `GET /files`; Compose forces `ENV=production`.
+- **The Trello list (found in the final integration audit).** In production the API refuses a workflow without
+  `inputs.trello_list_id`. The agent now chooses it in code, from the signed-in user's own lists
+  (`GET /v1/connections/trello/lists`, their own Trello connection), before any workflow starts
+  (`choose_trello_list` in `services/agent/tools.py`): a user with one list gets it; a user with several is asked which one
+  (`trello_list_required`, then `ask_user`), and the loop refuses a list the model picks itself before the user answers
+  (`trello_list_not_chosen`); an id that is not one of the user's lists is refused (`unknown_trello_list`), and a malformed
+  one never reaches the API. The API then reads that list with the user's own token. A new tool, `find_trello_lists`, lists
+  them. Local and evaluation stacks need no list and are unchanged.
+- **Tests.** The two `xfail` marks are removed and both runs pass through the real gateway.
+  `tests/test_agent_production_workflow.py` runs one request end to end in production mode: the real agent asked over
+  HTTPS, real HTTP to a production-mode API trusting only the forwarded origin, the user's own Dropbox, Trello and calendar
+  connections, the list question and answer, the proposal, the user's approval, and the review document read back from
+  that user's storage, with the chosen list's issue in it and nothing from the other list or the other user.
+  `tests/agent/test_trello_list.py` covers each selection rule. `tests/agent/test_forwarded_origin.py`
+  covers the headers, the plain-HTTP case, `/v1/projects`, the missing-connection error and the production setting.
+
 ## 5. The lab configuration
 
 | Template | For | Where it goes |
@@ -162,7 +196,8 @@ lab origin `https://syncflow-m2-lab-61202.duckdns.org`:
 | `PRODUCTION_AUTH_ORIGIN` | the lab origin | One origin, no path |
 | `PRODUCTION_USER_DROPBOX_OAUTH`, `_TRELLO_`, `_CALENDAR_` | `1` each | **The target. See the staging in section 6: they stay `0` until each callback is registered.** Calendar needs a host name |
 | `SLACK_REDIRECT_URI`, `DROPBOX_USER_REDIRECT_URI`, `TRELLO_USER_REDIRECT_URI`, `GOOGLE_CALENDAR_REDIRECT_URI` | origin plus `/v1/auth/{slack,dropbox,trello,calendar}/callback` | Register these exact URLs with each provider |
-| `FORWARDED_ALLOW_IPS` | empty in the template | Required; section 2 |
+| `FORWARDED_ALLOW_IPS` | empty in the template | Required; section 2. For agent runs, also the agent's fixed address `10.254.254.3` (section 4) |
+| `agent.env`: `FORWARDED_ALLOW_IPS` | empty in the template | The gateway address as the agent sees it, found the same way; never the agent's or the API's address |
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SESSION_SECRET` (32+ characters), `SLACK_ALLOWED_WORKSPACE_IDS` | empty | `T...` ids, not names |
 | `TOKEN_ENCRYPTION_KEY` | empty | A Fernet key; encrypts stored provider tokens |
 | `DROPBOX_APP_KEY`; `TRELLO_API_KEY`, `TRELLO_APP_SECRET`; `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty | The three provider apps' credentials |
@@ -289,14 +324,19 @@ is forwarded that it could use.
    L=syncflow-m2-lab-61202.duckdns.org
    curl -s -o /dev/null -w '%{http_code}\n' -H "Host: $L" -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/v1/whoami   # 401: believed
    curl -s -o /dev/null -w '%{http_code}\n' -H "Host: $L" http://127.0.0.1:8000/v1/whoami                                # 403: plain HTTP
-   sudo docker exec document-storage-agent python -c "import urllib.request as u, urllib.error as e
-   r = u.Request('http://api:8000/v1/whoami', headers={'Host': '$L', 'X-Forwarded-Proto': 'https'})
+   sudo docker exec document-storage-api python -c "import urllib.request as u, urllib.error as e
+   r = u.Request('http://127.0.0.1:8000/v1/whoami', headers={'Host': '$L', 'X-Forwarded-Proto': 'https'})
    try: u.urlopen(r)
    except e.HTTPError as x: print(x.code)"                                                                           # 403: not trusted
+   sudo docker exec document-storage-agent python -c "import urllib.request as u, urllib.error as e
+   r = u.Request('http://execution-api:8000/v1/whoami', headers={'Host': '$L', 'X-Forwarded-Proto': 'https'})
+   try: u.urlopen(r)
+   except e.HTTPError as x: print(x.code)"                                                                           # 401: the agent, believed
    ```
 
-   `401`, `403`, `403`. If the first prints `403`, the list does not hold the address Nginx comes from: add the other network's
-   gateway and apply again. If the last prints `401`, the agent's address is trusted: stop, the list is too broad.
+   `401`, `403`, `403`, `401`. If the first prints `403`, the list does not hold the address Nginx comes from: add the other
+   network's gateway and apply again. If the third prints `401`, the list is too broad: stop. The last is `403` until
+   `10.254.254.3` is in the list (section 4); it must never be `401` through any other name or address.
 10. From your machine: `bash scripts/lab_gateway_checks.sh syncflow-m2-lab-61202.duckdns.org` again, all `PASS`.
 11. By hand, in a browser, with real Slack: sign in at `https://syncflow-m2-lab-61202.duckdns.org/v1/auth/slack/start` with an allowed workspace
     and see `/v1/me`; with a workspace **not** on the list and see it refused; sign out and see `/v1/whoami` become `401`; restart the API container and
@@ -320,8 +360,12 @@ is forwarded that it could use.
 
 ### Stage D: the agent
 
-14. Not until Annie's change (section 4) is merged and in the lab's image. Then: a signed-in agent run with the terminal client
-    and with the browser session, and the two `xfail` marks removed.
+14. Annie's change (section 4) must be in the lab's image. Add `10.254.254.3` to the API's `FORWARDED_ALLOW_IPS` and the
+    gateway address to `agent.env`, `rebaseline` as in step 8, and repeat step 9 (all four). Then a signed-in agent run
+    with the terminal client (`DOCUMENTAGENT_AGENT_URL=https://syncflow-m2-lab-61202.duckdns.org/agent`) and one from the
+    signed-in browser session, each answering `201` and `completed`. Then a real workflow: a user with Dropbox and Trello
+    connected asks to prepare a review, answers which Trello list, approves in the CLI, and the document appears in their
+    own Dropbox.
 
 ## 7. Rollback
 
@@ -373,12 +417,12 @@ behaviour (the address Nginx is seen from, the proof in step 9); Nginx versions 
 
 | Owner | Item |
 | --- | --- |
-| **Annie** | Findings A and B in section 4: the agent's calls to the API must pass the production origin check without weakening it, and `list_projects` should use `GET /v1/projects`. Remove the two `xfail` marks. A signed-in agent run on the lab |
+| **Annie** | Findings A and B: built (section 4, "The change"), the two `xfail` marks removed. Left: a signed-in agent run on the lab (step 14) |
 | **Shini and Dayana** | **The API's database role cannot do what the provider connection code does.** `infra/db/init/10-roles.sh` gives `docstore_app` `SELECT, INSERT, UPDATE` on new tables and says "the API never deletes rows", but `app/auth/database_connection_store.py` deletes from `provider_oauth_transactions` when a connection completes and when one is disconnected, and no migration grants `DELETE` (migration 0004 grants only the agent role). The tests run as the schema owner or on SQLite, so none catches it. Fix: a migration with `GRANT DELETE ON provider_oauth_transactions TO docstore_app` (the way 0004 grants the agent's), or an owner decision to widen the role. Not made here: it is a database change in someone else's area. Check: step 12 |
 | **Laya** (with Shini) | Open PR #105 (Slack bot) adds `POST /v1/auth/slack/bot-token`, which the gateway answers with the **Basic login** because the map does not list it. Decide whether the bot calls it internally (nothing to do) or through the gateway (then it must be added to the map, `APP_AUTH_ROUTES`; `tests/test_gateway_routes.py` fails on the unclassified route until someone decides). Its migration `0010` is marked a draft for Shini, and its replay-table cleanup `DELETE`s rows, which has the same privilege problem as above |
 | **Dayana** | Review the folded map (her route list is unchanged; five agent routes added; `slack-auth-map.conf` removed). Register the lab callbacks with Slack, Dropbox, Trello and Google; supply the workspace ids; run the real sign-in checks in stage B and C. Rate limiting is hers and is not in this change |
 | **Laya** | The terminal client has no browser (PKCE) login yet: the server side exists (`/v1/auth/cli/authorize`, `/token`, `/revoke`; `authentication.md`) and the gateway lets it through, but the client only takes a pasted token. Point it at the lab (`DOCUMENTAGENT_API_URL`, `DOCUMENTAGENT_AGENT_URL=.../agent`) and run step 11. The Slack bot's own authentication is hers and is not in this change |
-| **Owner / Yashwanth** | The recovery exercise finishing and saying so; the lab image with the sign-in code; the lab's Certbot names; the gateway address (step 6); the decision on how the agent's address is made exact (finding A) |
+| **Owner / Yashwanth** | The recovery exercise finishing and saying so; the lab image with the sign-in code; the lab's Certbot names; the gateway address (step 6); review of the fixed `agent-api` network and its subnet (section 4), which must not overlap a network on the VM |
 
 ## 10. Risks of this change
 
@@ -391,6 +435,7 @@ behaviour (the address Nginx is seen from, the proof in step 9); Nginx versions 
 3. **A coupled token shape.** The gateway forwards only `Bearer sfcli_` plus 43 characters, the shape `app/auth/deps.py`
    accepts. If the token format changes, the gateway must change with it, or terminal-client requests arrive without a credential
    (a visible `401`, not a bypass).
-4. **Trust is by address.** Anything that can connect to the API from the trusted address can claim HTTPS. That is the
-   host itself, which already has the same access; the list is exact addresses and the release tool refuses anything broader.
+4. **Trust is by address.** Anything that can connect to the API from a trusted address can claim HTTPS. That is the
+   host itself, which already has the same access, and the agent container on its fixed `agent-api` address, which holds no
+   credential and acts only with the caller's own; the list is exact addresses and the release tool refuses anything broader.
 5. **Removed `slack-auth-map.conf`.** Anything outside this repository that copied it by name finds it gone.

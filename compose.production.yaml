@@ -36,8 +36,13 @@ services:
         target: /app/secrets
         read_only: true
     networks:
-      - default
-      - backend
+      default: {}
+      backend: {}
+      # The agent reaches the API only here, by the name execution-api.
+      agent-api:
+        ipv4_address: 10.254.254.2
+        aliases:
+          - execution-api
     # Liveness only. Readiness (/health/ready) is what the release checks.
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
@@ -70,7 +75,11 @@ services:
     environment:
       ENV: production
       AUTH_MODE: session
-      EXECUTION_API_URL: http://api:8000
+      # On the agent-api network only, so the API always sees the agent's
+      # fixed address below. The API's FORWARDED_ALLOW_IPS lists that address
+      # so it believes the agent's "this call is for an HTTPS request"
+      # (services/agent/auth.py); it still checks the host and the credential.
+      EXECUTION_API_URL: http://execution-api:8000
       RELEASE: ${DOCSTORE_RELEASE:-unknown}
     ports:
       - "127.0.0.1:${DOCSTORE_AGENT_PORT:-8001}:8001"
@@ -78,8 +87,10 @@ services:
       api:
         condition: service_healthy
     networks:
-      - default
-      - backend
+      default: {}
+      backend: {}
+      agent-api:
+        ipv4_address: 10.254.254.3
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
       interval: 30s
@@ -97,6 +108,12 @@ services:
 
 networks:
   default: {}
+  # Agent to API only. Fixed addresses, so trust can name one exact address.
+  agent-api:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.254.254.0/29
   # Created by compose.data.yaml, which must be running first.
   backend:
     external: true

@@ -38,6 +38,9 @@ class AgentSettings:
     request_timeout_seconds: int
     # Most runs worked on at once; more are refused with 429 (services/agent/admission.py).
     max_concurrent_runs: int = 4
+    # Local and evaluation stacks list projects from the shared Dropbox account
+    # (GET /files). Production never does: ENV=production lists each user's own.
+    shared_storage: bool = False
 
 
 def load_settings() -> AgentSettings:
@@ -52,4 +55,5 @@ def load_settings() -> AgentSettings:
         max_total_tokens=_int("AGENT_MAX_TOTAL_TOKENS", 30000),
         request_timeout_seconds=_int("AGENT_REQUEST_TIMEOUT_SECONDS", 30),
         max_concurrent_runs=_int("AGENT_MAX_CONCURRENT_RUNS", 4),
+        shared_storage=os.getenv("ENV", "development") != "production",
     )

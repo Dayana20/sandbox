@@ -99,12 +99,12 @@ class Stack:
         agent_settings = AgentSettings(
             execution_api_url=api_url or f"http://{API_HOST}", model_provider="fake", model_name=None,
             anthropic_api_key=None, openai_api_key=None, max_steps=6, max_seconds=60,
-            max_total_tokens=30000, request_timeout_seconds=30,
+            max_total_tokens=30000, request_timeout_seconds=30, shared_storage=True,
         )
         in_process = TestClient(self.api) if api_url is None else None
 
         def api_factory(authorization: str) -> HttpExecutionApi:
-            api = HttpExecutionApi(agent_settings.execution_api_url, authorization)
+            api = HttpExecutionApi(agent_settings.execution_api_url, authorization, shared_storage=True)
             if in_process is not None:
                 api.session = _Forward(in_process, authorization)  # type: ignore[assignment]
             return api

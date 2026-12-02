@@ -14,10 +14,19 @@
       any work and forwards it, so the API checks it again on each write.
 
     Nothing here is stored or logged.
+
+    In production the API also refuses a call that did not arrive over HTTPS
+    for its own domain. The agent's calls to it are plain HTTP inside the
+    Docker network, so for a request that reached the agent over HTTPS the
+    agent says which request it is acting for: the Host it was asked for and
+    X-Forwarded-Proto: https (ForwardedOrigin). The API believes that only from
+    the agent's fixed address (FORWARDED_ALLOW_IPS), and still checks the host
+    and the caller's own credential.
 """
 
 import secrets
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -64,3 +73,26 @@ def check_csrf(credential: Credential, api: CsrfSource, method: str) -> None:
     expected = api.csrf_token()  # GET /v1/me with the same cookie; 401 if the session is gone
     if not secrets.compare_digest(credential.csrf_token.encode(), expected.encode()):
         raise CsrfFailed()
+
+
+@dataclass(frozen=True)
+class ForwardedOrigin:
+    """The HTTPS request the agent is serving: the host it was asked for and the caller's address."""
+
+    host: str
+    client: str | None = None
+
+
+# Set for each request that reached the agent over HTTPS (services/agent/app.py).
+current_origin: ContextVar[ForwardedOrigin | None] = ContextVar("agent_forwarded_origin", default=None)
+
+
+def origin_from(scheme: str, host: str | None, client: str | None) -> ForwardedOrigin | None:
+    """
+        Only a request that reached the agent over HTTPS is passed on as one.
+        The scheme is https only if the agent's server trusts the gateway that
+        set X-Forwarded-Proto (FORWARDED_ALLOW_IPS in the agent's settings).
+    """
+    if scheme != "https" or not host:
+        return None
+    return ForwardedOrigin(host=host, client=client)

@@ -90,8 +90,9 @@ def test_the_agent_template_passes_the_release_tools_least_privilege_rules():
 
     refuse = [name for name in values if name.startswith(("DROPBOX_", "TRELLO_", "TEAM5_", "GOOGLE_", "SLACK_", "TOKEN_ENCRYPTION_KEY"))]
     assert refuse == []
-    refuse_unsafe_settings(values, "agent")
-    assert "FORWARDED_ALLOW_IPS" not in values  # commented out until the agent change exists
+    with pytest.raises(DeploymentError, match="FORWARDED_ALLOW_IPS"):
+        refuse_unsafe_settings(values, "agent")  # empty until the gateway address is filled in
+    refuse_unsafe_settings({**values, "FORWARDED_ALLOW_IPS": "172.18.0.1"}, "agent")
 
 
 def test_the_release_tool_stops_an_unfilled_copy_and_accepts_one_with_the_gateway_address():
