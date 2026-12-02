@@ -75,7 +75,7 @@ A run looks like this:
 }
 ```
 
-Statuses: `running` (working; can be cancelled), `completed`, `awaiting_approval` (a proposal exists; the API, not the model, decides this), `awaiting_clarification`, `failed` (model unreachable or sign-in expired), `stopped` (a limit was reached), `cancelled` (the user cancelled; the answer lists the steps that had already run).
+Statuses: `running` (working; can be cancelled), `interrupted` (the agent restarted or its database was unavailable while the run worked; see Recovery), `completed`, `awaiting_approval` (a proposal exists; the API, not the model, decides this), `awaiting_clarification`, `failed` (model unreachable or sign-in expired), `stopped` (a limit was reached), `cancelled` (the user cancelled; the answer lists the steps that had already run).
 
 ## Tools (contract C3)
 
@@ -99,6 +99,14 @@ Every tool's input is a Pydantic model with `extra="forbid"`: an argument the to
 For the CLI and Slack (Laya): send a `client_request_id` with every run; on Ctrl+C or a Cancel button, call `POST /v1/agent/runs/cancel` with it, then show the run's `answer`.
 
 A run whose process crashed while working stays `running` (there is no background worker); a new request starts a new run.
+
+## Recovery after a crash or a database outage
+
+A run is saved as `running` before any work. If the agent process dies or the database becomes unavailable while it works, that row would otherwise stay `running` for ever. A run that is still `running` after `AGENT_MAX_SECONDS` + 2 × `AGENT_REQUEST_TIMEOUT_SECONDS` + 30 s (150 s by default; no live run can last that long) is settled as **`interrupted`**, or **`cancelled`** if the user had asked to cancel. This happens at startup for every such run, and whenever one is read, retried or cancelled. The conditional update only applies to a row still running and unchanged, so a run that is in fact still working is never overwritten by a second reader.
+
+**It is never run again.** A step it started may already have created a workflow or a proposal in the execution API, and repeating it could repeat that. The answer says so and tells the user to check their waiting proposals before asking again; a retry with the same `client_request_id` returns the interrupted run, and a new request starts fresh.
+
+A database error in the agent is answered as `503 database_unavailable`, the same shape as the API's, never a bare 500. Unexpected errors are `500 internal_error` with a fixed message; only the exception type is logged. Tests: `tests/agent/test_recovery.py`, `tests/agent/test_recovery_sql.py`, `tests/agent/test_app_controls.py`.
 
 ## The loop and its limits
 

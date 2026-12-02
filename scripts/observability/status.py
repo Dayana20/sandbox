@@ -136,7 +136,8 @@ def report(api: str, agent: str, window: int) -> str:
         out.append("| Outcome | Count | p50 | p95 |")
         out.append("| --- | --- | --- | --- |")
         finished = 0.0
-        for outcome in ("completed", "awaiting_approval", "awaiting_clarification", "failed", "stopped", "cancelled"):
+        for outcome in ("completed", "awaiting_approval", "awaiting_clarification", "failed", "stopped", "cancelled",
+                        "interrupted"):
             def of_outcome(labels: dict, o: str = outcome) -> bool:
                 return labels.get("outcome") == o
             n = promtext.total(agent_w, "docstore_agent_runs_terminal_total", of_outcome)

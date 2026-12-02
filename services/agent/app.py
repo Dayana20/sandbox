@@ -10,6 +10,7 @@
 
 import logging
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 import requests
@@ -37,9 +38,10 @@ from services.agent.service import (
     find_run,
     get_run,
     run_id_for,
+    settle_stale_runs,
     start_run,
 )
-from services.agent.store import RunStore, SqlRunStore
+from services.agent.store import RunStore, SqlRunStore, StoreUnavailable
 
 logger = logging.getLogger("services.agent")
 
@@ -81,6 +83,9 @@ def create_app(
     """Tests pass their own store, API and model; production builds them from settings."""
     settings = settings or load_settings()
     limits = RunLimits(settings.max_steps, settings.max_seconds, settings.max_total_tokens)
+    # Longer than any live run can last (time limit plus two call timeouts), so
+    # only a run cut off by a crash or an outage is ever treated as interrupted.
+    stale_after = timedelta(seconds=settings.max_seconds + 2 * settings.request_timeout_seconds + 30)
 
     if store is None:
         from app.db.session import get_sessionmaker
@@ -104,6 +109,15 @@ def create_app(
 
     # Fail at startup, with a clear message, if the model is misconfigured.
     model_factory()
+
+    # Runs that a crash left "running" are ended at startup, never run again.
+    # If the database is down now, the same check happens when each run is read.
+    try:
+        settled = settle_stale_runs(store, stale_after)
+        if settled:
+            logger.warning("startup_settled_interrupted_runs count=%s", settled)
+    except StoreUnavailable:
+        logger.warning("startup_settle_skipped reason=database_unavailable")
 
     app = FastAPI(title="Project Review Agent", version="0.1.0")
     admission = Admission(settings.max_concurrent_runs)
@@ -167,6 +181,21 @@ def create_app(
     async def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
         return error(400, "invalid_request", "message is required (1-2000 characters); no other fields")
 
+    @app.exception_handler(StoreUnavailable)
+    async def handle_store(request: Request, exc: StoreUnavailable) -> JSONResponse:
+        # Same shape as the API's database_unavailable. A run that was working
+        # is settled as interrupted later; it is never run again automatically.
+        return error(503, "database_unavailable",
+                     "The agent's database is not available. Try again shortly; a run that was working "
+                     "will show as interrupted and is not repeated.")
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
+        # Anything else is a bug: a fixed message, and only the type in the log.
+        logger.error("internal_error method=%s route=%s error=%s", request.method,
+                     getattr(request.scope.get("route"), "path", "unmatched"), type(exc).__name__)
+        return error(500, "internal_error", "Internal error. Nothing new was started by this request.")
+
     @app.exception_handler(ApiError)
     async def handle_api(request: Request, exc: ApiError) -> JSONResponse:
         if exc.status == 401:
@@ -229,33 +258,34 @@ def create_app(
         # A retry of an accepted request returns its run before admission, so
         # it is never refused with 429 (or 503 while paused): no new work runs.
         if body.client_request_id:
-            existing = find_run(store, api, body.client_request_id)
+            existing = find_run(store, api, body.client_request_id, stale_after)
             if existing is not None:
                 return JSONResponse(existing, status_code=200)
         admit()
         with admission.slot():
-            run, created = start_run(store, api, model_factory(), body.message, limits, body.client_request_id)
+            run, created = start_run(store, api, model_factory(), body.message, limits, body.client_request_id,
+                                     stale_after)
         return JSONResponse(run, status_code=201 if created else 200)
 
     @app.get("/v1/agent/runs/{run_id}")
     def read_run(run_id: str, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
-        return get_run(store, api, run_id)
+        return get_run(store, api, run_id, stale_after)
 
     # Cancel needs no free slot and works while the agent is paused: it only
     # stops work.
     @app.post("/v1/agent/runs/cancel")
     def cancel_by_request_id(body: CancelRequest, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
-        return cancel_run(store, api, run_id_for(api.whoami(), body.client_request_id))
+        return cancel_run(store, api, run_id_for(api.whoami(), body.client_request_id), stale_after)
 
     @app.post("/v1/agent/runs/{run_id}/cancel")
     def cancel(run_id: str, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
-        return cancel_run(store, api, run_id)
+        return cancel_run(store, api, run_id, stale_after)
 
     @app.post("/v1/agent/runs/{run_id}/messages")
     def add_message(run_id: str, body: MessageRequest, api: ExecutionApi = Depends(caller_api)) -> dict[str, Any]:
         admit()
         with admission.slot():
-            return continue_run(store, api, model_factory(), run_id, body.message, limits)
+            return continue_run(store, api, model_factory(), run_id, body.message, limits, stale_after)
 
     return app
 

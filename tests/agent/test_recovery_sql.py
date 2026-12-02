@@ -1,0 +1,73 @@
+"""The same recovery rules on the real agent_runs table (SQLite), and database errors as StoreUnavailable."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+sqlalchemy = pytest.importorskip("sqlalchemy")
+
+from sqlalchemy import create_engine, update  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+
+from app.db.models import AgentRun, Base  # noqa: E402
+from services.agent.service import INTERRUPTED_ANSWERS  # noqa: E402
+from services.agent.store import SqlRunStore, StoredRun, StoreUnavailable  # noqa: E402
+
+
+def store_for(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'agent.db'}")
+    Base.metadata.create_all(engine)
+    return SqlRunStore(sessionmaker(bind=engine, expire_on_commit=False)), engine
+
+
+def running(run_id="run_1"):
+    return StoredRun(id=run_id, user_id="alice", status="running", stop_reason="", messages=[], trace=[],
+                     proposal_id=None, workflow_ids=[], tool_calls=0, model="fake", prompt_version="",
+                     tool_version="", input_tokens=0, output_tokens=0)
+
+
+def age(engine, run_id, seconds):
+    with engine.begin() as connection:
+        connection.execute(update(AgentRun).where(AgentRun.id == run_id)
+                           .values(updated_at=datetime.now(timezone.utc) - timedelta(seconds=seconds)))
+
+
+def test_a_stale_row_is_settled_once_and_a_fresh_one_is_not(tmp_path):
+    store, engine = store_for(tmp_path)
+    store.save(running("run_old"))
+    store.save(running("run_new"))
+    age(engine, "run_old", 600)
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=150)
+
+    assert store.stale_running(cutoff) == ["run_old"]
+    assert store.interrupt_if_stale("run_old", cutoff, INTERRUPTED_ANSWERS) is True
+    assert store.interrupt_if_stale("run_old", cutoff, INTERRUPTED_ANSWERS) is False
+    assert store.interrupt_if_stale("run_new", cutoff, INTERRUPTED_ANSWERS) is False
+
+    settled = store.get("run_old", "alice")
+    assert settled.status == "interrupted" and settled.stop_reason == "interrupted"
+    assert settled.messages[-1]["text"].startswith("This run was interrupted")
+    assert store.get("run_new", "alice").status == "running"
+
+
+def test_a_requested_cancel_settles_as_cancelled(tmp_path):
+    store, engine = store_for(tmp_path)
+    store.save(running())
+    store.request_cancel("run_1", "alice")
+    age(engine, "run_1", 600)
+
+    store.interrupt_if_stale("run_1", datetime.now(timezone.utc) - timedelta(seconds=150), INTERRUPTED_ANSWERS)
+
+    assert store.get("run_1", "alice").status == "cancelled"
+
+
+def test_an_unreachable_database_is_store_unavailable_and_its_url_is_not_logged(tmp_path, caplog):
+    secret_path = tmp_path / "no-such-dir" / "secret-agent.db"
+    store = SqlRunStore(sessionmaker(bind=create_engine(f"sqlite:///{secret_path}")))
+
+    for call in (lambda: store.get("run_1", "alice"), lambda: store.save(running()),
+                 lambda: store.cancel_requested("run_1"),
+                 lambda: store.stale_running(datetime.now(timezone.utc))):
+        with pytest.raises(StoreUnavailable):
+            call()
+    assert "secret-agent" not in caplog.text

@@ -8,9 +8,27 @@
 """
 
 import copy
+import functools
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Protocol
+from typing import Any, ParamSpec, Protocol, TypeVar
+
+logger = logging.getLogger(__name__)
+
+RUNNING = "running"
+INTERRUPTED = "interrupted"
+CANCELLED = "cancelled"
+
+
+class StoreUnavailable(Exception):
+    """The run store (the database) could not be reached. Answered as 503, never 500."""
+
+
+def _aware(moment: datetime) -> datetime:
+    # SQLite returns naive datetimes; every time here is UTC.
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
 
 
 @dataclass
@@ -39,6 +57,10 @@ class RunStore(Protocol):
     def get(self, run_id: str, user_id: str) -> StoredRun | None: ...
 
     def save(self, run: StoredRun) -> None: ...
+
+    def interrupt_if_stale(self, run_id: str, stale_before: datetime, answers: dict[str, str]) -> bool: ...
+
+    def stale_running(self, stale_before: datetime) -> list[str]: ...
 
     def request_cancel(self, run_id: str, user_id: str) -> bool: ...
 
@@ -76,13 +98,56 @@ class InMemoryRunStore:
         run = self.runs.get(run_id)
         return bool(run and run.cancel_requested)
 
+    def interrupt_if_stale(self, run_id: str, stale_before: datetime, answers: dict[str, str]) -> bool:
+        run = self.runs.get(run_id)
+        if run is None or run.status != RUNNING or _aware(run.updated_at) >= stale_before:
+            return False
+        run.status = CANCELLED if run.cancel_requested else INTERRUPTED
+        run.stop_reason = "interrupted"
+        run.messages = run.messages + [{"role": "assistant", "text": answers[run.status], "tool_calls": []}]
+        run.updated_at = datetime.now(timezone.utc)
+        return True
+
+    def stale_running(self, stale_before: datetime) -> list[str]:
+        return [r.id for r in self.runs.values() if r.status == RUNNING and _aware(r.updated_at) < stale_before]
+
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def _database(method: Callable[P, R]) -> Callable[P, R]:
+    """A database error becomes StoreUnavailable. Only the error's type is logged: its text can hold the URL."""
+
+    @functools.wraps(method)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        from sqlalchemy.exc import SQLAlchemyError
+
+        try:
+            return method(*args, **kwargs)
+        except SQLAlchemyError as exc:
+            logger.error("run_store_unavailable operation=%s error=%s", method.__name__, type(exc).__name__)
+            raise StoreUnavailable() from None
+
+    return wrapper
+
 
 class SqlRunStore:
-    """The agent_runs table (app/db/models.py, migration 0002)."""
+    """The agent_runs table (app/db/models.py, migrations 0002 and 0003)."""
 
     def __init__(self, sessionmaker: Any):
         self.sessionmaker = sessionmaker
 
+    def ping(self) -> None:
+        """Fail unless this role can read its table (readiness)."""
+        from sqlalchemy import select
+
+        from app.db.models import AgentRun
+
+        with self.sessionmaker() as session:
+            session.execute(select(AgentRun.id).limit(1))
+
+    @_database
     def get(self, run_id: str, user_id: str) -> StoredRun | None:
         from app.db.models import AgentRun
 
@@ -100,6 +165,7 @@ class SqlRunStore:
                 created_at=row.created_at, updated_at=row.updated_at,
             )
 
+    @_database
     def save(self, run: StoredRun) -> None:
         from app.db.models import AgentRun
 
@@ -124,6 +190,7 @@ class SqlRunStore:
             row.cancel_requested = bool(row.cancel_requested) or run.cancel_requested
             session.commit()
 
+    @_database
     def request_cancel(self, run_id: str, user_id: str) -> bool:
         from sqlalchemy import update
 
@@ -137,9 +204,47 @@ class SqlRunStore:
             session.commit()
             return bool(changed)
 
+    @_database
     def cancel_requested(self, run_id: str) -> bool:
         from app.db.models import AgentRun
 
         with self.sessionmaker() as session:
             row = session.get(AgentRun, run_id)
             return bool(row and row.cancel_requested)
+
+    @_database
+    def interrupt_if_stale(self, run_id: str, stale_before: datetime, answers: dict[str, str]) -> bool:
+        """
+            Ends a run left "running" by a crash or a database outage. The
+            update only applies if the row is still running and unchanged since
+            it was read, so a process that is in fact still working cannot be
+            overwritten by a second reader at the same moment.
+        """
+        from sqlalchemy import update
+
+        from app.db.models import AgentRun
+
+        with self.sessionmaker() as session:
+            row = session.get(AgentRun, run_id)
+            if row is None or row.status != RUNNING or _aware(row.updated_at) >= stale_before:
+                return False
+            status = CANCELLED if row.cancel_requested else INTERRUPTED
+            messages = list(row.messages) + [{"role": "assistant", "text": answers[status], "tool_calls": []}]
+            changed = session.execute(
+                update(AgentRun)
+                .where(AgentRun.id == run_id, AgentRun.status == RUNNING, AgentRun.updated_at == row.updated_at)
+                .values(status=status, stop_reason="interrupted", messages=messages,
+                        updated_at=datetime.now(timezone.utc))
+            ).rowcount
+            session.commit()
+            return bool(changed)
+
+    @_database
+    def stale_running(self, stale_before: datetime) -> list[str]:
+        from sqlalchemy import select
+
+        from app.db.models import AgentRun
+
+        with self.sessionmaker() as session:
+            rows = session.execute(select(AgentRun.id, AgentRun.updated_at).where(AgentRun.status == RUNNING)).all()
+            return [run_id for run_id, updated in rows if _aware(updated) < stale_before]

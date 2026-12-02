@@ -10,6 +10,7 @@ import hashlib
 import os
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.observability import catalog, events
@@ -24,7 +25,7 @@ from services.agent.loop import (
     run_agent,
 )
 from services.agent.model import Model
-from services.agent.store import RunStore, StoredRun
+from services.agent.store import INTERRUPTED, RunStore, StoredRun
 
 
 class RunNotFound(Exception):
@@ -44,6 +45,57 @@ class RunFinished(Exception):
 
 
 RUNNING = "running"
+
+# How long a run may stay "running" before it is treated as interrupted. A live
+# run cannot last longer: it stops at its time limit (60 s), checked between
+# steps, and each model or API call has a 30 s timeout. The app sets it from
+# the settings (max_seconds + 2 x request timeout + 30 s margin).
+STALE_AFTER = timedelta(seconds=150)
+
+INTERRUPTED_ANSWERS = {
+    INTERRUPTED: ("This run was interrupted before it finished: the agent restarted or its database was "
+                  "unavailable. It was not run again, and nothing more will happen. Steps it had already "
+                  "started may have completed, so if you asked to prepare a review, check your waiting "
+                  "proposals before asking again. Start a new request to try again."),
+    CANCELLED: ("Cancelled. The run had been interrupted (the agent restarted or its database was unavailable) "
+                "before it could stop on its own, and nothing more will happen. Check your waiting proposals "
+                "before asking again."),
+}
+
+
+def _settle(store: RunStore, run: StoredRun, stale_after: timedelta) -> StoredRun:
+    """
+        A run still "running" long after any live run would have ended was cut
+        off by a crash or an outage. It is marked interrupted (or cancelled, if
+        the user asked), never run again: a step it started may have created a
+        workflow or a proposal, and repeating it could repeat that.
+    """
+    if run.status != RUNNING:
+        return run
+    stale_before = datetime.now(timezone.utc) - stale_after
+    if store.interrupt_if_stale(run.id, stale_before, INTERRUPTED_ANSWERS):
+        settled = store.get(run.id, run.user_id) or run
+        catalog.AGENT_RUNS_FINISHED.inc(outcome=settled.status, stop_reason="interrupted")
+        events.emit("agent", "run_interrupted", run_id=run.id, outcome=settled.status)
+        return settled
+    return run
+
+
+def _load(store: RunStore, run_id: str, user_id: str, stale_after: timedelta) -> StoredRun | None:
+    run = store.get(run_id, user_id)
+    return None if run is None else _settle(store, run, stale_after)
+
+
+def settle_stale_runs(store: RunStore, stale_after: timedelta = STALE_AFTER) -> int:
+    """At startup: end every run that a crash left running. Returns how many."""
+    stale_before = datetime.now(timezone.utc) - stale_after
+    settled = 0
+    for run_id in store.stale_running(stale_before):
+        if store.interrupt_if_stale(run_id, stale_before, INTERRUPTED_ANSWERS):
+            settled += 1
+            catalog.AGENT_RUNS_FINISHED.inc(outcome=INTERRUPTED, stop_reason="interrupted")
+            events.emit("agent", "run_interrupted", run_id=run_id, outcome=INTERRUPTED)
+    return settled
 
 
 def view(run: StoredRun, answer: str | None = None, proposal_status: str | None = None) -> dict[str, Any]:
@@ -138,7 +190,8 @@ def run_id_for(user_id: str, client_request_id: str | None) -> str:
     return f"run_{digest[:32]}"
 
 
-def find_run(store: RunStore, api: ExecutionApi, client_request_id: str) -> dict[str, Any] | None:
+def find_run(store: RunStore, api: ExecutionApi, client_request_id: str,
+             stale_after: timedelta = STALE_AFTER) -> dict[str, Any] | None:
     """
         The caller's existing run for this client_request_id, or None. Checked
         before admission, so a retry of an accepted request gets its run back
@@ -146,7 +199,7 @@ def find_run(store: RunStore, api: ExecutionApi, client_request_id: str) -> dict
         new work.
     """
     user_id = api.whoami()
-    run = store.get(run_id_for(user_id, client_request_id), user_id)
+    run = _load(store, run_id_for(user_id, client_request_id), user_id, stale_after)
     if run is None:
         return None
     catalog.AGENT_DUPLICATES.inc(entrypoint="new")
@@ -156,12 +209,12 @@ def find_run(store: RunStore, api: ExecutionApi, client_request_id: str) -> dict
 
 def start_run(
     store: RunStore, api: ExecutionApi, model: Model, message: str, limits: RunLimits,
-    client_request_id: str | None = None,
+    client_request_id: str | None = None, stale_after: timedelta = STALE_AFTER,
 ) -> tuple[dict[str, Any], bool]:
     """Returns the run and whether it was created now (False for a retry)."""
     user_id = api.whoami()  # 401 here means the caller is not signed in
     run_id = run_id_for(user_id, client_request_id)
-    existing = store.get(run_id, user_id)
+    existing = _load(store, run_id, user_id, stale_after)
     if existing is not None:
         # A retry: the run is not counted or run again.
         catalog.AGENT_DUPLICATES.inc(entrypoint="new")
@@ -187,9 +240,10 @@ def start_run(
 
 def continue_run(
     store: RunStore, api: ExecutionApi, model: Model, run_id: str, message: str, limits: RunLimits,
+    stale_after: timedelta = STALE_AFTER,
 ) -> dict[str, Any]:
     user_id = api.whoami()
-    run = store.get(run_id, user_id)
+    run = _load(store, run_id, user_id, stale_after)
     if run is None:
         raise RunNotFound(run_id)
     # Only a run that asked the user something takes a follow-up. A finished
@@ -226,17 +280,23 @@ def _withdraw_if_cancelled(api: ExecutionApi, result: AgentResult) -> None:
     result.answer = f"{result.answer}\n\n{line}"
 
 
-def cancel_run(store: RunStore, api: ExecutionApi, run_id: str) -> dict[str, Any]:
+def cancel_run(store: RunStore, api: ExecutionApi, run_id: str,
+               stale_after: timedelta = STALE_AFTER) -> dict[str, Any]:
     """
         Cancel a run. A run that is working stops before its next model or
-        tool call; one waiting for the user's answer ends now. A run that has
-        already ended cannot be cancelled: a waiting proposal is rejected in
-        the CLI or Slack instead.
+        tool call; one waiting for the user's answer ends now; one that a
+        crash left running ends now as cancelled. A run that has already ended
+        cannot be cancelled: a waiting proposal is rejected in the CLI or
+        Slack instead.
     """
     user_id = api.whoami()
     run = store.get(run_id, user_id)
     if run is None:
         raise RunNotFound(run_id)
+    if run.status == RUNNING:
+        # Record the cancel first, so a stuck run settles as cancelled.
+        store.request_cancel(run.id, user_id)
+        run = _settle(store, store.get(run_id, user_id) or run, stale_after)
     if run.status == CANCELLED:
         return view(run)
     if run.status == AWAITING_CLARIFICATION:
@@ -255,8 +315,9 @@ def cancel_run(store: RunStore, api: ExecutionApi, run_id: str) -> dict[str, Any
     return view(run, "Cancel requested. The run stops before its next step; read the run for what had already happened.")
 
 
-def get_run(store: RunStore, api: ExecutionApi, run_id: str) -> dict[str, Any]:
-    run = store.get(run_id, api.whoami())
+def get_run(store: RunStore, api: ExecutionApi, run_id: str, stale_after: timedelta = STALE_AFTER) -> dict[str, Any]:
+    user_id = api.whoami()
+    run = _load(store, run_id, user_id, stale_after)
     if run is None:
         raise RunNotFound(run_id)
     status = None
@@ -269,5 +330,5 @@ def get_run(store: RunStore, api: ExecutionApi, run_id: str) -> dict[str, Any]:
     return view(run, proposal_status=status)
 
 
-__all__ = ["AWAITING_APPROVAL", "ApiError", "RunFinished", "RunNotFound", "RunNotOpen", "cancel_run", "continue_run", "find_run",
-           "get_run", "start_run", "view"]
+__all__ = ["AWAITING_APPROVAL", "STALE_AFTER", "ApiError", "RunFinished", "RunNotFound", "RunNotOpen", "cancel_run",
+           "continue_run", "find_run", "get_run", "settle_stale_runs", "start_run", "view"]
