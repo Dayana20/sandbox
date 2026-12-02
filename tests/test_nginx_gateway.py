@@ -64,6 +64,8 @@ class Seen:
     method: str
     target: str  # the request target exactly as Nginx forwarded it
     headers: dict[str, str]
+    # Every header as received, in order, so a header sent twice shows twice.
+    raw: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -82,7 +84,8 @@ class Upstream:
                 if length:
                     self.rfile.read(length)
                 owner.requests.append(
-                    Seen(self.command, self.path, {k.lower(): v for k, v in self.headers.items()})
+                    Seen(self.command, self.path, {k.lower(): v for k, v in self.headers.items()},
+                         [(k.lower(), v) for k, v in self.headers.items()])
                 )
                 body = b'{"upstream":"reached"}'
                 self.send_response(200)
@@ -769,19 +772,24 @@ def test_a_body_over_the_gateway_limit_is_refused_by_nginx(gateway):
     assert gateway.upstream.requests == []
 
 
-# --- the agent service behind the same login ----------------------------------
+# --- the agent service ---------------------------------------------------------
+# Which agent routes skip the login, and what is forwarded to them, is tested in
+# tests/test_nginx_gateway_auth.py. These are the ones that keep it.
 
 
 @pytest.mark.parametrize(
     "method, target",
     [
-        ("POST", "/agent/v1/agent/runs"),
-        ("GET", "/agent/v1/agent/runs/run_1"),
         ("GET", "/agent/health"),
+        ("GET", "/agent/health/ready"),
         ("GET", "/agent/metrics"),
+        ("GET", "/agent/docs"),
+        ("GET", "/agent/openapi.json"),
+        ("GET", "/agent/v1/agent/runs"),
+        ("DELETE", "/agent/v1/agent/runs/run_1"),
     ],
 )
-def test_no_agent_route_is_public(gateway, method, target):
+def test_the_agents_own_routes_keep_the_gateway_login(gateway, method, target):
     before = len(gateway.agent.requests)
     assert gateway.send(method, target).status == 401
     assert len(gateway.agent.requests) == before
@@ -801,7 +809,7 @@ def test_a_login_reaches_the_agent_without_the_prefix_or_the_password(gateway):
 
 def test_a_bearer_token_is_not_a_gateway_login(gateway):
     before = len(gateway.agent.requests)
-    answer = gateway.send("POST", "/agent/v1/agent/runs", headers={"Authorization": "Bearer dev:alice"}, body=b"{}")
+    answer = gateway.send("GET", "/agent/health", headers={"Authorization": "Bearer dev:alice"})
 
     assert answer.status in (401, 403)
     assert len(gateway.agent.requests) == before

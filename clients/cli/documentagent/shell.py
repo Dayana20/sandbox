@@ -13,11 +13,13 @@ import re
 import shlex
 import time
 import uuid
+import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from rich import box
@@ -30,6 +32,7 @@ from rich.text import Text
 
 from documentagent.agent_client import RUN_TIMEOUT_SECONDS, AgentClient
 from documentagent.api_client import ApiClient
+from documentagent.auth_client import AuthClient, LoopbackReceiver, Pkce, refresh_lock
 from documentagent.config import Config
 from documentagent.errors import ApiError
 from documentagent.formatter import (
@@ -71,6 +74,10 @@ ICONS = {
 }
 
 DEV_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+# A CLI credential from GET /v1/auth/cli (Dayana's #87): "sfcli_" + 43 url-safe characters.
+CLI_TOKEN = re.compile(r"sfcli_[A-Za-z0-9_-]{43}")
+TRELLO_LIST_ID = re.compile(r"[0-9a-f]{24}")
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Final statuses that mean "it ended the way the user asked" (exit code 0).
 GOOD_ENDINGS = {"completed", "verified_completed", "rejected", "awaiting_approval", "awaiting_clarification"}
@@ -116,6 +123,9 @@ class Shell:
         ui: Ui | None = None,
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        open_url: Callable[[str], object] = webbrowser.open,
+        clock: Callable[[], float] = time.time,
+        sign_in_timeout: float = 300.0,
         poll_interval: float = 1.0,
         max_polls: int = 30,
     ) -> None:
@@ -123,6 +133,9 @@ class Shell:
         self.store = store
         self.ui = ui or Ui()
         self.sleep = sleep
+        self.open_url = open_url
+        self.clock = clock
+        self.sign_in_timeout = sign_in_timeout
         self.poll_interval = poll_interval
         self.max_polls = max_polls
 
@@ -136,6 +149,7 @@ class Shell:
             return self.session["token"] if self.session else None
 
         self.api = ApiClient(HttpService(config.api_url, token=token, transport=transport))
+        self.auth = AuthClient(config.api_url, transport=transport)
         self.agent = AgentClient(
             HttpService(config.agent_url, token=token, transport=transport, timeout=RUN_TIMEOUT_SECONDS)
         )
@@ -143,12 +157,13 @@ class Shell:
         self.commands: dict[str, Command] = {
             "menu": Command(self.cmd_menu, "/menu", "Show the main menu"),
             "help": Command(self.cmd_help, "/help", "Show commands"),
-            "login": Command(self.cmd_login, "/login <name>", "Sign in (dev sign-in; --token to paste a token)"),
+            "login": Command(self.cmd_login, "/login [name]",
+                             "Sign in with Slack in your browser (a name on the local stack; --token to paste one)"),
             "logout": Command(self.cmd_logout, "/logout", "Sign out on this device"),
             "whoami": Command(self.cmd_whoami, "/whoami", "Show who the server thinks you are"),
-            "readiness": Command(self.cmd_readiness, "/readiness <PROJECT>",
+            "readiness": Command(self.cmd_readiness, "/readiness <PROJECT> [--list ID]",
                                  "What's missing for a review (no AI, saves nothing)"),
-            "review": Command(self.cmd_review, "/review <PROJECT> <YYYY-MM-DD> [start end]",
+            "review": Command(self.cmd_review, "/review <PROJECT> <YYYY-MM-DD> [start end] [--list ID]",
                               "Prepare a review document (no AI); you approve before it's saved"),
             "approve": Command(self.cmd_approve, "/approve <proposal_id>", "See a proposed change and decide"),
             "reject": Command(self.cmd_reject, "/reject <proposal_id>", "Reject a proposed change"),
@@ -193,6 +208,8 @@ class Shell:
     def handle(self, line: str) -> int:
         """Run one line: a /command or a message for the agent. Returns an exit code."""
         try:
+            if not line.lower().startswith(("/login", "/logout", "/help", "/quit", "/health")):
+                self.refresh_if_needed()
             if line.startswith("/"):
                 return self.run_command(line[1:])
             if not self.clarifying_run and (line.isdigit() or line.lower() in {"m", "menu"}):
@@ -341,17 +358,17 @@ class Shell:
         return code
 
     def guided_login(self) -> int:
-        name = self.prompt("Your name (lowercase, e.g. alice): ")
-        code = self.cmd_login([name]) if name else 2
+        if self.is_local():
+            name = self.prompt("Your name (lowercase, e.g. alice): ")
+            code = self.cmd_login([name]) if name else 2
+        else:
+            code = self.cmd_login([])  # browser sign-in with Slack
         if self.session:
             self.show_menu()
         return code
 
     def pick_project(self) -> str | None:
-        try:
-            projects = sorted(str(f["name"]) for f in self.api.list_files("/projects") if f.get("type") == "folder")
-        except ApiError:
-            projects = []
+        projects = self.load_projects()
         if projects:
             self.ui.print("Your projects:")
             for number, key in enumerate(projects, start=1):
@@ -361,9 +378,50 @@ class Shell:
             return projects[int(answer) - 1]
         return answer.upper() or None
 
+    def load_projects(self) -> list[str]:
+        """The user's projects from GET /v1/projects; the folder listing on older servers."""
+        try:
+            return self.api.projects()
+        except ApiError as error:
+            # The local stack has no per-user Dropbox, so it lists its fake storage instead.
+            # A real server never falls back to the shared listing.
+            if error.code == "provider_not_connected" and not self.is_local():
+                self.ui.print(Text("Dropbox isn't connected to your account yet, so I can't list projects. "
+                                   "You can still type a project name.", style="yellow"))
+                return []
+            if error.code not in {"endpoint_missing", "provider_not_connected"}:
+                return []
+        try:
+            return sorted(str(f["name"]) for f in self.api.list_files("/projects") if f.get("type") == "folder")
+        except ApiError:
+            return []
+
+    def pick_trello_list(self) -> str | None:
+        """Optional: which Trello list to read issues from. Enter skips it."""
+        try:
+            lists = self.api.trello_lists()
+        except ApiError:
+            lists = []
+        if lists:
+            self.ui.print("Your Trello lists:")
+            for number, item in enumerate(lists, start=1):
+                self.ui.print(Text.assemble((f"  {number}  ", "bold cyan"), str(item.get("name")),
+                                            (f"  ({item.get('board')})", "dim")))
+            answer = self.prompt("Which list? (number, or Enter to skip): ")
+            if answer.isdigit() and 0 < int(answer) <= len(lists):
+                return str(lists[int(answer) - 1]["id"])
+            return None
+        if self.is_local():
+            return None
+        answer = self.prompt(f"Trello list ID (Enter to skip; find it at {self.config.api_url}/v1/trello-picker): ")
+        return answer or None
+
     def guided_readiness(self) -> int:
         project = self.pick_project()
-        return self.cmd_readiness([project]) if project else 2
+        if not project:
+            return 2
+        trello = self.pick_trello_list()
+        return self.cmd_readiness([project] + (["--list", trello] if trello else []))
 
     def guided_review(self) -> int:
         project = self.pick_project()
@@ -372,6 +430,7 @@ class Shell:
         friday = next_friday(date.today()).isoformat()
         day = self.prompt(f"Review date, YYYY-MM-DD (Enter for Friday {friday}): ") or friday
         args = [project, day]
+        trello = self.pick_trello_list()
         if self.prompt("Also put the review meeting on your calendar? \\[y/N]: ").lower() in {"y", "yes"}:
             start_at = self.prompt("Start time, HH:MM (Enter for 10:00): ") or "10:00"
             minutes = self.prompt("How many minutes? (Enter for 60): ") or "60"
@@ -382,7 +441,7 @@ class Shell:
                 self.ui.print("[yellow]That date or time didn't look right; try again.[/]")
                 return 2
             args += [start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")]
-        return self.cmd_review(args)
+        return self.cmd_review(args + (["--list", trello] if trello else []))
 
     def guided_ask(self) -> int:
         question = self.prompt("What would you like? ")
@@ -419,22 +478,30 @@ class Shell:
 
     # --- account ----------------------------------------------------------------
 
+    def is_local(self) -> bool:
+        """The local stack (dev sign-in) rather than a real server."""
+        host = urlsplit(self.config.api_url).hostname or ""
+        return host in LOCAL_HOSTS or host.endswith(".test")
+
     def cmd_login(self, args: list[str]) -> int:
+        """/login alice (local stack), /login (real server: Slack in the browser), /login --token."""
         if self.session:
             self.ui.print(Text(f"Already signed in as {self.session['email']}. Use /logout to switch."))
             return 0
         if len(args) > 1:
             return self.usage("login")
+        if not args and not self.is_local():
+            return self.pkce_sign_in()
         if args[:1] == ["--token"]:
-            token = self.prompt("Paste your session token: ")
+            token = self.paste_sign_in()
+            if token is None:
+                return 2
         else:
             name = (args[0] if args else self.prompt("Name to sign in as (dev sign-in, e.g. alice): ")).lower()
             if not DEV_NAME.fullmatch(name):
                 self.ui.print("[yellow]Use 1-32 lowercase letters, digits, - or _, starting with a letter.[/]")
                 return 2
             token = f"dev:{name}"
-        if not token:
-            return 2
 
         self.session = Session(token=token, email="")
         try:
@@ -443,18 +510,100 @@ class Shell:
             self.session = None
             raise
         self.session = Session(token=token, email=str(me.get("id", "")))
+        self.store.save(self.config.api_url, self.session)  # OS keychain, or a 0600 file
+        self.ui.print(Text.assemble(("[done] ", "bold green"), f"Signed in as {self.session['email']}"))
+        return 0
+
+    def pkce_sign_in(self) -> int:
+        """Slack sign-in in the browser; the code comes back to this machine (OAuth code + PKCE)."""
+        pkce = Pkce.new()
+        with LoopbackReceiver() as receiver:
+            url = self.auth.authorize_url(pkce, receiver.redirect_uri)
+            self.ui.print("Opening your browser to sign in with Slack. If it doesn't open, visit:")
+            self.ui.print(Text("  " + url, style="underline"))
+            self.open_url(url)
+            with self.ui.working("(-,-) waiting for you to approve in the browser... (Ctrl+C to stop)"):
+                answer = receiver.wait(self.sign_in_timeout)
+        if answer is None:
+            self.ui.print("[yellow]Sign-in timed out; nothing was saved. Run /login to try again.[/]")
+            return 1
+        if answer.get("state") != pkce.state:  # not the request this CLI started
+            self.ui.print("[red]Sign-in answer didn't match this request, so it was ignored. Run /login again.[/]")
+            return 1
+        if "code" not in answer:
+            reason = answer.get("error", "not approved")
+            self.ui.print(Text(f"Sign-in didn't finish ({reason}). Run /login to try again.", style="yellow"))
+            return 1
+        tokens = self.auth.exchange_code(answer["code"], receiver.redirect_uri, pkce.verifier)
+        self.session = Session(token=tokens.access_token, email="", refresh_token=tokens.refresh_token,
+                               expires_at=self.clock() + tokens.expires_in)
+        try:
+            me = self.api.whoami()
+        except ApiError:
+            self.session = None
+            raise
+        self.session["email"] = str(me.get("id", ""))
         self.store.save(self.config.api_url, self.session)
         self.ui.print(Text.assemble(("[done] ", "bold green"), f"Signed in as {self.session['email']}"))
         return 0
+
+    def paste_sign_in(self) -> str | None:
+        """Backup: paste a credential generated at /v1/auth/cli (7 days, shown once)."""
+        page = f"{self.config.api_url}/v1/auth/cli"
+        self.ui.print(Text.assemble("Sign in with Slack, open ", (page, "underline"),
+                                    ", click Generate credential and copy it."))
+        self.open_url(page)
+        token = self.prompt("Paste the credential here (it is not shown again): ")
+        if not token:
+            return None
+        if not CLI_TOKEN.fullmatch(token):
+            self.ui.print("[yellow]That doesn't look like a CLI credential (it starts with sfcli_). "
+                          "Generate a new one and paste the whole thing.[/]")
+            return None
+        return token
+
+    def refresh_if_needed(self) -> None:
+        """Renew the 15-minute access token shortly before it expires, one terminal at a time."""
+        session = self.session
+        if not session or "refresh_token" not in session or session.get("expires_at", 0) - self.clock() > 60:
+            return
+        with refresh_lock():
+            stored = self.store.load(self.config.api_url)  # another terminal may have just renewed it
+            if stored and stored.get("expires_at", 0) - self.clock() > 60:
+                self.session = stored
+                return
+            current = stored or session
+            try:
+                tokens = self.auth.refresh(current["refresh_token"])
+            except ApiError as error:
+                if error.code == "unauthenticated":
+                    self.store.clear(self.config.api_url)
+                    self.session = None
+                raise
+            self.session = Session(token=tokens.access_token, email=current["email"],
+                                   refresh_token=tokens.refresh_token, expires_at=self.clock() + tokens.expires_in)
+            self.store.save(self.config.api_url, self.session)
 
     def cmd_logout(self, args: list[str]) -> int:
         if not self.session:
             self.ui.print("You're not signed in.")
             return 0
+        if self.session["token"].startswith("sfcli_"):
+            try:
+                if "refresh_token" in self.session:  # revoke the whole family, even if the access token expired
+                    self.auth.revoke(self.session["refresh_token"])
+                else:
+                    self.api.revoke_cli_credential()  # the token stops working at the API and the agent
+            except ApiError as error:
+                if error.code != "unauthenticated":  # already expired or revoked: nothing to revoke
+                    self.ui.print(Text(f"Couldn't reach the server to revoke your credential ({error.code}). "
+                                       "It stays valid until it expires; sign out again later to revoke it.",
+                                       style="yellow"))
+                    return 1
         self.store.clear(self.config.api_url)
         self.session = None
         self.clarifying_run = None
-        self.ui.print("[green]\\[done][/] Signed out on this device.")
+        self.ui.print("[green]\\[done][/] Signed out.")
         return 0
 
     def cmd_whoami(self, args: list[str]) -> int:
@@ -467,15 +616,23 @@ class Shell:
     # --- fixed workflows (no AI) ---------------------------------------------------
 
     def cmd_readiness(self, args: list[str]) -> int:
+        args, trello = take_list_option(args)
+        if trello is False:
+            return self.bad_list_id()
         if len(args) != 1:
             return self.usage("readiness")
         if not self.require_login():
             return 1
         project = args[0].upper()
-        return self.run_workflow("review_readiness", {"project_key": project},
-                                 f"Checking what's missing for the {project} review")
+        inputs: dict[str, Any] = {"project_key": project}
+        if trello:
+            inputs["trello_list_id"] = trello
+        return self.run_workflow("review_readiness", inputs, f"Checking what's missing for the {project} review")
 
     def cmd_review(self, args: list[str]) -> int:
+        args, trello = take_list_option(args)
+        if trello is False:
+            return self.bad_list_id()
         if len(args) not in (2, 4) or not DATE.fullmatch(args[1]):
             self.ui.print(Text("Meeting times are optional, RFC 3339 with an offset, "
                                "e.g. 2026-12-05T10:00:00-05:00", style="dim"))
@@ -486,7 +643,14 @@ class Shell:
         inputs: dict[str, Any] = {"project_key": project, "review_date": date}
         if len(args) == 4:
             inputs["schedule_meeting"] = {"start": args[2], "end": args[3]}
+        if trello:
+            inputs["trello_list_id"] = trello
         return self.run_workflow("prepare_project_review", inputs, f"Preparing the {project} review for {date}")
+
+    def bad_list_id(self) -> int:
+        self.ui.print(Text(f"--list needs a full Trello list ID: 24 characters, 0-9 and a-f. "
+                           f"Find yours at {self.config.api_url}/v1/trello-picker", style="yellow"))
+        return 2
 
     def run_workflow(self, scenario: str, inputs: dict[str, Any], title: str) -> int:
         self.ui.print(Text.assemble((title, "bold"), (" (fixed workflow, no AI)", "dim")))
@@ -765,3 +929,13 @@ def part_of_day(hour: int) -> str:
     if hour < 17:
         return "Good afternoon"
     return "Good evening"
+
+
+def take_list_option(args: list[str]) -> tuple[list[str], str | None | bool]:
+    """Pull "--list <id>" out of the arguments. False means it was given but isn't a Trello list ID."""
+    if "--list" not in args:
+        return args, None
+    at = args.index("--list")
+    value = args[at + 1].lower() if at + 1 < len(args) else ""
+    rest = args[:at] + args[at + 2:]
+    return (rest, value) if TRELLO_LIST_ID.fullmatch(value) else (rest, False)

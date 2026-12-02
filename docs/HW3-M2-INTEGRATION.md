@@ -38,8 +38,8 @@ Branches move. Re-check before acting on this table.
 | B3 | App does not start: dependencies missing | **Resolved** | Nine runtime packages added at the team's pins |
 | B4 | `alembic` not on `PATH` | **Resolved** | A command in the image; Shini's scripts run unchanged |
 | B5 | Healthy without a usable database | **Resolved** | `GET /health/ready`: database reachable and schema servable. The agent also checks it and its own table. `/health` stays liveness only |
-| B6 | No production sign-in | **Open: Dayana** | Merged code accepts only development tokens. [Contract and decision](HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway-undecided-and-blocking) |
-| B7 | Gateway removes `Authorization` | **Partly: needs B6's decision** | `/agent/` is routed behind the login; the header is still removed, so nothing leaks and nothing signs in |
+| B6 | No production sign-in | **Built; lab verification pending** | Production Slack sign-in, session cookies, CLI credentials and provider connections are merged (PRs #87, #88, #98) and the gateway lets them through ([contract](HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway), [checklist](HW3-M2-GATEWAY-AUTH.md)). Nothing is verified against real Slack or a provider until the lab run |
+| B7 | Gateway removes `Authorization` | **Resolved at the gateway; the agent's call to the API is open (Annie)** | The gateway forwards a Bearer token only on the routes that use one and never the Basic login. The agent's plain-HTTP call to the API is refused by the API's production origin check ([GATEWAY-AUTH section 4](HW3-M2-GATEWAY-AUTH.md#4-the-agent)) |
 | B8 | Development sign-in not refused unless `ENV` is set | **Resolved for releases** | Compose forces `ENV=production`, `AUTH_MODE=session` and local flags off; env files and rendered Compose are checked; a released container answered `401` to `dev:alice`. The application's own default is still `development` |
 | B9 | API could not reach the database | **Resolved** | Internal network `docstore-backend`; the database publishes no port |
 | B10 | Release tooling manages one service | **Resolved** | API and agent: one digest, replaced, verified and rolled back together |
@@ -176,4 +176,4 @@ The rehearsal host ran Compose 5.8.0; the VMs run 5.7.1.
 | Integrated backend builds and runs with its database | **Yes**, locally |
 | Image publication | **Code ready; not possible yet:** needs review and merge into `hw3-milestone2`, protected environments and workflow registration |
 | Disposable deployment | **Done by hand** later on 2026-12-01, as a [rehearsal](HW3-M2-DISPOSABLE-RUNBOOK.md#rehearsal-record-2026-12-01). It needed two things this stage had not found: a rehearsal mode in the release tooling, and the host's classic [image store](HW3-M2-RELEASE-ENGINEERING.md#the-hosts-image-store) |
-| Production deployment | **No.** Sign-in, publication, a rollback rehearsal and a check of production's image store come first |
+| Production deployment | **No.** Sign-in, publication and a rollback rehearsal come first. (Production's image store was migrated to overlay2 on 2026-12-02: [results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md).) |

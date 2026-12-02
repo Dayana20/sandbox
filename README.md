@@ -881,7 +881,9 @@ Without a token they are skipped. They use unique test-owned paths and delete wh
 | `test_health.py` | `GET /health` returns 200 and `{"status": "ok"}` |
 | `test_root.py` | `GET /` returns 200 and `{"service", "status", "docs", "health"}`, is in the OpenAPI contract, and never touches a provider or shows a setting |
 | `test_nginx_gateway.py` | The Nginx gateway in `infra/nginx/` (real Nginx, throwaway certificate, made-up logins): public URLs open, everything else needs a login, no spelling of a URL gets around it, the login is not forwarded, HTTP redirects, the certificate challenge works. Skipped without `nginx` and `openssl` |
-| `test_gateway_routes.py` | Every route the app has is listed as open or protected in `tests/gateway_routes.py` |
+| `test_nginx_gateway_auth.py`, `test_nginx_domain_gateway.py` | Both names in one real Nginx: which routes skip the login, which headers reach the API and the agent (Bearer only on its routes, never the Basic login, cookie and CSRF through), spoofed forwarded headers, plain HTTP, odd path spellings |
+| `test_gateway_end_to_end.py` | Real Nginx, the production-mode API and the agent under Uvicorn: sessions, CSRF, tokens, trusted-proxy handling. Two strict `xfail`s record the agent-to-API gap |
+| `test_gateway_routes.py` | Every route of a production-mode app is classified in `tests/gateway_routes.py` (public, signed in by the application, or gateway login), and every exempt route refuses an anonymous caller |
 | `test_infra_files.py` | Compose, ignore files, Nginx, Certbot cron and hook, and the deployment guides, checked as files |
 | `test_deploy_workflow.py` | `deploy-oci.yml` reports success only after its checks, keeps strict SSH host checking and does not touch Nginx, the firewall or certificates |
 | `test_secret_mount.py` | Team 5's token loader reads a made-up token file from a read-only mount and fails cleanly when it cannot |

@@ -10,7 +10,7 @@ Status: implemented and tested **locally** on branch `shini/hw3-db-infra` (on to
 | --- | --- |
 | Driver, ORM, migrations | psycopg 3.2.13, SQLAlchemy 2.0.44, Alembic 1.17.2 (`requirements.txt`) |
 | Models | `app/db/models.py` |
-| Migrations | `migrations/versions/`: `0001` workflows, proposals, approvals; `0002` agent runs (Annie, #62); `0003` agent run cancel (Annie, #64); `0004` agent role grants; `0005` auth persistence; `0006` connection revocation. Head = `0006` |
+| Migrations | `migrations/versions/`: `0001` workflows, proposals, approvals; `0002` agent runs (Annie, #62); `0003` agent run cancel (Annie, #64); `0004` agent role grants; `0005` auth persistence; `0006` connection revocation; `0007` CLI credentials; `0008` provider lifecycles; `0009` CLI OAuth; `0010` API role may DELETE from `provider_oauth_transactions` only. Head = `0010`. A table the API must delete from gets its own grant in its migration, checked as the real role by `tests/test_db_role_privileges.py` |
 | Session and pool | `app/db/session.py`: one engine per process, bounded pool, connect and statement timeouts |
 | Who uses the database | The execution API (role `docstore_app`), and the agent service for its own `agent_runs` only (role `docstore_agent`). The agent reads workflow data only through the API |
 

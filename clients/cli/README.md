@@ -90,9 +90,9 @@ commands still work.
 | In the session | One-shot (scripts) | What it does |
 |---|---|---|
 | plain English | `documentagent ask "..."` | Asks the agent. It may ask you a question back; just type the answer |
-| `/login <name>` | `documentagent login alice` | Dev sign-in. `/login --token` lets you paste a session token instead |
-| `/logout`, `/whoami` | same | Forget the session on this device, or ask the server who you are |
-| `/readiness <PROJECT>` | `documentagent readiness ATLAS` | Fixed workflow, no AI: what's missing. Saves nothing |
+| `/login [name]` | `documentagent login alice` | Slack sign-in in the browser on a server; a name on the local stack; `--token` to paste a credential |
+| `/logout`, `/whoami` | same | Revoke your sign-in and forget it, or ask the server who you are |
+| `/readiness <PROJECT> [--list ID]` | `documentagent readiness ATLAS` | Fixed workflow, no AI: what's missing. Saves nothing |
 | `/review <PROJECT> <date> [start end]` | `documentagent review ATLAS 2026-12-05` | Fixed workflow, no AI: builds the review and asks before saving. Optional meeting times, e.g. `2026-12-05T10:00:00-05:00` |
 | `/approve <pr_id>`, `/reject <pr_id>` | same | Decide on a waiting proposal |
 | `/runs [id]` | `documentagent runs <id>` | Where a workflow (`wf_`), agent run (`run_`) or proposal (`pr_`) stands |
@@ -139,9 +139,24 @@ documentagent ──► agent :8001 (plain English, C2) ──► execution API 
 - Text from the server (file names, issue titles, model answers) is printed as plain text, so it
   can't change the terminal's formatting.
 
-**Sign-in.** Right now the API accepts only its dev sign-in (`Bearer dev:<name>`). For real users,
-the CLI will take a session token (`/login --token`) once the session-token flow with Dayana is
-agreed. Only `cmd_login` in `documentagent/shell.py` changes.
+## Signing in on a server
+
+On the local stack, `/login <name>` is enough. On a real server (`DOCUMENTAGENT_API_URL=https://…`):
+
+1. `/login` (or menu option 1) opens your browser. Sign in with Slack and click **Approve**.
+2. The browser sends a one-time code back to the CLI on `http://127.0.0.1:<port>/callback`. The CLI
+   checks the `state`, then exchanges the code and its PKCE verifier at `POST /v1/auth/cli/token`.
+3. The refresh token goes in the OS keychain. The 15-minute access token is renewed automatically
+   shortly before it expires, one terminal at a time (a reused refresh token signs you out).
+4. `/logout` revokes the whole token family (`POST /v1/auth/cli/revoke`), so it stops working at the
+   API and the agent even if the access token has expired.
+
+Backup: `/login --token` takes a credential generated at `/v1/auth/cli` (7 days, shown once).
+Lost device: sign in from a trusted browser, open `/v1/auth/cli` and choose **Sign out other devices**.
+
+With sign-in, the menu lists **your** projects (`GET /v1/projects`, from your own Dropbox) and your
+**Trello lists** (`GET /v1/connections/trello/lists`). The chosen list is sent as
+`inputs.trello_list_id`; from the command line use `--list <24-character id>`.
 
 ## Tests
 

@@ -6,11 +6,16 @@ host. Its origin says `manual_rehearsal`, and the deployment script accepts it
 only with --rehearsal and only for a localhost registry. Nothing here claims a
 GitHub run: the run fields carry a local build number.
 
+The smoke result in the manifest is read from a receipt that the smoke test itself wrote (image id, commit, result,
+time); it is never assumed. With no receipt, a receipt for another image or commit, or a result other than "passed"
+(including "failed" and "not_run"), nothing is written. A deliberately broken fixture therefore cannot be registered.
+
 Run it on the host, after pushing the loaded image:
 
     python3 -m scripts.rehearsal_manifest \\
         --reference localhost:5000/rehearsal/document-storage@sha256:<digest> \\
         --tested-image-id sha256:<ID the smoke test passed on> \\
+        --smoke-report <receipt written by the smoke test> \\
         --archive image.tar --commit <full SHA> --branch <branch> \\
         --out <folder> --docker-sudo
 """
@@ -76,9 +81,21 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def smoke_result(report: object, image_id: str, commit: str) -> str:
+    """The result a smoke test receipt supports for this image and commit. Only an executed, passed test counts."""
+    require(isinstance(report, dict), "no smoke test receipt: a smoke test must be executed on this image first")
+    assert isinstance(report, dict)
+    require(report.get("image_id") == image_id, "the smoke test receipt is for another image")
+    require(report.get("git_commit_sha") == commit, "the smoke test receipt is for another commit")
+    result = report.get("result")
+    require(result == "passed", f"the smoke test did not pass (receipt says {result!r}); no release evidence is written")
+    require(report.get("executed_at"), "the smoke test receipt has no execution time")
+    return "passed"
+
+
 def evidence(
     *, reference: str, image: dict[str, Any], config_digest: str, archive_sha256: str,
-    tested_image_id: str, commit: str, branch: str, build_number: str,
+    tested_image_id: str, commit: str, branch: str, build_number: str, smoke_report: object = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     repository, _, digest = reference.partition("@")
     require(LOOPBACK_REPOSITORY_RE.fullmatch(repository), "a rehearsal registry must be on this host (localhost)")
@@ -95,6 +112,7 @@ def evidence(
     require(labels.get("org.opencontainers.image.revision") == commit, "the image was not built from this commit")
     built = labels.get("org.opencontainers.image.created", "")
     require(built, "the image has no build time label")
+    smoke = smoke_result(smoke_report, image_id, commit)
     manifest = {
         "schema_version": 1,
         "git_commit_sha": commit,
@@ -111,7 +129,7 @@ def evidence(
         "build_github_actions_run_attempt": 1,
         "publication_github_actions_run_id": build_number,
         "publication_github_actions_run_attempt": 1,
-        "smoke_test_result": "passed",
+        "smoke_test_result": smoke,
     }
     origin = {
         "schema_version": 1,
@@ -132,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     for name in ("--reference", "--tested-image-id", "--commit", "--branch"):
         parser.add_argument(name, required=True)
+    parser.add_argument("--smoke-report", type=Path, required=True, help="the receipt written by the smoke test")
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--build-number", default=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"))
@@ -147,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
             archive_sha256=file_sha256(args.archive),
             tested_image_id=args.tested_image_id,
             commit=args.commit,
+            smoke_report=json.loads(args.smoke_report.read_text(encoding="utf-8")),
             branch=args.branch,
             build_number=args.build_number,
         )

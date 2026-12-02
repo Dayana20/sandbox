@@ -44,42 +44,23 @@ appears in the agent's events and the API's access lines.
 
 A change to anything above needs the clients' owner to agree first.
 
-## Sign-in through the gateway: undecided, and blocking
+## Sign-in through the gateway
 
-**In the merged code no production sign-in exists.** `get_current_user` accepts
-only `Bearer dev:<name>`, which production refuses, so every `/v1` and agent
-call answers `401`. Local development works with `AUTH_MODE=dev`
-([AGENT.md](AGENT.md#run-it-locally)).
+Decided and built (2026-12-02); [HW3-M2-GATEWAY-AUTH.md](HW3-M2-GATEWAY-AUTH.md) has the detail, the lab checklist and what
+is still open. Both options that were on the table now exist, and the gateway lets both through:
 
-The gateway also uses `Authorization` for its own Basic login and removes it
-before forwarding, so a client's own credential cannot pass today.
+| Client | Credential | What the gateway does |
+| --- | --- | --- |
+| Browser | Session cookie `local_slack_session` (set at Slack sign-in), plus `X-CSRF-Token` (from `GET /v1/me`) on every state-changing request | Passes the cookie and the header as sent. No gateway login is asked on the sign-in, `/v1` workflow and proposal routes or the five agent run routes |
+| Terminal client | `Authorization: Bearer sfcli_...` from `documentagent login` (PKCE) | Forwards the header only on the routes that use it (`/v1/whoami`, `/v1/projects`, `/v1/connections/trello/lists`, workflows, proposals, `/v1/auth/cli/logout` and the agent run routes), and only if it has exactly the token's shape |
+| Anything else | The gateway's own Basic login | Asked on every other route. It is never forwarded to the API or the agent |
 
-Dayana's branch `hw3-production-auth` (`102dc00`, no pull request, not merged)
-adds production Slack sign-in. Its contract, as written there:
+The API checks the credential itself on every request, and the agent forwards the caller's own credential and asks the
+API who it is (`GET /v1/whoami`), so a signed-out or revoked session fails at both. Nothing here uses a shared privileged
+credential or a development token: `Bearer dev:...` is dropped at the gateway.
 
-- Enabled only with `PRODUCTION_SLACK_SIGN_IN=1`, `ENV=production`,
-  `AUTH_MODE=session`, PostgreSQL, `TOKEN_ENCRYPTION_KEY`, Slack credentials, a
-  session secret of at least 32 characters and `SLACK_ALLOWED_WORKSPACE_IDS`.
-- The credential is a **session cookie**, with an `X-CSRF-Token` header (from
-  `GET /v1/me`) on state-changing requests.
-- It requires the API to trust forwarded headers from the Nginx peer only, and
-  ships `infra/nginx/slack-auth-map.conf`, a replacement for the gateway's `map`
-  that removes the Basic login from the sign-in and `/v1` workflow routes.
-- Production provider connection routes are not implemented, and Google refuses
-  an IP address as an OAuth redirect host.
-
-Two things it does not cover, which the team has to decide:
-
-1. **The agent.** It requires an `Authorization` header and forwards only that
-   header to the API, so a cookie session cannot use the agent.
-2. **The terminal client.** A cookie and CSRF flow starts in a browser.
-
-| Option | Needs |
-| --- | --- |
-| A. Cookie sessions everywhere | Agent forwards `Cookie` and `X-CSRF-Token` (Annie); CLI keeps a cookie jar (Laya); gateway map also covers `/agent/` (Yashwanth) |
-| B. A bearer token issued after Slack sign-in | Token issuance and checking (Dayana); gateway lets `Bearer` requests to `/v1` and `/agent/v1` through without Basic and forwards the header (Yashwanth). The agent already forwards it |
-
-Owners: Dayana (sign-in), with Annie, Laya and Yashwanth. The gateway change is
-small once chosen. It was **not** made now: forwarding a header no production
-credential uses, or reusing the gateway password or development tokens, would
-weaken the protection in front of the API.
+**Not working yet: agent runs in production mode.** The agent calls the API over plain HTTP on the Docker network, and
+the API's production origin check refuses that (`403`), so an agent run answers `502 execution_api_error` until the
+agent's calls satisfy the check without weakening it. That is Annie's change; it is a strict `xfail` in
+`tests/test_gateway_end_to_end.py` so it cannot be forgotten. Until then, `POST /agent/v1/agent/runs` works only
+against an API in development mode (local use).

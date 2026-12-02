@@ -14,6 +14,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -142,6 +143,22 @@ class DeploymentConfig:
     agent_port: int = 8001
     # A manual rehearsal with a registry on this host (release_manifest.py).
     rehearsal: bool = False
+    # Who ran the external checks (public HTTPS, gateway, closed ports) before this finalization. The tool cannot see
+    # them; it records what its caller states, and says so (external_checks_record).
+    external_checks_source: str | None = None
+
+
+# What the records say about the external checks, by who states that they passed. Nothing here is verified by this tool.
+EXTERNAL_CHECK_RECORDS = {
+    "protected_workflow": "passed_by_protected_workflow",
+    "operator_manual": "passed_by_operator_manual_checks",
+}
+UNSTATED_EXTERNAL_CHECKS = "asserted_by_caller_source_not_stated"
+
+
+def external_checks_record(config: DeploymentConfig) -> str:
+    """The value recorded as `external_checks`: the caller's stated source, never a guess in favour of the workflow."""
+    return EXTERNAL_CHECK_RECORDS.get(config.external_checks_source or "", UNSTATED_EXTERNAL_CHECKS)
 
 
 @dataclass(frozen=True)
@@ -394,8 +411,39 @@ def require_database_role(values: Mapping[str, str], role: str, whose: str) -> N
         raise DeploymentError(f"{whose} DATABASE_URL must use the {role} role")
 
 
+def refuse_unsafe_proxy_trust(values: Mapping[str, str], whose: str) -> None:
+    """FORWARDED_ALLOW_IPS says whose X-Forwarded-Proto and X-Forwarded-For the service believes.
+
+    Uvicorn reads it from the environment. Anyone it trusts can claim "this arrived over HTTPS", which is what the API's
+    production origin check rests on, so it is a short list of exact addresses: never `*`, a name or a network, and
+    never absent when production sign-in is on (the default, 127.0.0.1, is not where Nginx is seen from, so every
+    sign-in request would be refused as not HTTPS). Values are not quoted in the messages.
+    """
+    raw = values.get("FORWARDED_ALLOW_IPS")
+    if raw is None:
+        if whose == "runtime" and values.get("PRODUCTION_SLACK_SIGN_IN") == "1":
+            raise DeploymentError(
+                "runtime environment turns on production sign-in without FORWARDED_ALLOW_IPS "
+                "(the gateway's address as the API sees it; docs/HW3-M2-GATEWAY-AUTH.md)"
+            )
+        return
+    entries = [item.strip() for item in raw.split(",")]
+    if not raw.strip() or any(not item for item in entries):
+        raise DeploymentError(f"{whose} FORWARDED_ALLOW_IPS is empty or has an empty entry")
+    for item in entries:
+        try:
+            address = ipaddress.ip_address(item)
+        except ValueError:
+            raise DeploymentError(
+                f"{whose} FORWARDED_ALLOW_IPS must list exact IP addresses: no wildcard, name or network"
+            ) from None
+        if address.is_unspecified or address.is_multicast:
+            raise DeploymentError(f"{whose} FORWARDED_ALLOW_IPS lists an address that can never be a gateway")
+
+
 def refuse_unsafe_settings(values: Mapping[str, str], whose: str) -> None:
     """Compose overrides these; a file that disagrees is still a mistake."""
+    refuse_unsafe_proxy_trust(values, whose)
     if values.get("ENV", "production") != "production":
         raise DeploymentError(f"{whose} environment sets ENV to something other than production")
     if values.get("AUTH_MODE", "session") != "session":
@@ -1484,7 +1532,7 @@ def complete_promotion_records(
         "deployment_id": config.deployment_id,
         "result": "succeeded",
         "candidate": committed,
-        "external_checks": "passed_by_protected_workflow",
+        "external_checks": external_checks_record(config),
         "history_file": str(attempt_path.relative_to(config.state_dir)),
         "recorded_at": committed.get("updated_at"),
     }
@@ -2093,7 +2141,7 @@ def finalize_rollback(
         {
             "status": "rollback_succeeded",
             "running": running,
-            "external_checks": "passed_by_protected_workflow",
+            "external_checks": external_checks_record(config),
             "external_recovery_verification": "passed",
             "completed_at": now,
             "updated_at": now,
@@ -2433,6 +2481,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--rehearsal", action="store_true",
         help="manual rehearsal: accept a labelled rehearsal manifest from a registry on this host",
     )
+    parser.add_argument(
+        "--external-checks-source", choices=sorted(EXTERNAL_CHECK_RECORDS),
+        help="who ran the external checks before finalize/recover; recorded as stated, never verified. "
+        "protected_workflow is for the deployment workflow only and is refused with --rehearsal",
+    )
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--authorized-image-repository", required=True)
     parser.add_argument("--deployment-id", required=True)
@@ -2458,6 +2511,8 @@ def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
         raise DeploymentError("host port is invalid")
     if args.host_port == args.agent_port:
         raise DeploymentError("the API and agent need different ports")
+    if args.rehearsal and args.external_checks_source == "protected_workflow":
+        raise DeploymentError("a manual rehearsal has no protected workflow; use --external-checks-source operator_manual")
     if args.mode != "rebaseline" and not (args.manifest and args.trusted_origin):
         raise DeploymentError(f"{args.mode} needs --manifest and --trusted-origin")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.agent_container_name):
@@ -2483,7 +2538,7 @@ def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
         min_available_memory_mb=args.min_available_memory_mb, docker_sudo=args.docker_sudo,
         registry_auth=auth, allow_unknown_memory=args.allow_unknown_memory,
         docker_storage_path=args.docker_storage_path,
-        rehearsal=args.rehearsal,
+        rehearsal=args.rehearsal, external_checks_source=args.external_checks_source,
     )
 
 
