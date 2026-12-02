@@ -103,7 +103,7 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 
 **Issues.** The plan said "issues for the project". Team 4's `Issue` has only an id and a title, so we match the project key in the title. (Mismatch 3.)
 
-**Per-user Trello reads bypass Team 4's implementation.** The plan had per-user Trello connections through Team 4's package, but it reads credentials only from environment variables (mismatch 2), so it can serve one shared account only. With production sign-in, issues are read from the Trello API directly with the user's own OAuth connection (`app/integrations/user_trello.py`) and returned as Team 4's `Issue` type; Team 4's implementation is used only with the shared test account in development. This departs from "another team's implementation for each other vertical" for the issue tracker. *Revisit when* Team 4's package accepts credentials per call, and then switch back.
+**Per-user Calendar and Trello do not use the partner teams' implementations.** The plan used Team 5's calendar and Team 4's issue tracker for every user. Both packages hold one account's credentials (Team 4 reads them only from environment variables, mismatch 2; Team 5 is bound to one token file), so they cannot act for each signed-in user. With production sign-in, calendar events and issues are read and written through Google's and Trello's APIs directly with the user's own OAuth connection (`app/integrations/user_calendar.py`, `app/integrations/user_trello.py`, #87) and returned as the shared contracts' types; the partner implementations are used only with the shared test account in development. This departs from "another team's implementation for each of the other two verticals". It came in with #87, which flagged it as an open question, and **the team has not yet decided** whether to keep it: see A8. *Revisit when* the partner packages accept credentials per call.
 
 **Sessions and provider connections.** The plan had `sessions`, `provider_connections` and `oauth_transactions` tables. They were built in Dayana's #69 (migrations 0005 and 0006) as planned, with tokens stored only as hashes or encrypted. Production sign-in followed in #87, #88 and #98 (Slack sign-in, disconnect, and a PKCE browser sign-in for the CLI), and workflows then use each user's own Dropbox, Calendar and Trello connection.
 
@@ -138,7 +138,8 @@ Done since the Nov 24 plan: the agent runs as its own service with its own datab
 5. Finish the product brief: the real story, the team's own words on how reviews are prepared today, and whether this is only our problem. Owner: Laya, with every member.
 6. A getting-started page for the deployed product: sign in, connect the three providers, run a scenario. Owner: Laya.
 7. The Slack client (extra credit, #105): its migration becomes 0011 with its own grant, and long documents must not be approved unseen. Owner: Laya.
-8. Make the launch decision and record it in section 5 of [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md); this document becomes final then. Owner: the whole team.
+8. Decide on the per-user Calendar and Trello path (A7): keep it as a documented deviation, or route per-user calls through the partner implementations; either way, report the per-user credential mismatch to Team 4 and Team 5 with a reproduction. Owner: Dayana, with the team.
+9. Make the launch decision and record it in section 5 of [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md); this document becomes final then. Owner: the whole team.
 
 ## A9. Sign-in and threat model
 
@@ -167,7 +168,7 @@ Done since the Nov 24 plan: the agent runs as its own service with its own datab
 | Dec 1 | Annie | Draft sections on the agent, operations and the change record | Merged into A2, A3, A5 and A7 as prose; every claim checked against the code |
 | Dec 1 | Laya | A2 and A8 still said the CLI was not built; add the CLI's function names to the trace and its tests to the evidence | Done. The CI job for `clients/cli` already exists (#74), so it is not listed as open |
 | Dec 1 | Shini, security self-review as a non-author | Level 4 asks for a threat model in the design and attacks run by people who did not write the code | A9 added; seven attacks with controls in `tests/security/test_self_review.py`, all contained. The altered-approval attack still needs a non-author |
-| Dec 2 | Shini, after the integration merges | A6 and A8 out of date; the per-user Trello path was not recorded as a change | A6 adds capacity, recovery, readiness, role-privilege and cold-run evidence; A7 records the Trello bypass with its reason and revisit condition, the 0010 grant and the interrupted-run fix; A8 lists only what is left, with owners |
+| Dec 2 | Shini, after the integration merges | A6 and A8 out of date; the per-user Trello path was not recorded as a change | A6 adds capacity, recovery, readiness, role-privilege and cold-run evidence; A7 records that per-user Calendar and Trello bypass the partner implementations, with the reason and revisit condition, as an open team decision, the 0010 grant and the interrupted-run fix; A8 lists only what is left, with owners |
 
 ---
 
