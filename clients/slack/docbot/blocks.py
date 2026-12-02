@@ -33,8 +33,13 @@ def context(text: str) -> Block:
     return {"type": "context", "elements": [{"type": "mrkdwn", "text": text[:SECTION_LIMIT]}]}
 
 
-def message(blocks: list[Block], text: str, *, replace: bool = False, public: bool = True) -> Message:
-    """`text` is the plain fallback for notifications; blocks are what users see."""
+def message(blocks: list[Block], text: str, *, replace: bool = False, public: bool = False) -> Message:
+    """`text` is the plain fallback for notifications; blocks are what users see.
+
+    Private ("ephemeral") by default: results, agent answers and document
+    previews come from the user's own Dropbox, Trello and calendar, so only
+    the person who asked sees them, not everyone in the channel.
+    """
     body: Message = {"blocks": blocks, "text": text[:300]}
     body["response_type"] = "in_channel" if public else "ephemeral"
     if replace:

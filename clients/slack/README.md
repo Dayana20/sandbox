@@ -37,7 +37,11 @@ Slack ──signed request──► bot ──same bytes + X-Bot-Secret──►
 - The bot checks Slack's signature itself as well, so unsigned traffic never reaches the API.
 - It posts only to `https://hooks.slack.com/...` (the `response_url` Slack sent), so it needs **no
   Slack bot token**.
-- It calls the API and the agent on the server's loopback addresses, never a provider or the database.
+- It exchanges the Slack request for a token on the API's **loopback** address, then calls the API and the
+  agent as that user through the **HTTPS gateway**. Outside the local demo it refuses to start if those two
+  aren't HTTPS. It never calls a provider or the database.
+- Every reply is **private** ("ephemeral"): only the person who ran the command sees it, because results
+  and document previews come from their own Dropbox, Trello and calendar.
 
 API side: `app/auth/slack_bot.py`, tests in `tests/auth/test_slack_bot_token.py`. The table is
 migration `0011_slack_request_replays`, which also lets the API's role delete expired rows.
@@ -60,8 +64,9 @@ Type `readiness ATLAS`, `review ATLAS 2026-12-05` and then `a` to approve. Local
 |---|---|
 | `SLACK_SIGNING_SECRET` | Slack app → Basic Information → Signing Secret |
 | `SLACK_BOT_API_SECRET` | A random secret, at least 32 characters. The **API** gets the same value |
-| `DOCBOT_API_URL` | `http://127.0.0.1:8000` (direct, not through the gateway) |
-| `DOCBOT_AGENT_URL` | `http://127.0.0.1:8001` |
+| `DOCBOT_TOKEN_URL` | `http://127.0.0.1:8000`: the API on loopback, used **only** for the token exchange |
+| `DOCBOT_API_URL` | The canonical **HTTPS gateway**: `https://syncflow-m2-lab-61202.duckdns.org` (lab) or `https://syncflow.duckdns.org` (production). Production checks that signed-in requests come through it |
+| `DOCBOT_AGENT_URL` | The same gateway plus `/agent`, e.g. `https://syncflow.duckdns.org/agent` |
 
 ```bash
 python -m uvicorn docbot.app:create_app --factory --host 127.0.0.1 --port 8002

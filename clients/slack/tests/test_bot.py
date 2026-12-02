@@ -225,3 +225,67 @@ def test_a_document_too_long_for_slack_cannot_be_approved_there() -> None:
     assert buttons == ["reject"]
     assert "documentagent approve pr_1" in shown_text(message)
     assert len(message["blocks"]) <= 50
+
+
+# --- Yashwanth's review: addresses and privacy -----------------------------------------
+
+
+GATEWAY = "https://reviews-lab.example"
+
+
+def test_token_exchange_on_loopback_then_workflow_through_the_https_gateway() -> None:
+    from conftest import sign
+
+    seen: list[httpx.Request] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/v1/auth/slack/bot-token":
+            return httpx.Response(200, json={"access_token": "sfcli_" + "t" * 43, "token_type": "Bearer",
+                                             "expires_in": 300, "user_id": "u1"})
+        return httpx.Response(201, json={"workflow_id": "wf_1", "scenario": "review_readiness", "status": "completed",
+                                         "steps": [], "result": {"project_key": "ATLAS", "missing": [], "unknown": []}})
+
+    config = BotConfig(GATEWAY, GATEWAY + "/agent", SIGNING, "s" * 40, token_url="http://127.0.0.1:8000")
+    config.check()
+    posted: list[dict[str, Any]] = []
+    bot = Bot(config, transport=httpx.MockTransport(server), post=lambda url, body: posted.append(body))
+    client = TestClient(create_app(config, bot))
+    body = b"command=%2Fdocagent&text=readiness+ATLAS&team_id=T1&user_id=U1&response_url=x"
+    ts = str(int(time.time()))
+    client.post("/slack/commands", content=body, headers={
+        "Content-Type": "application/x-www-form-urlencoded", "X-Slack-Request-Timestamp": ts,
+        "X-Slack-Signature": sign(body, ts)})
+
+    exchange, workflow = seen
+    assert str(exchange.url) == "http://127.0.0.1:8000/v1/auth/slack/bot-token"
+    assert str(workflow.url) == GATEWAY + "/v1/workflows"
+    assert workflow.headers["Authorization"] == "Bearer sfcli_" + "t" * 43
+    assert "X-Bot-Secret" not in workflow.headers  # the bot's own secret only goes to the exchange
+
+
+def test_outside_the_local_demo_the_api_and_agent_must_be_the_https_gateway() -> None:
+    import pytest
+
+    ok = BotConfig(GATEWAY, GATEWAY + "/agent", SIGNING, "s" * 40, token_url="http://127.0.0.1:8000")
+    ok.check()
+    for bad in (
+        BotConfig("http://127.0.0.1:8000", GATEWAY + "/agent", SIGNING, "s" * 40),  # API not through the gateway
+        BotConfig(GATEWAY, "http://127.0.0.1:8001", SIGNING, "s" * 40),  # agent not through the gateway
+        BotConfig(GATEWAY, GATEWAY + "/agent", SIGNING, "s" * 40, token_url="http://10.0.0.5:8000"),  # plain HTTP off-box
+    ):
+        with pytest.raises(ValueError):
+            bad.check()
+
+
+def test_every_reply_is_private_to_the_person_who_asked(slack: Slack) -> None:
+    slack.command("help")
+    slack.command("readiness ATLAS")
+    slack.command("review ATLAS 2026-12-05")
+    approve = slack.buttons()["approve"]
+    slack.click(approve)
+    slack.command("review ATLAS 2026-12-05 --list nope")
+
+    assert len(slack.posted) >= 5
+    assert {m["response_type"] for m in slack.posted} == {"ephemeral"}
+    assert all("in_channel" not in json.dumps(m) for m in slack.posted)

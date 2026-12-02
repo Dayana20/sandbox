@@ -109,7 +109,7 @@ class Bot:
             return "dev:" + slack_user_id.lower()
         try:
             response = self._http.post(
-                f"{self.config.api_url}/v1/auth/slack/bot-token",
+                f"{self.config.exchange_url}/v1/auth/slack/bot-token",
                 content=request.body,
                 headers={
                     "Content-Type": request.content_type,
@@ -119,7 +119,7 @@ class Bot:
                 },
             )
         except httpx.TransportError:
-            raise ApiError(None, "connection_failed", f"Could not connect to {self.config.api_url}.") from None
+            raise ApiError(None, "connection_failed", f"Could not connect to {self.config.exchange_url}.") from None
         body = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
         if response.is_success:
             return str(body["access_token"])
