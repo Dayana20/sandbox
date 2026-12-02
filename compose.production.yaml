@@ -1,6 +1,7 @@
 # The application release: the execution API and the agent, one image, two
-# processes. scripts/deploy_release.py replaces, verifies and rolls back both
-# together. The database is a separate, long-lived stack (compose.data.yaml)
+# processes, plus the optional Slack bot as a third (profile "slack", off unless
+# scripts/deploy_release.py is given --slack-env). The tool replaces, verifies
+# and rolls back them together. The database is a separate, long-lived stack (compose.data.yaml)
 # that a release never creates, recreates or removes.
 name: document-storage-production
 
@@ -41,6 +42,13 @@ services:
       # The agent reaches the API only here, by the name execution-api.
       agent-api:
         ipv4_address: 10.254.254.2
+        aliases:
+          - execution-api
+      # The Slack bot reaches the API only here, for the token exchange
+      # (POST /v1/auth/slack/bot-token); everything else it sends goes
+      # through the HTTPS gateway. The API trusts no address on this network.
+      slack-api:
+        ipv4_address: 10.254.254.10
         aliases:
           - execution-api
     # Liveness only. Readiness (/health/ready) is what the release checks.
@@ -106,6 +114,62 @@ services:
     mem_limit: 192m
     pids_limit: 128
 
+  # The optional Slack bot (clients/slack). Started only when the release tool
+  # is given its env file (--slack-env), and only from an image labelled
+  # org.docstore.slack-bot=1. Not on the database network or the agent's; it
+  # answers Slack on loopback port 8002 behind the gateway's two POST routes
+  # (infra/nginx/optional/slack-bot.conf).
+  slack:
+    profiles: ["slack"]
+    image: ${DOCSTORE_IMAGE:?DOCSTORE_IMAGE must be an immutable digest reference}
+    pull_policy: never
+    container_name: ${DOCSTORE_SLACK_CONTAINER_NAME:-document-storage-slack}
+    restart: unless-stopped
+    user: "10001:10001"
+    command: ["python", "-m", "uvicorn", "docbot.app:create_app", "--factory",
+              "--host", "0.0.0.0", "--port", "8002", "--workers", "1", "--no-access-log"]
+    # Its own file: Slack's signing secret, the bot's secret and the gateway's
+    # URLs, and nothing of the API's or the agent's. /dev/null when Slack is off.
+    env_file:
+      - ${DOCSTORE_SLACK_ENV_FILE:-/dev/null}
+    environment:
+      ENV: production
+      AUTH_MODE: session
+      # The token exchange goes to the API on the slack-api network; the bot's
+      # signed-in calls go to DOCBOT_API_URL and DOCBOT_AGENT_URL, the gateway.
+      DOCBOT_TOKEN_URL: http://execution-api:8000
+      DOCBOT_DEV_SIGN_IN: "0"
+      RELEASE: ${DOCSTORE_RELEASE:-unknown}
+    ports:
+      - "127.0.0.1:${DOCSTORE_SLACK_PORT:-8002}:8002"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      slack-api:
+        ipv4_address: 10.254.254.11
+      slack-egress: {}
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # A small FastAPI process holding no state; not measured on the VM yet.
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+
 networks:
   default: {}
   # Agent to API only. Fixed addresses, so trust can name one exact address.
@@ -114,6 +178,15 @@ networks:
     ipam:
       config:
         - subnet: 10.254.254.0/29
+  # Slack bot to API, for the token exchange only. Fixed addresses, internal.
+  slack-api:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.254.254.8/29
+  # The Slack bot's own way out (the HTTPS gateway, Slack's response URLs).
+  # No other service is on it.
+  slack-egress: {}
   # Created by compose.data.yaml, which must be running first.
   backend:
     external: true
