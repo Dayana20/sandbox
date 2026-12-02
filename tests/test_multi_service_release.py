@@ -189,6 +189,45 @@ def test_an_env_file_cannot_weaken_sign_in_or_set_the_release(deployment: Deploy
     assert runner.commands == []
 
 
+@pytest.mark.parametrize("value", [
+    "*", "0.0.0.0", "::", "0.0.0.0/0", "::/0", "172.18.0.0/16", "172.18.0.1/32", "gateway", "nginx.local", "172.18.0.1,*",
+    "172.18.0.1,", ",172.18.0.1", "172.18.0.1,,172.18.0.2", "", " ", "172.18.0.256", "ff02::1", "http://172.18.0.1",
+])
+def test_the_trusted_proxy_list_must_be_exact_addresses_never_a_wildcard(deployment: DeploymentConfig, value: str):
+    with deployment.runtime_env_path.open("a", encoding="utf-8") as handle:
+        handle.write(f"FORWARDED_ALLOW_IPS={value}\n")
+    runner = FakeDockerRunner()
+    with pytest.raises(DeploymentError, match="FORWARDED_ALLOW_IPS") as raised:
+        host_deploy(deployment, runner)
+    assert runner.commands == []
+    assert value.strip() == "" or value not in str(raised.value)
+
+
+def test_production_sign_in_needs_an_explicit_trusted_proxy(deployment: DeploymentConfig):
+    # Without it the API trusts only 127.0.0.1, which is not where Nginx is seen from, so every sign-in request would be
+    # refused as "not HTTPS": a deployment that cannot work, caught before anything is replaced.
+    with deployment.runtime_env_path.open("a", encoding="utf-8") as handle:
+        handle.write("PRODUCTION_SLACK_SIGN_IN=1\n")
+    runner = FakeDockerRunner()
+    with pytest.raises(DeploymentError, match="FORWARDED_ALLOW_IPS"):
+        host_deploy(deployment, runner)
+    assert runner.commands == []
+
+
+@pytest.mark.parametrize("value", ["172.18.0.1", "172.18.0.1, 172.18.0.5", "127.0.0.1", "fd00::1"])
+def test_exact_gateway_addresses_are_accepted(deployment: DeploymentConfig, value: str):
+    with deployment.runtime_env_path.open("a", encoding="utf-8") as handle:
+        handle.write(f"PRODUCTION_SLACK_SIGN_IN=1\nFORWARDED_ALLOW_IPS={value}\n")
+    release.validate_runtime(deployment)
+
+
+def test_a_wildcard_is_refused_in_the_agent_file_too(deployment: DeploymentConfig):
+    assert deployment.agent_env_path is not None
+    deployment.agent_env_path.write_text(f"DATABASE_URL={AGENT_DATABASE_URL}\nFORWARDED_ALLOW_IPS=*\n", encoding="utf-8")
+    with pytest.raises(DeploymentError, match="FORWARDED_ALLOW_IPS"):
+        host_deploy(deployment, FakeDockerRunner())
+
+
 @pytest.mark.parametrize("content, message", [
     ("AGENT_MODEL_PROVIDER=fake\n", "DATABASE_URL"),
     (f"DATABASE_URL={APP_DATABASE_URL}\n", "docstore_agent"),

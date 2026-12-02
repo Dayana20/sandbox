@@ -252,22 +252,17 @@ Nothing below was changed. None of it breaks while the IP endpoint stays.
 
 ## For Dayana: authentication and the OAuth callbacks
 
-**Compatibility with the merged authentication work (checked 2026-12-02 against `hw3-milestone2` at `f5ed53b`).** Nothing in
-this branch changes `infra/nginx/document-storage.conf`, `infra/nginx/slack-auth-map.conf`, the gateway route lists or any
-application code, and it implements no bearer forwarding. Specifically:
+**Status (2026-12-02).** The authentication map is now part of `document-storage.conf` itself and the gateway forwards a
+caller's own Bearer token, session cookie and CSRF header; the separate `slack-auth-map.conf` is gone. What changed, how the
+two servers stay in step and what is still open is in [HW3-M2-GATEWAY-AUTH.md](HW3-M2-GATEWAY-AUTH.md). In short:
 
-* **Her map applies to both names without a change here.** `$docstore_auth_realm` is defined **once**, by the `map` in
-  `document-storage.conf`; the domain file defines no map and its server block only uses the variable. Her opt-in
-  `slack-auth-map.conf` is a *replacement* for that one map, so installing it later changes the behaviour of the address and
-  the domain together.
+* **One map for both names.** `$docstore_auth_realm` (and the two maps that depend on it) are defined **once**, in
+  `document-storage.conf`; the domain file defines no map and its server block only uses the variables.
 * **The two 443 blocks stay in step.** The domain server is a copy of the address server apart from the name and the two
-  certificate paths, and a test fails if they differ. When bearer forwarding or any other change is made to the address server
-  block (today both strip `Authorization` before the API, as `authentication.md` says), make the same change to the domain
-  block in the same PR.
-* **Forwarded headers are already right on both:** `X-Forwarded-Proto $scheme` is set on every proxied location of both servers,
-  which her notes require Nginx to overwrite.
-* **Origin.** `authentication.md` says to set `PRODUCTION_AUTH_ORIGIN` to the exact HTTPS origin and to move from the address to
-  the team's domain once DNS and TLS exist. They now do: the origin to use is `https://syncflow.duckdns.org`.
+  certificate paths, and a test fails if they differ.
+* **Origin.** `PRODUCTION_AUTH_ORIGIN` is one exact HTTPS origin. On production it is `https://syncflow.duckdns.org`; the
+  address name keeps serving everything behind the gateway login, but a sign-in request that arrives under the address name is
+  refused by the API as the wrong origin, by design.
 
 The callbacks, from the code, for registration with each provider:
 
@@ -281,10 +276,9 @@ The callbacks, from the code, for registration with each provider:
 Register each in that provider's console and keep the `localhost` entries beside them for development. Nothing was registered here
 and no credential was touched.
 
-**What this branch does not do (and is not the place for):** install `slack-auth-map.conf` on production (it is opt-in and meant
-for after production sign-in is enabled and verified, her call); forward a bearer `Authorization` header or a cookie to the API
-or the agent; enable any authentication flag; register any callback. Production still runs the Milestone 1 application, whose
-only protection is the gateway's Basic login, and the first M2 deployment with her authentication is a separate step.
+**What the gateway change does not do:** change production (it runs the Milestone 1 application, whose only protection is the
+gateway's Basic login, until the first M2 deployment with authentication, a separate step with its own checklist); enable any
+authentication flag; register any callback.
 
 ## For other clients (Laya and anyone calling the API)
 
@@ -346,6 +340,6 @@ release, never one of them.
    anything but the name and the certificate paths. A second test
    (`tests/test_nginx_domain_gateway.py`) runs both files together in one real Nginx, as on production, and checks that the
    address and the domain answer the same public and protected routes, each with its own certificate chosen by the name asked
-   for, with the same 401, 413 and redirect behaviour, and that Dayana's opt-in `slack-auth-map.conf` applies to both. It is
+   for, with the same 401, 413 and redirect behaviour, and that the authentication map applies to both. It is
    skipped where `nginx` and `openssl` are not installed (CI installs them). Last run: 2026-12-02 with Nginx 1.24.0 (the
    production version), 276 passed together with the existing gateway tests.
