@@ -27,6 +27,16 @@ addresses, keys, passwords or raw logs.
 | 18:17:54 | 484.7 | `rollback_finalization_in_progress` (after the outside checks) |
 | 18:17:55 | 485.1 | `released` |
 
+## Screenshots (performer's terminal on the lab VM)
+
+After the outside checks: `finalize` and the last outcome (rollback succeeded, outside verification passed, known-good preserved).
+
+![finalize and last-outcome.json](images/independent-shini-finalize.png)
+
+After recovery: the data comparison is identical, the release is the starting one, and the three services are healthy.
+
+![snapshot compare, known-good release and containers](images/independent-shini-compare.png)
+
 ## What the performer had to work out (not in the runbook)
 
 1. **Mac commands.** The access instructions were written for Windows PowerShell; on macOS the equivalents are
