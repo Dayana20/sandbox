@@ -83,8 +83,9 @@ the Authorization header before API/agent integration can work.
 
 The lost-device action also revokes pending consent, authorization codes and
 CLI refresh-token families. It does not undo already authorized operations.
-Production deployment, real gateway bearer forwarding, and CLI-to-agent
-integration tests remain pending.
+Production deployment and CLI-to-agent integration tests remain pending. The
+gateway forwards a Bearer credential only on the routes that use one
+([docs/HW3-M2-GATEWAY-AUTH.md](docs/HW3-M2-GATEWAY-AUTH.md)).
 
 After Slack sign-in, a user can visit `/v1/auth/cli` and explicitly generate a
 credential. The page displays it once, without caching it; the user can paste

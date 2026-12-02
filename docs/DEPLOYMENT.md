@@ -52,9 +52,12 @@ Consumer ──HTTPS :443──> OCI network rules ──> VM firewall ──> N
 | Deploy pipeline | GitHub Actions | `.github/workflows/deploy-oci.yml` |
 | Test pipeline | GitHub Actions | `.github/workflows/ci.yml` (tests, lint, types, Docker build, shared conformance suite) |
 
-The default deployment relies on Nginx Basic authentication. A separate,
-opt-in Slack session configuration exists for selected `/v1` routes; it is not
-a complete production flow. See [authentication.md](../authentication.md).
+The default deployment relies on Nginx Basic authentication. The gateway also
+lets the application's own sign-in routes (selected `/v1` routes and the agent's
+run routes) through without it; they work only when the API runs with production
+sign-in enabled, and it is not a complete production flow until verified on the
+lab ([HW3-M2-GATEWAY-AUTH.md](HW3-M2-GATEWAY-AUTH.md),
+[authentication.md](../authentication.md)).
 Legacy provider routes remain behind the Nginx login; use test accounts only.
 
 ## Public and protected endpoints

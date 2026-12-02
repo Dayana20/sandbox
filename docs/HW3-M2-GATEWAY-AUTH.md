@@ -306,13 +306,21 @@ is forwarded that it could use.
 
 ### Stage C: the three providers, one at a time
 
-12. For each of Dropbox, Trello, Google Calendar: register its exact callback (section 5) with the provider, set its flag to `1`
+12. **First the privilege check (read-only; section 9, "Shini and Dayana").** On the VM:
+
+    ```bash
+    sudo docker exec -i document-storage-db sh -c 'psql -XAtq -U docstore_owner -d "$DOCSTORE_DB"'       <<< "SELECT has_table_privilege('docstore_app','provider_oauth_transactions','DELETE');"
+    ```
+
+    It must print `t`. On a database made from the repository's roles it prints `f`, and every provider connect and disconnect then fails with a
+    database error. Do not go on until it is `t` (the owner's decision how: a migration, or one `GRANT` by the schema owner).
+13. For each of Dropbox, Trello, Google Calendar: register its exact callback (section 5) with the provider, set its flag to `1`
     and its credentials, `rebaseline` as in step 8, connect from the signed-in browser, run a workflow that uses it, disconnect.
     Not before the callback is registered and not all at once.
 
 ### Stage D: the agent
 
-13. Not until Annie's change (section 4) is merged and in the lab's image. Then: a signed-in agent run with the terminal client
+14. Not until Annie's change (section 4) is merged and in the lab's image. Then: a signed-in agent run with the terminal client
     and with the browser session, and the two `xfail` marks removed.
 
 ## 7. Rollback
@@ -366,6 +374,8 @@ behaviour (the address Nginx is seen from, the proof in step 9); Nginx versions 
 | Owner | Item |
 | --- | --- |
 | **Annie** | Findings A and B in section 4: the agent's calls to the API must pass the production origin check without weakening it, and `list_projects` should use `GET /v1/projects`. Remove the two `xfail` marks. A signed-in agent run on the lab |
+| **Shini and Dayana** | **The API's database role cannot do what the provider connection code does.** `infra/db/init/10-roles.sh` gives `docstore_app` `SELECT, INSERT, UPDATE` on new tables and says "the API never deletes rows", but `app/auth/database_connection_store.py` deletes from `provider_oauth_transactions` when a connection completes and when one is disconnected, and no migration grants `DELETE` (migration 0004 grants only the agent role). The tests run as the schema owner or on SQLite, so none catches it. Fix: a migration with `GRANT DELETE ON provider_oauth_transactions TO docstore_app` (the way 0004 grants the agent's), or an owner decision to widen the role. Not made here: it is a database change in someone else's area. Check: step 12 |
+| **Laya** (with Shini) | Open PR #105 (Slack bot) adds `POST /v1/auth/slack/bot-token`, which the gateway answers with the **Basic login** because the map does not list it. Decide whether the bot calls it internally (nothing to do) or through the gateway (then it must be added to the map, `APP_AUTH_ROUTES`; `tests/test_gateway_routes.py` fails on the unclassified route until someone decides). Its migration `0010` is marked a draft for Shini, and its replay-table cleanup `DELETE`s rows, which has the same privilege problem as above |
 | **Dayana** | Review the folded map (her route list is unchanged; five agent routes added; `slack-auth-map.conf` removed). Register the lab callbacks with Slack, Dropbox, Trello and Google; supply the workspace ids; run the real sign-in checks in stage B and C. Rate limiting is hers and is not in this change |
 | **Laya** | The terminal client has no browser (PKCE) login yet: the server side exists (`/v1/auth/cli/authorize`, `/token`, `/revoke`; `authentication.md`) and the gateway lets it through, but the client only takes a pasted token. Point it at the lab (`DOCUMENTAGENT_API_URL`, `DOCUMENTAGENT_AGENT_URL=.../agent`) and run step 11. The Slack bot's own authentication is hers and is not in this change |
 | **Owner / Yashwanth** | The recovery exercise finishing and saying so; the lab image with the sign-in code; the lab's Certbot names; the gateway address (step 6); the decision on how the agent's address is made exact (finding A) |
