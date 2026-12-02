@@ -8,16 +8,21 @@
 """
 
 import re
-from typing import Any
+from typing import Any, Protocol
 
 from calendar_contract import CalendarService
-from issue_tracker_contract import IssueProvider
+from issue_tracker_contract import Issue
 
 from app.errors import FileNotFoundError, InvalidRequestError
 from app.providers.base import DocumentStorage
 
 PROJECT_KEY = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 REVIEW_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TRELLO_LIST_ID = re.compile(r"^[0-9a-f]{24}$")
+
+
+class IssueReader(Protocol):
+    def list_issues(self, *, limit: int) -> list[Issue]: ...
 
 # Bounds, so one review never pulls a whole Dropbox folder or Trello board.
 MAX_NOTES = 20
@@ -31,6 +36,11 @@ def validate_inputs(scenario: str, inputs: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(key, str) or not PROJECT_KEY.fullmatch(key):
         raise InvalidRequestError("project_key must be 1-32 letters, digits, '-' or '_'")
     clean: dict[str, Any] = {"project_key": key.upper()}
+    trello_list_id = inputs.get("trello_list_id")
+    if trello_list_id is not None:
+        if not isinstance(trello_list_id, str) or not TRELLO_LIST_ID.fullmatch(trello_list_id):
+            raise InvalidRequestError("trello_list_id must be a full Trello list ID")
+        clean["trello_list_id"] = trello_list_id
 
     if scenario == "prepare_project_review":
         date = inputs.get("review_date")
@@ -49,7 +59,7 @@ def validate_inputs(scenario: str, inputs: dict[str, Any]) -> dict[str, Any]:
     elif scenario != "review_readiness":
         raise InvalidRequestError(f"Unknown scenario: {scenario}")
 
-    unknown = set(inputs) - {"project_key", "review_date", "schedule_meeting"}
+    unknown = set(inputs) - {"project_key", "review_date", "schedule_meeting", "trello_list_id"}
     if unknown:
         raise InvalidRequestError("Unknown inputs: " + ", ".join(sorted(unknown)))
     return clean
@@ -82,7 +92,7 @@ def read_notes(storage: DocumentStorage, project_key: str) -> dict[str, Any]:
     return {"notes": notes, "folder_missing": False}
 
 
-def read_issues(issues: IssueProvider, project_key: str) -> dict[str, Any]:
+def read_issues(issues: IssueReader, project_key: str) -> dict[str, Any]:
     # Issues have no project field (contract 1.1.0), so a project's issues are
     # the open ones whose title mentions the key, e.g. "[ATLAS] Fix login".
     pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(project_key)}(?![A-Za-z0-9])", re.IGNORECASE)

@@ -1,6 +1,25 @@
 # Workflow API and database (HW3-04, HW3-05)
 
-The fixed Project Review workflows (contract C1) and their proposals and approvals (C5). The CLI calls these directly; the agent service calls them for the signed-in user. Every endpoint needs sign-in (`get_current_user`); the acting user never comes from the request body.
+The fixed Project Review workflows (contract C1) and their proposals and approvals (C5). The CLI calls these directly; the agent service calls them for the signed-in user. Every endpoint needs sign-in (`get_api_user`); the acting user never comes from the request body.
+
+With local Slack sign-in enabled, browser requests can use the Slack session
+cookie. Send the `csrf_token` from `/v1/me` as `X-CSRF-Token` on workflow and
+proposal POST requests. Development bearer tokens remain available in
+explicit dev mode, which is forbidden in production. Production Slack sign-in
+is opt-in and not yet deployed; see [authentication.md](../authentication.md).
+With database-backed Slack sign-in, separately issued CLI bearer credentials
+can also authenticate `/v1` workflow and project requests without cookie CSRF.
+Production gateway handling of bearer headers remains to be coordinated.
+
+Production-session workflow requests must also include `trello_list_id` in
+`inputs`: the full 24-character lowercase hexadecimal ID of the Trello list
+the user selects for that workflow. The list is accessed using that user's
+connection, not the service's shared account. The selected ID becomes part of
+the stored inputs and idempotency comparison. `/v1/trello-picker` lets a signed-in
+user select a list and run the review-readiness scenario; its
+`/v1/connections/trello/lists` endpoint returns the user's open lists.
+Dropbox, Trello, and Calendar have opt-in production connection routes, but
+disconnect and provider-side revocation are not available yet.
 
 Capabilities and gaps of the three verticals behind these steps: [CONTRACT_INVENTORY.md](CONTRACT_INVENTORY.md).
 
@@ -13,6 +32,7 @@ Capabilities and gaps of the three verticals behind these steps: [CONTRACT_INVEN
 | `POST /v1/workflows/{id}/cancel` | Cancels a workflow waiting for approval. Completed writes are not undone |
 | `GET /v1/proposals/{id}` | The exact change approval would make: target path, full document content, meeting times, version and hash |
 | `POST /v1/proposals/{id}/decision` | `{"decision": "approve" or "reject", "proposal_version", "proposal_hash"}`. Approval runs each action once, verifies it by reading it back, and records the outcome. Repeating the same decision returns the recorded result |
+| `GET /v1/projects` | Lists valid project folder names from the signed-in user's Dropbox connection; no shared-account fallback |
 
 Another user's workflow or proposal id is `404`, so the API never confirms it exists. Errors use the HW1 body `{"error": {"code", "message"}}`; a failed step also carries `code`, `status`, `message` and `retryable` in its `error`.
 
@@ -74,5 +94,10 @@ curl -X POST http://127.0.0.1:8000/v1/workflows -H "Authorization: Bearer dev:al
 
 ## Known limitations
 
-- Storage and calendar still use the service's configured accounts; per-user clients come with Dayana's connections (HW3-08). Team 4's Trello package cannot take per-user credentials at all (CONTRACT_INVENTORY.md, mismatch 2).
+- Production session workflows use the user's stored Dropbox, Calendar, and
+  Trello connections. Trello currently supports workflow reads of the
+  explicitly selected list; disconnect is not yet available. In local Trello
+  OAuth mode, review-readiness requests selecting a
+  list use the user's Trello and Dropbox connections; Calendar and other local
+  workflow paths can still use configured service providers.
 - Reads run inside the request. Fine for the bounded reads above; a long workflow would need a worker.

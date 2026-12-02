@@ -33,6 +33,11 @@ class Settings:
     token_encryption_key: str | None = os.getenv("TOKEN_ENCRYPTION_KEY")
     local_dropbox_oauth: bool = os.getenv("LOCAL_DROPBOX_OAUTH", "0") == "1"
     local_slack_sign_in: bool = os.getenv("LOCAL_SLACK_SIGN_IN", "0") == "1"
+    production_slack_sign_in: bool = os.getenv("PRODUCTION_SLACK_SIGN_IN", "0") == "1"
+    production_auth_origin: str = os.getenv("PRODUCTION_AUTH_ORIGIN", "https://129.80.227.209")
+    production_user_dropbox_oauth: bool = os.getenv("PRODUCTION_USER_DROPBOX_OAUTH", "0") == "1"
+    production_user_trello_oauth: bool = os.getenv("PRODUCTION_USER_TRELLO_OAUTH", "0") == "1"
+    production_user_calendar_oauth: bool = os.getenv("PRODUCTION_USER_CALENDAR_OAUTH", "0") == "1"
     local_auth_database: bool = os.getenv("LOCAL_AUTH_DATABASE", "0") == "1"
     local_user_dropbox_oauth: bool = os.getenv("LOCAL_USER_DROPBOX_OAUTH", "0") == "1"
     dropbox_user_redirect_uri: str | None = os.getenv("DROPBOX_USER_REDIRECT_URI")
@@ -47,6 +52,7 @@ class Settings:
     slack_client_secret: str | None = os.getenv("SLACK_CLIENT_SECRET")
     slack_redirect_uri: str | None = os.getenv("SLACK_REDIRECT_URI")
     slack_session_secret: str | None = os.getenv("SLACK_SESSION_SECRET")
+    slack_allowed_workspace_ids: str = os.getenv("SLACK_ALLOWED_WORKSPACE_IDS", "")
 
     # Durable workflow, proposal and approval state (HW3-05). PostgreSQL in
     # deployment (postgresql+psycopg://user:pass@host/db); the SQLite default

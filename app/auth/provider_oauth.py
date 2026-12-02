@@ -21,7 +21,7 @@ def session_hash(request: Request) -> str:
 
 
 def save_provider_connection(request: Request, connection: ProviderConnection) -> None:
-    if request.app.state.local_auth_database:
+    if request.app.state.local_auth_database or request.app.state.production_slack_sign_in:
         from app.auth.database_connection_store import DatabaseConnectionStore
 
         database_store: DatabaseConnectionStore = request.app.state.user_connection_store

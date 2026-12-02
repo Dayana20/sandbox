@@ -15,6 +15,7 @@ from app.api.routes.check_health import router as check_health_router
 from app.api.routes.workflows import router as workflows_router
 from app.api.routes.v1_workflows import router as v1_workflows_router
 from app.api.routes.v1_identity import router as v1_identity_router
+from app.api.routes.v1_projects import router as v1_projects_router
 from app.api.routes.metrics import router as metrics_router
 
 
@@ -35,4 +36,5 @@ api_router.include_router(check_health_router)
 api_router.include_router(workflows_router)
 api_router.include_router(v1_workflows_router)
 api_router.include_router(v1_identity_router)
+api_router.include_router(v1_projects_router)
 api_router.include_router(metrics_router)

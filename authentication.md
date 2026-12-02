@@ -1,11 +1,16 @@
 # Local authentication testing
 
-These are local-only prototypes. By default, Slack sessions, provider
-connections, and pending authorizations are stored in memory and disappear
-when the server restarts. An opt-in database-backed mode is described below.
-Connecting a provider does not yet make the existing Dropbox, calendar, or
-issue operations use that user's credentials. Do not deploy this setup or use
-real users' data.
+Provider OAuth has a local prototype and separately gated production Dropbox,
+Trello, and Google Calendar routes. By default, local Slack sessions, provider connections, and
+pending authorizations are stored in memory and disappear when the server
+restarts. An opt-in database-backed local mode is described below.
+Connecting a provider locally does not make legacy Dropbox or calendar
+operations use that user's credentials. With local Trello OAuth enabled,
+review-readiness requests that select a list use that user's Trello and Dropbox
+connections. Other local workflow paths may still use shared providers.
+The opt-in production workflow path has separate user-scoped provider adapters, but does not yet
+provide a complete connection-management flow. It requires deployment review
+and end-to-end testing before use.
 
 ## What changed in the database
 
@@ -17,6 +22,7 @@ reuses the existing SQLAlchemy database setup and `users` table:
 | `0004` | Shini's infrastructure migration grants the agent role access to `agent_runs` on PostgreSQL. |
 | `0005` | Adds Slack identities, sessions, provider connections, and Slack/provider OAuth transaction tables linked to existing users. |
 | `0006` | Adds `revoked_at` to provider connections. This is a separate migration because some local test databases had already applied `0005`; changing `0005` would not update them. |
+| `0007` | Adds independent, hashed CLI credentials with expiry and revocation. |
 
 `0005` creates the tables; it does not transfer connections from the
 in-memory prototype. Those accounts must be connected again when first using
@@ -33,9 +39,132 @@ encrypted rather than only hashed. OAuth transactions use one-time
 consumption timestamps; sessions use revocation timestamps instead of
 database deletes.
 
-The database-backed mode is still local-only, needs review with the database
-owner, and does not provide production authentication or user-scoped
-provider operations.
+The database-backed provider connection mode needs review with the database
+owner. In session mode, `/v1/whoami` and `/v1` workflow and
+proposal endpoints also accept the Slack session cookie. Their state-changing
+requests require the `X-CSRF-Token` returned by `/v1/me`. CLI bearer
+credentials are separate from browser sessions; development bearer tokens
+remain available only in explicitly configured dev mode, forbidden in production.
+
+## CLI credentials and project discovery
+
+After Slack sign-in, a user can visit `/v1/auth/cli` and explicitly generate a
+credential. The page displays it once, without caching it; the user can paste
+it into the CLI's `/login --token` command. The API stores only a SHA-256 hash,
+not the token. Each token expires seven days after issuance and remains valid
+across restarts until revoked, expired, the user is disabled, or the Slack
+workspace is no longer allowed.
+
+The page calls `POST /v1/auth/cli/credentials` with the browser session cookie
+and `X-CSRF-Token`. The JSON response contains `token` and `expires_at`; never
+log or persist the response. The CLI must store the token in its OS keychain and
+send `Authorization: Bearer <token>` on requests. Bearer requests do not need a
+CSRF token. If both credentials are sent, the explicit Authorization header is
+used and an invalid header does not fall back to the cookie.
+
+`POST /v1/auth/cli/logout` revokes the presented bearer credential. It does not
+revoke the browser session; browser logout does not revoke CLI credentials.
+The CLI must discard its stored credential after a successful logout. The API
+does not yet offer a sign-out-everywhere option.
+
+`GET /v1/projects` accepts the session cookie or CLI bearer and returns
+`{"projects": ["ATLAS", ...]}`: valid project-key folder names under
+`/projects` in that user's Dropbox. A missing `/projects` folder returns an
+empty list; a missing user connection fails without using the shared account.
+The agent must adopt this endpoint instead of the legacy `/files` route.
+
+These routes require the database-backed Slack store and migration `0007`.
+Production use additionally requires reviewed gateway routing for the browser
+page and bearer header; the current Nginx configuration strips Authorization.
+The separate CLI-to-agent integration, agent-to-API routing, and live logout
+replay tests remain pending.
+
+## Production Slack sign-in (not yet deployed)
+
+Production Slack sign-in is separately gated by `PRODUCTION_SLACK_SIGN_IN=1`.
+It requires `ENV=production`, `AUTH_MODE=session`, PostgreSQL `DATABASE_URL`,
+valid `TOKEN_ENCRYPTION_KEY`, Slack credentials, a session secret of at least
+32 characters, and a nonempty `SLACK_ALLOWED_WORKSPACE_IDS`. Set
+`PRODUCTION_AUTH_ORIGIN` to the exact HTTPS origin (without a path) and set
+`SLACK_REDIRECT_URI` to that origin followed by `/v1/auth/slack/callback`.
+Register the exact callback in the Slack app's **OAuth & Permissions** settings.
+The existing IP origin remains the default; replace it with the team's domain
+once DNS and TLS are configured. Keep secrets in deployment-managed
+configuration, not version control.
+
+`LOCAL_SLACK_SIGN_IN`, `LOCAL_AUTH_DATABASE`, and all local provider OAuth
+flags must remain disabled. The production flag uses the database-backed
+Slack session store; it does not by itself enable provider connection routes. Existing
+legacy provider routes continue using their configured service accounts.
+Production `/v1` workflows resolve Dropbox credentials from the signed-in
+user's stored connection, without falling back to the shared Dropbox account.
+Calendar workflows refresh the signed-in user's stored credential. Trello
+workflow reads use the signed-in user's OAuth connection and require an
+explicit `trello_list_id` in each workflow request; this list ID is recorded
+with the workflow. Trello checks that user's access to the selected list.
+The `/v1/trello-picker` page offers a list selector and runs the read-only
+review-readiness workflow. Its `/v1/connections/trello/lists` endpoint discovers
+open lists using the signed-in user's credentials.
+Production Dropbox, Trello, and Google Calendar OAuth routes are separately gated by
+`PRODUCTION_USER_DROPBOX_OAUTH`, `PRODUCTION_USER_TRELLO_OAUTH`, and
+`PRODUCTION_USER_CALENDAR_OAUTH` (all default to `0`). If enabled, set their
+app credentials and register their exact `DROPBOX_USER_REDIRECT_URI`,
+`TRELLO_USER_REDIRECT_URI`, and `GOOGLE_CALENDAR_REDIRECT_URI` callbacks on the
+same HTTPS origin as Slack. The routes check session, CSRF, user and transaction
+binding and store encrypted credentials in the database. Restart the app after
+changing configuration. Disconnect, provider-side revocation, and the agent's
+real-session flow are not implemented;
+**do not treat this as a complete production-ready user flow**.
+
+Google prohibits raw non-localhost IP addresses in production OAuth redirect
+hosts, so Calendar requires a publicly hosted HTTPS domain and registered
+callback. For the team's domain, configure
+`GOOGLE_CALENDAR_REDIRECT_URI=https://syncflow.duckdns.org/v1/auth/calendar/callback`
+and `PRODUCTION_AUTH_ORIGIN=https://syncflow.duckdns.org`. Enable the Google
+Calendar API, configure the OAuth consent screen and test users as needed,
+and register the exact redirect URI on a Web application OAuth client. The
+client requests `openid`, `email`, and
+`https://www.googleapis.com/auth/calendar.events` (read and write events); public
+use may require Google verification. For an external app in Testing, Google
+expires Calendar test-user authorizations and refresh tokens after seven days;
+users must reconnect. Keep `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET` in deployment-managed configuration. Google must accept
+the registered callback and a real flow must be tested before rollout.
+See [Google's redirect URI rules](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
+
+HTTPS is terminated by Nginx. The API rejects authentication and selected
+workflow requests unless its ASGI scope reports the production HTTPS origin.
+The deployment owner must configure Uvicorn to trust forwarded headers only
+from the verified Nginx peer address and confirm that address is stable and
+not reachable by untrusted senders. Do not use wildcard proxy trust. Nginx
+must overwrite `X-Forwarded-Proto`; test the effective configuration in the
+actual Docker networking setup.
+
+The existing gateway configuration remains unchanged. The optional
+[`slack-auth-map.conf`](infra/nginx/slack-auth-map.conf) is a replacement for
+its existing `map` block, **not an additional map**. It bypasses Basic auth
+only for Slack login, session identity/logout, CLI credential and project routes,
+Dropbox, Trello, and Calendar connection
+routes, the list picker, and the specified `/v1` workflow and proposal methods;
+the API must enforce session and CSRF checks
+on those paths. All other paths retain the gateway login. The deployment owner
+should review and test the combined Nginx configuration before installing
+it, and enable it only after confirming the upstream is in production session
+mode. Do not expose those routes to an API running development authentication.
+
+Before any rollout, register callbacks on the chosen origin, confirm the
+providers accept them, and verify
+real Slack sign-in, allowed and rejected workspaces, HTTPS proxy handling,
+secure cookies, CSRF, logout, session expiry, and restart persistence with
+the deployment PostgreSQL version. Roll back the gateway map and disable the
+production flag if verification fails. Production readiness is not established
+by the local test suite.
+
+The production session tests use SQLite by default. To run them against
+PostgreSQL, set `AUTH_TEST_DATABASE_URL` to a **disposable** PostgreSQL database
+whose user can create and drop test schemas, then run
+`pytest -q tests/auth/test_production_slack.py tests/auth/test_database_slack.py`.
+CI uses its disposable PostgreSQL 17 service for these tests.
 
 ## 1. Prepare
 
@@ -47,7 +176,12 @@ python3 -m venv .venv
 ```
 
 In your local `.env`, configure `ENV=development`, `LOCAL_SLACK_SIGN_IN=1`,
-the Slack client ID, client secret, session secret, and callback URL. Set
+the Slack client ID, client secret, session secret, callback URL, and
+`SLACK_ALLOWED_WORKSPACE_IDS` to a comma-separated list of permitted Slack
+workspace IDs (not workspace names). At least one ID is required. After
+verifying Slack's identity response, sign-in rejects workspaces outside the
+list. Each session request also checks the list; restarting with an ID removed
+blocks its existing sessions. Set
 `LOCAL_DROPBOX_OAUTH=0` and configure `TOKEN_ENCRYPTION_KEY` for provider
 connections. Enable only the providers you want to test:
 
@@ -166,6 +300,13 @@ Before connecting, the corresponding status endpoint returns
 `status: not_connected`. Repeat the snippet for each enabled provider.
 Trello requests a one-day token; its status becomes `reauth_required` after
 the locally recorded expiry.
+
+With Trello and Dropbox connected, open `https://localhost:8000/v1/trello-picker`
+to select an open board/list and run review readiness. Trello and Dropbox reads
+use the signed-in user's connections and do not fall back to shared credentials.
+Calendar still uses the configured service provider; this local picker is not
+a fully isolated multi-provider flow. Existing local workflow requests without
+`trello_list_id` continue to use configured shared providers.
 
 Dropbox, Google Calendar, and Trello have been connected with real accounts
 in local testing. If Trello reports `App not found`, check that the API key

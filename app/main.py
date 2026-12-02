@@ -1,4 +1,5 @@
 import logging
+import ipaddress
 import re
 import time
 import uuid
@@ -10,6 +11,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -58,6 +61,34 @@ REQUEST_ID_HEADER = "X-Request-ID"
 # written to a log: anything else (a path, a token, a newline) is dropped
 # and we generate our own, so a header cannot smuggle data into the logs.
 _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def production_auth_host(origin: str) -> str:
+    try:
+        parsed = urlsplit(origin)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise RuntimeError("Production authentication origin is invalid.") from None
+    if (
+        parsed.scheme != "https" or not hostname or port not in (None, 443)
+        or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+        or parsed.username or parsed.password
+    ):
+        raise RuntimeError("Production authentication origin must be an HTTPS origin.")
+    try:
+        public_host = ipaddress.ip_address(hostname).is_global
+    except ValueError:
+        labels = hostname.split(".")
+        public_host = (
+            len(hostname) <= 253 and len(labels) >= 2
+            and all(_DOMAIN_LABEL.fullmatch(label) for label in labels)
+            and any(char.isalpha() for char in labels[-1])
+        )
+    if not public_host:
+        raise RuntimeError("Production authentication origin must use a public host.")
+    return hostname
 
 
 def request_id_for(request: Request) -> str:
@@ -169,8 +200,12 @@ def create_app() -> FastAPI:
 
     if settings.local_slack_sign_in:
         redirect = urlsplit(settings.slack_redirect_uri or "")
+        workspace_ids = frozenset(
+            item.strip() for item in settings.slack_allowed_workspace_ids.split(",") if item.strip()
+        )
         if (
             settings.env != "development"
+            or not workspace_ids
             or not settings.slack_client_id
             or not settings.slack_client_secret
             or not settings.slack_session_secret
@@ -185,8 +220,98 @@ def create_app() -> FastAPI:
         ):
             raise RuntimeError(
                 "Local Slack sign-in requires development, Slack credentials, "
-                "a session secret of at least 32 characters, and a loopback callback URL."
+                "at least one allowed workspace ID, a session secret of at least "
+                "32 characters, and a loopback callback URL."
             )
+
+    if (
+        settings.production_user_dropbox_oauth
+        or settings.production_user_trello_oauth
+        or settings.production_user_calendar_oauth
+    ) and (
+        not settings.production_slack_sign_in
+    ):
+        raise RuntimeError("Production provider OAuth requires production Slack sign-in.")
+
+    if settings.production_slack_sign_in:
+        production_host = production_auth_host(settings.production_auth_origin)
+        workspace_ids = frozenset(
+            item.strip() for item in settings.slack_allowed_workspace_ids.split(",") if item.strip()
+        )
+        try:
+            redirect = urlsplit(settings.slack_redirect_uri or "")
+            database_backend = make_url(settings.database_url).get_backend_name()
+            redirect_port = redirect.port
+        except (ArgumentError, ValueError):
+            raise RuntimeError("Production Slack sign-in configuration is invalid.") from None
+        if (
+            settings.env != "production"
+            or settings.auth_mode != "session"
+            or settings.local_slack_sign_in
+            or settings.local_auth_database
+            or database_backend != "postgresql"
+            or not workspace_ids
+            or not settings.slack_client_id
+            or not settings.slack_client_secret
+            or not settings.slack_session_secret
+            or len(settings.slack_session_secret) < 32
+            or redirect.scheme != "https"
+            or redirect.hostname != production_host
+            or redirect_port not in (None, 443)
+            or redirect.path != "/v1/auth/slack/callback"
+            or redirect.query
+            or redirect.fragment
+            or redirect.username
+            or redirect.password
+        ):
+            raise RuntimeError(
+                "Production Slack sign-in requires production session mode, PostgreSQL, "
+                "Slack credentials, allowed workspace IDs, a session secret of at least "
+                "32 characters, and the configured HTTPS production callback."
+            )
+        from app.auth.crypto import CryptoError, TokenCipher
+
+        try:
+            TokenCipher().encrypt("configuration-check", "configuration-check")
+        except CryptoError:
+            raise RuntimeError("Production Slack token encryption key is missing or invalid.") from None
+
+        for enabled, callback, path, credentials in (
+            (settings.production_user_dropbox_oauth, settings.dropbox_user_redirect_uri,
+             "/v1/auth/dropbox/callback", (settings.dropbox_app_key,)),
+            (settings.production_user_trello_oauth, settings.trello_user_redirect_uri,
+             "/v1/auth/trello/callback", (settings.trello_api_key, settings.trello_app_secret)),
+            (settings.production_user_calendar_oauth, settings.google_calendar_redirect_uri,
+             "/v1/auth/calendar/callback", (settings.google_client_id, settings.google_client_secret)),
+        ):
+            if not enabled:
+                continue
+            try:
+                provider_redirect = urlsplit(callback or "")
+                valid_port = provider_redirect.port in (None, 443)
+            except ValueError:
+                raise RuntimeError("Production provider callback is invalid.") from None
+            if (
+                not all(credentials)
+                or provider_redirect.scheme != "https"
+                or provider_redirect.hostname != production_host
+                or not valid_port
+                or provider_redirect.path != path
+                or provider_redirect.query or provider_redirect.fragment
+                or provider_redirect.username or provider_redirect.password
+            ):
+                raise RuntimeError(
+                    "Production provider OAuth requires credentials and an exact "
+                    "HTTPS callback on the configured production origin."
+                )
+
+        if settings.production_user_calendar_oauth:
+            try:
+                ipaddress.ip_address(production_host)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("Production Google Calendar OAuth requires a hostname, not an IP address.")
 
     if settings.local_user_dropbox_oauth:
         redirect = urlsplit(settings.dropbox_user_redirect_uri or "")
@@ -278,12 +403,17 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.state.local_auth_database = settings.local_auth_database
+    app.state.production_slack_sign_in = settings.production_slack_sign_in
+    app.state.user_trello_workflows = (
+        settings.production_slack_sign_in or settings.local_user_trello_oauth
+    )
 
     app.include_router(api_router)
 
-    if settings.local_slack_sign_in:
+    if settings.local_slack_sign_in or settings.production_slack_sign_in:
         from app.auth.slack import LocalSlackStore, create_slack_oauth, router as slack_router
 
+        app.state.slack_allowed_workspace_ids = workspace_ids
         assert settings.slack_client_id is not None
         assert settings.slack_client_secret is not None
         assert settings.slack_session_secret is not None
@@ -295,25 +425,31 @@ def create_app() -> FastAPI:
             max_age=300,
             https_only=urlsplit(settings.slack_redirect_uri or "").scheme == "https",
         )
-        if settings.local_auth_database:
+        if settings.local_auth_database or settings.production_slack_sign_in:
             from app.auth.database_slack_store import DatabaseSlackStore
             from app.db.session import get_sessionmaker
 
             app.state.local_slack_store = DatabaseSlackStore(get_sessionmaker())
+            app.state.cli_credential_store = app.state.local_slack_store
+            from app.auth.cli import router as cli_router
+
+            app.include_router(cli_router)
         else:
             app.state.local_slack_store = LocalSlackStore()
         app.state.slack_oauth = create_slack_oauth(
             settings.slack_client_id, settings.slack_client_secret
         )
         app.state.slack_redirect_uri = settings.slack_redirect_uri
+        app.state.slack_secure_cookie = urlsplit(settings.slack_redirect_uri or "").scheme == "https"
         app.include_router(slack_router)
 
     if (
         settings.local_user_dropbox_oauth
         or settings.local_user_calendar_oauth
         or settings.local_user_trello_oauth
+        or settings.production_slack_sign_in
     ):
-        if settings.local_auth_database:
+        if settings.local_auth_database or settings.production_slack_sign_in:
             from app.auth.database_connection_store import DatabaseConnectionStore
             from app.db.session import get_sessionmaker
 
@@ -323,14 +459,14 @@ def create_app() -> FastAPI:
 
             app.state.user_connection_store = LocalConnectionStore()
 
-    if settings.local_user_dropbox_oauth:
+    if settings.local_user_dropbox_oauth or settings.production_user_dropbox_oauth:
         from app.providers.dropbox.user_oauth import router as user_dropbox_router
 
         app.state.dropbox_user_app_key = settings.dropbox_app_key
         app.state.dropbox_user_redirect_uri = settings.dropbox_user_redirect_uri
         app.include_router(user_dropbox_router)
 
-    if settings.local_user_calendar_oauth:
+    if settings.local_user_calendar_oauth or settings.production_user_calendar_oauth:
         from app.integrations.google_calendar_oauth import router as calendar_oauth_router
 
         app.state.google_calendar_client_id = settings.google_client_id
@@ -338,7 +474,7 @@ def create_app() -> FastAPI:
         app.state.google_calendar_redirect_uri = settings.google_calendar_redirect_uri
         app.include_router(calendar_oauth_router)
 
-    if settings.local_user_trello_oauth:
+    if settings.local_user_trello_oauth or settings.production_user_trello_oauth:
         from app.integrations.trello_oauth import router as trello_oauth_router
         from app.integrations.trello_oauth import suppress_sensitive_oauth_debug_logs
 
@@ -347,6 +483,11 @@ def create_app() -> FastAPI:
         app.state.trello_user_app_secret = settings.trello_app_secret
         app.state.trello_user_redirect_uri = settings.trello_user_redirect_uri
         app.include_router(trello_oauth_router)
+
+    if app.state.user_trello_workflows:
+        from app.integrations.trello_picker import router as trello_picker_router
+
+        app.include_router(trello_picker_router)
 
     if settings.local_dropbox_oauth:
         from app.providers.dropbox.local_oauth import LocalDropboxConnection, local_router
@@ -374,6 +515,31 @@ def create_app() -> FastAPI:
                 return JSONResponse(
                     status_code=403,
                     content={"error": {"code": "forbidden", "message": "HTTPS required."}},
+                )
+            return await call_next(request)
+
+    if settings.production_slack_sign_in:
+        @app.middleware("http")
+        async def require_production_slack_https(request: Request, call_next):
+            path = request.url.path
+            if (
+                path in ("/v1/me", "/v1/whoami", "/v1/auth/logout",
+                         "/v1/auth/slack/start", "/v1/auth/slack/callback")
+                or path == "/v1/workflows"
+                or path in ("/v1/trello-picker", "/v1/connections/trello/lists", "/v1/projects")
+                or path.startswith((
+                    "/v1/connections/", "/v1/auth/dropbox/", "/v1/auth/trello/",
+                    "/v1/auth/calendar/", "/v1/auth/cli"
+                ))
+                or path.startswith(("/v1/workflows/", "/v1/proposals/"))
+            ) and (
+                request.url.scheme != "https"
+                or request.url.hostname != production_host
+                or request.url.port not in (None, 443)
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"code": "forbidden", "message": "Production HTTPS origin required."}},
                 )
             return await call_next(request)
 

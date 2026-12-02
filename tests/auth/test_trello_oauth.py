@@ -2,6 +2,8 @@ import json
 import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -117,6 +119,26 @@ def test_connection_and_replay(client):
     assert [call[0] for call in calls] == ["request", "access", "member"]
     sign_in(c, "bob")
     assert c.get("/v1/connections/trello").json() == {"status": "not_connected"}
+
+
+def test_local_picker_uses_the_connected_users_lists(client, monkeypatch):
+    c, _, _, _, _ = client
+    session = sign_in(c)
+    token = start(c, session)
+    assert finish(c, token).status_code == 200
+    upstream = requests.Response()
+    upstream.status_code = 200
+    upstream.raw = BytesIO(json.dumps([{
+        "name": "Board", "lists": [{"id": "a" * 24, "name": "To do"}],
+    }]).encode())
+    signed_client = Mock()
+    signed_client.get.return_value = upstream
+    factory = Mock(return_value=signed_client)
+    monkeypatch.setattr("app.integrations.user_trello.OAuth1Session", factory)
+    result = c.get("/v1/connections/trello/lists")
+    assert result.json() == {"lists": [{"id": "a" * 24, "name": "To do", "board": "Board"}]}
+    assert factory.call_args.kwargs["resource_owner_key"] == "private-token"
+    assert c.get("/v1/trello-picker").status_code == 200
 
 
 def test_user_session_provider_and_expiry_isolation(client):

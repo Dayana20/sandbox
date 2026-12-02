@@ -1,4 +1,4 @@
-"""Local-only user-scoped Google Calendar connection prototype."""
+"""User-scoped Google Calendar connection routes."""
 
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -37,7 +37,7 @@ def oauth_client(request: Request) -> OAuth2Session:
     )
 
 
-router = APIRouter(prefix="/v1", tags=["local user Google Calendar"])
+router = APIRouter(prefix="/v1", tags=["user Google Calendar"])
 
 
 @router.post("/connections/calendar/start")

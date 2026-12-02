@@ -1,12 +1,13 @@
 """
     Fixed workflows (C1) and proposals/approvals (C5) for the Project Review
     Agent. The CLI calls these directly; the agent service calls them on the
-    user's behalf. The acting user always comes from get_current_user, never
+    user's behalf. The acting user always comes from get_api_user, never
     from the request body.
 """
 
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from typing import Any, Literal
 
 from calendar_contract import CalendarService
@@ -16,16 +17,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.responses import error_responses
-from app.auth.deps import CurrentUser, get_current_user
+from app.auth.deps import CurrentUser, get_api_user
 from app.db.models import Proposal, Workflow
 from app.db.session import get_db
-from app.errors import WritesPausedError
+from app.errors import InvalidRequestError, WritesPausedError
 from app.observability import catalog, controls
 from app.dependencies import get_document_storage
 from app.integrations.calendar import get_calendar_service
 from app.integrations.issue_tracker import get_issue_provider
 from app.providers.base import DocumentStorage
-from app.workflows import engine
+from app.workflows import engine, review
 
 router = APIRouter(prefix="/v1", tags=["workflows"])
 
@@ -122,7 +123,7 @@ def start_workflow(
     body: WorkflowRequest,
     request: Request,
     response: Response,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
     storage: Callable[[], DocumentStorage] = Depends(storage_factory),
     calendar: Callable[[], CalendarService] = Depends(calendar_factory),
@@ -133,9 +134,35 @@ def start_workflow(
     awaiting approval of a proposal, review_readiness ends with its result.
     Repeating the same idempotency_key returns the first workflow (200).
     '''
+    user_issues: Callable[[], review.IssueReader] = issues
+    if request.app.state.production_slack_sign_in or (
+        request.app.state.user_trello_workflows and "trello_list_id" in body.inputs
+    ):
+        from app.integrations.user_trello import LIST_ID, UserTrelloList
+
+        store = request.app.state.user_connection_store
+        list_id = body.inputs.get("trello_list_id")
+        if not isinstance(list_id, str) or not LIST_ID.fullmatch(list_id):
+            raise InvalidRequestError("Select a valid Trello list ID.")
+        user_issues = partial(UserTrelloList, store, user.id, list_id)
+    if request.app.state.production_slack_sign_in:
+        from app.auth.provider_clients import user_dropbox_storage
+        from app.integrations.user_calendar import UserGoogleCalendar
+
+        store = request.app.state.user_connection_store
+        storage = partial(user_dropbox_storage, store, user.id)
+        calendar = partial(UserGoogleCalendar, store, user.id)
+    elif (
+        request.app.state.user_trello_workflows
+        and body.scenario == "review_readiness"
+        and "trello_list_id" in body.inputs
+    ):
+        from app.auth.provider_clients import user_dropbox_storage
+
+        storage = partial(user_dropbox_storage, request.app.state.user_connection_store, user.id)
     workflow, created = engine.start_workflow(
         db, user.id, body.scenario, body.inputs, body.idempotency_key,
-        storage, calendar, issues, request_id(request),
+        storage, calendar, user_issues, request_id(request),
     )
     if not created:
         response.status_code = 200
@@ -145,7 +172,7 @@ def start_workflow(
 @router.get("/workflows/{workflow_id}", responses=error_responses(401, 404))
 def get_workflow(
     workflow_id: str,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
 ) -> WorkflowOut:
     return workflow_out(db, engine.get_workflow(db, user.id, workflow_id))
@@ -155,7 +182,7 @@ def get_workflow(
 def cancel_workflow(
     workflow_id: str,
     request: Request,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
 ) -> WorkflowOut:
     '''Cancel a workflow that is waiting for approval. Completed writes are not undone.'''
@@ -165,7 +192,7 @@ def cancel_workflow(
 @router.get("/proposals/{proposal_id}", responses=error_responses(401, 404))
 def get_proposal(
     proposal_id: str,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
 ) -> ProposalOut:
     return proposal_out(engine.get_proposal(db, user.id, proposal_id))
@@ -176,7 +203,7 @@ def decide(
     proposal_id: str,
     body: DecisionRequest,
     request: Request,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(get_api_user),
     db: Session = Depends(get_db),
     storage: Callable[[], DocumentStorage] = Depends(storage_factory),
     calendar: Callable[[], CalendarService] = Depends(calendar_factory),
@@ -195,6 +222,13 @@ def decide(
         raise WritesPausedError(
             "Saving is paused by the operator. Nothing was changed; approve again once it resumes."
         )
+    if request.app.state.production_slack_sign_in:
+        from app.auth.provider_clients import user_dropbox_storage
+        from app.integrations.user_calendar import UserGoogleCalendar
+
+        store = request.app.state.user_connection_store
+        storage = partial(user_dropbox_storage, store, user.id)
+        calendar = partial(UserGoogleCalendar, store, user.id)
     proposal = engine.decide(
         db, user.id, proposal_id, body.decision, body.proposal_version, body.proposal_hash,
         storage, calendar, request_id(request),

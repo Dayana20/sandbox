@@ -40,6 +40,7 @@ PROTECTED_ROUTES = {
     ("POST", "/v1/proposals/{proposal_id}/decision"),
     # Which user the caller's token belongs to; used by the agent service
     ("GET", "/v1/whoami"),
+    ("GET", "/v1/projects"),
     # Counts and timings for operators (docs/OBSERVABILITY.md). Read on the
     # VM's loopback port; through the gateway it needs the login.
     ("GET", "/metrics"),

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.crypto import TokenCipher, hash_state
 from app.auth.slack import SESSION_SECONDS, TRANSACTION_SECONDS, SlackSession
-from app.db.models import AuthSession, SlackIdentity, SlackOAuthTransaction, User, new_id
+from app.db.models import AuthSession, CliCredential, SlackIdentity, SlackOAuthTransaction, User, new_id
 
 
 class DatabaseSlackStore:
@@ -113,3 +113,47 @@ class DatabaseSlackStore:
                     AuthSession.token_hash == hash_state(token),
                     AuthSession.revoked_at.is_(None),
                 ).values(revoked_at=datetime.now(UTC)))
+
+    def create_cli_credential(self, session_token: str, user_id: str) -> tuple[str, datetime]:
+        from app.auth.errors import Unauthenticated
+
+        now = datetime.now(UTC)
+        expires = now + timedelta(days=7)
+        token = "sfcli_" + secrets.token_urlsafe(32)
+        with self._sessions.begin() as db:
+            session = db.execute(update(AuthSession).where(
+                AuthSession.token_hash == hash_state(session_token),
+                AuthSession.user_id == user_id,
+                AuthSession.revoked_at.is_(None),
+                AuthSession.expires_at > now,
+            ).values(revoked_at=AuthSession.revoked_at).returning(AuthSession)).scalar_one_or_none()
+            user = db.get(User, user_id)
+            if session is None or user is None or user.disabled_at is not None:
+                raise Unauthenticated()
+            db.add(CliCredential(
+                token_hash=hash_state(token), user_id=user_id,
+                slack_identity_id=session.slack_identity_id, expires_at=expires,
+            ))
+        return token, expires
+
+    def get_cli_user(self, token: str) -> tuple[str, str] | None:
+        with self._sessions() as db:
+            row = db.execute(
+                select(CliCredential.user_id, SlackIdentity.team_id)
+                .join(SlackIdentity, CliCredential.slack_identity_id == SlackIdentity.id)
+                .join(User, CliCredential.user_id == User.id)
+                .where(
+                    CliCredential.token_hash == hash_state(token),
+                    CliCredential.revoked_at.is_(None),
+                    CliCredential.expires_at > datetime.now(UTC),
+                    User.disabled_at.is_(None),
+                )
+            ).one_or_none()
+            return (row.user_id, row.team_id) if row else None
+
+    def revoke_cli_credential(self, token: str) -> None:
+        with self._sessions.begin() as db:
+            db.execute(update(CliCredential).where(
+                CliCredential.token_hash == hash_state(token),
+                CliCredential.revoked_at.is_(None),
+            ).values(revoked_at=datetime.now(UTC)))
