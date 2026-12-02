@@ -34,9 +34,12 @@ safe_to_continue() {
 # A bundle is a folder under $REC/bundles with release-manifest.json and trusted-origin.json.
 release() {
   mode=$1 bundle=$2 id=$3; shift 3
+  # State who ran the external checks (an operator) only where the checked-out tool has the option (PR #89 and later);
+  # an older checkout, such as the one on the disposable VM at d932d82, would refuse an unknown argument.
+  stated=(); (cd "$SANDBOX" && python3 -m scripts.deploy_release --help 2>&1 < /dev/null | grep -q -- --external-checks-source)     && stated=(--external-checks-source operator_manual)
   (cd "$SANDBOX" && python3 -m scripts.deploy_release "$mode" --rehearsal \
     --manifest "$REC/bundles/$bundle/release-manifest.json" --trusted-origin "$REC/bundles/$bundle/trusted-origin.json" \
     --compose-file compose.production.yaml --runtime-env "$SANDBOX/.env" --agent-env "$SANDBOX/agent.env" \
     --secrets-dir "$SANDBOX/secrets" --state-dir "$STATE" --authorized-image-repository "$REPO" \
-    --deployment-id "$id" --docker-sudo --external-checks-source operator_manual --readiness-timeout "${READINESS_TIMEOUT:-90}" --command-timeout 300 "$@" < /dev/null)
+    --deployment-id "$id" --docker-sudo "${stated[@]}" --readiness-timeout "${READINESS_TIMEOUT:-90}" --command-timeout 300 "$@" < /dev/null)
 }

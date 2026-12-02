@@ -246,7 +246,9 @@ changed, SSH stops working: the plan guard accepts creation and teardown only.
 10. **External checks,** from your machine, as
     `deploy-image-oci.yml` does them, with `curl --cacert`, never `-k`. Only
     then repeat step 8 with `finalize` instead of `deploy`, adding
-    `--external-checks-source operator_manual` because you ran the checks. The tool cannot see them: it records
+    `--external-checks-source operator_manual` because you ran the checks (the option exists from PR #89; a host whose
+    checkout is older, such as `d932d82`, refuses it, so leave it out there and note that the recorded value is not
+    a statement about who ran the checks). The tool cannot see them: it records
     the source you state (`passed_by_operator_manual_checks`) and refuses `protected_workflow` together with
     `--rehearsal`. Only the deployment workflow's wrapper (`run_digest_deployment.sh`) states `protected_workflow`.
 
@@ -382,7 +384,7 @@ experiments in the recovery document were run by one operator under direction an
 
 1. `disposable.ps1 -Action verify` passes (state, cloud and host), and the host is the disposable one (`hostname` starts `dsam2lab`, address is not production's).
 2. Take a snapshot: `python3 ~/recovery/snapshot.py snapshot before --t0 <baseline t0>` and keep the file.
-3. Start the registry (`sudo docker start rehearsal-registry`), deploy the second release with a new deployment id, run the external checks, `finalize --external-checks-source operator_manual`. Confirm known-good changed only at `finalize`, and that `last-outcome.json` says `passed_by_operator_manual_checks`.
+3. Start the registry (`sudo docker start rehearsal-registry`), deploy the second release with a new deployment id, run the external checks, `finalize` (with `--external-checks-source operator_manual` where the tool has it). Confirm known-good changed only at `finalize`, and what `last-outcome.json` says about the checks.
 4. Deploy a broken variant (reuse the `C_port` or `C_exit` bundles already on the VM under `~/recovery/bundles`: the corrected manifest tool refuses to register a broken image, because no smoke test passes on it). Confirm the automatic rollback, `rollback_succeeded` and `passed`, and that known-good did not move.
 5. Kill a deployment 5 s after `replacement_started`; confirm a second deployment is refused; run `recover`.
 6. `kill -9` the API's main process; confirm it comes back by itself.
