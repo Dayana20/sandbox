@@ -499,7 +499,7 @@ def deployed_values(**changes: str) -> dict[str, str]:
              "release_image_id": RELEASE["image_id"], "release_manifest_digest": RELEASE["manifest_digest"],
              "release_compat": "sha256:" + "6f" * 32, "release_api_image": RELEASE["image_id"],
              "release_agent_image": RELEASE["image_id"], "release_current_is_known_good": "yes",
-             "release_last_outcome": "succeeded", "release_checkout_commit": RELEASE["commit"],
+             "release_last_outcome": "succeeded", "release_last_recovery": "none", "release_checkout_commit": RELEASE["commit"],
              "file_env": "ubuntu:600", "file_agent_env": "ubuntu:600", "file_db_env": "ubuntu:600",
              "file_gateway_password": "ubuntu:600", "file_htpasswd": "root:www-data:640", "htpasswd_users": "1",
              "file_tls_key": "root:600", "gateway_login_files": "1", "gateway_body_limit": "151m ", "gateway_agent_route": "1",
@@ -563,8 +563,8 @@ DEPLOYED_DEFECTS = [
     ("ctr_api_networks", "bridge", "internal backend network"), ("backend_network_internal", "false", "backend network is internal"),
     # the release
     ("release_record", "unreadable", "release record is readable"),
-    ("release_status", "failed", "successful rehearsal"), ("release_last_outcome", "rolled_back", "successful rehearsal"),
-    ("release_rehearsal", "False", "successful rehearsal"), ("release_current_is_known_good", "no", "known-good record is the current"),
+    ("release_status", "failed", "successful rehearsal"), ("release_last_outcome", "rolled_back", "last deployment attempt"),
+    ("release_rehearsal", "False", "successful rehearsal"), ("release_current_is_known_good", "no", "current record names"),
     ("release_commit", "0" * 40, "known-good commit"), ("release_checkout_commit", "0" * 40, "checkout"),
     ("release_image_id", "sha256:" + "00" * 32, "known-good image"), ("release_manifest_digest", "sha256:" + "00" * 32, "registry digest"),
     ("ctr_agent_image", "sha256:" + "00" * 32, "run that image"), ("release_api_image", "sha256:" + "00" * 32, "run that image"),
@@ -602,6 +602,56 @@ DEPLOYED_DEFECTS = [
 def test_a_deployed_host_that_drifts_from_the_intended_deployment_is_rejected(key: str, value: str, expected: str):
     failures = deployed_failures(deployed_values(**{key: value}))
     assert any(expected in failure for failure in failures), (expected, failures)
+
+
+ROLLED_BACK = {"release_last_outcome": "deployment_failed", "release_last_recovery": "rollback_succeeded:passed"}
+
+
+def test_a_host_that_rolled_back_a_failed_release_and_verified_it_is_accepted():
+    assert deployed_failures(deployed_values(**ROLLED_BACK)) == []
+
+
+@pytest.mark.parametrize("changes", [
+    {"release_last_outcome": "deployment_failed", "release_last_recovery": "rollback_failed:failed"},
+    {"release_last_outcome": "deployment_failed", "release_last_recovery": "rollback_succeeded:pending"},
+    {"release_last_outcome": "deployment_failed", "release_last_recovery": "rollback_host_verified_pending_external_checks:pending"},
+    {"release_last_outcome": "deployment_failed", "release_last_recovery": "none"},
+    {"release_last_outcome": "manual_recovery_required", "release_last_recovery": "rollback_succeeded:passed"},
+    {"release_last_outcome": "failed", "release_last_recovery": "none"},
+    {"release_last_outcome": "succeeded", "release_last_recovery": "none", "release_current_is_known_good": "no"},
+])
+def test_a_host_whose_last_attempt_is_not_in_a_known_state_is_rejected(changes: dict[str, str]):
+    assert deployed_failures(deployed_values(**changes))
+
+
+def release_snippet() -> str:
+    script = (FOLDER / "host-verify.sh").read_text(encoding="utf-8")
+    start = script.index("python3 -c '") + len("python3 -c '")
+    return script[start:script.index("' \"$HOME/sandbox/.release-state\"", start)]
+
+
+def run_release_snippet(tmp_path: Path, known: dict[str, Any], current: dict[str, Any], last: dict[str, Any]) -> dict[str, str]:
+    for name, data in (("known-good", known), ("current", current), ("last-outcome", last)):
+        (tmp_path / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-c", release_snippet(), str(tmp_path)], capture_output=True, text=True, check=True)
+    return dict(line.split("=", 1) for line in done.stdout.splitlines())
+
+
+def test_the_host_script_reads_a_promotion_a_rollback_and_a_mismatch_correctly(tmp_path: Path):
+    known = {"deployment_id": "d1", "status": "succeeded", "git_commit_sha": "c" * 40, "image_id": "sha256:" + "1" * 64,
+             "image_digest": "sha256:" + "2" * 64, "image_reference": "r@sha256:" + "2" * 64, "compatibility": {"compatibility_id": "x"},
+             "running": {"container_id": "old", "image_id": "sha256:" + "1" * 64}}
+    # promotion: the two records are the same
+    seen = run_release_snippet(tmp_path, known, dict(known), {"result": "succeeded"})
+    assert seen["release_current_is_known_good"] == "yes" and seen["release_last_recovery"] == "none"
+    # after a rollback: same release, restored status, new container id, last outcome records the rollback
+    restored = known | {"status": "restored_known_good", "restored_by_deployment_id": "d2", "running": {"container_id": "new"}}
+    last = {"result": "deployment_failed", "rollback_result": "rollback_succeeded", "external_recovery_verification": "passed"}
+    seen = run_release_snippet(tmp_path, known, restored, last)
+    assert seen["release_current_is_known_good"] == "yes" and seen["release_last_recovery"] == "rollback_succeeded:passed"
+    # a current record that names another image, or an unexpected status, is not the known-good release
+    assert run_release_snippet(tmp_path, known, known | {"image_id": "sha256:" + "9" * 64}, last)["release_current_is_known_good"] == "no"
+    assert run_release_snippet(tmp_path, known, known | {"status": "failed"}, last)["release_current_is_known_good"] == "no"
 
 
 def test_dropping_a_value_the_host_must_report_is_a_failure_not_a_pass():

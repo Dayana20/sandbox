@@ -688,7 +688,8 @@ def judge_deployed(report: Report, host: dict[str, str], release: dict[str, str]
         "state", "health", "restarts", "oom", "image", "user", "memory", "pids", "restart_policy", "published", "networks", "mounts")]
     if host.get("release_record") == "readable":
         required += [f"release_{field}" for field in ("deployment", "status", "kind", "rehearsal", "commit", "image_id", "manifest_digest",
-                                                      "api_image", "agent_image", "current_is_known_good", "last_outcome")]
+                                                      "api_image", "agent_image", "current_is_known_good", "last_outcome",
+                                                      "last_recovery")]
     missing = [key for key in required if key not in host]
     check(f"the host reported every value the deployed checks need (missing: {', '.join(missing) or 'none'})", not missing)
 
@@ -726,9 +727,14 @@ def judge_deployed(report: Report, host: dict[str, str], release: dict[str, str]
     check(f"the release record is a successful rehearsal deployment (got {host.get('release_deployment') or 'nothing'}, "
           f"{host.get('release_status') or 'nothing'}, rehearsal {host.get('release_rehearsal') or 'nothing'})",
           bool(host.get("release_deployment")) and host.get("release_status") == "succeeded"
-          and host.get("release_kind") == "registry_release" and host.get("release_rehearsal") == "True"
-          and host.get("release_last_outcome") == "succeeded")
-    check("the known-good record is the current record", host.get("release_current_is_known_good") == "yes")
+          and host.get("release_kind") == "registry_release" and host.get("release_rehearsal") == "True")
+    # The last attempt either succeeded, or failed and was rolled back to this release and verified from outside. A failed
+    # attempt whose rollback is unfinished, failed or unverified is not a host in a known state, so it is not accepted.
+    last, recovery = host.get("release_last_outcome"), host.get("release_last_recovery")
+    check(f"the last deployment attempt succeeded, or failed and was rolled back and externally verified (got {last}, {recovery})",
+          last == "succeeded" or (last == "deployment_failed" and recovery == "rollback_succeeded:passed"))
+    check("the current record names the known-good release (equal, or restored by a rollback)",
+          host.get("release_current_is_known_good") == "yes")
     check(f"the known-good commit is the expected {release['commit'][:12]} (got {host.get('release_commit', 'nothing')[:12]})",
           host.get("release_commit") == release["commit"])
     check("the checkout the scripts came from is at that commit", host.get("release_checkout_commit") == release["commit"])
