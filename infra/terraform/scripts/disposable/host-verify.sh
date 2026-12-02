@@ -119,8 +119,12 @@ put("release_manifest_digest", kg.get("image_digest"))
 put("release_compat", (kg.get("compatibility") or {}).get("compatibility_id"))
 put("release_api_image", run.get("image_id"))
 put("release_agent_image", agent.get("image_id"))
-put("release_current_is_known_good", "yes" if cur == kg else "no")
+# After a rollback the deployment tool rewrites current.json as "restored_known_good", with the new ids of the
+# restored containers, while known-good.json keeps its promotion-time record. They must name the same release; they need not be equal.
+same = all(cur.get(key) == kg.get(key) for key in ("git_commit_sha", "image_id", "image_digest", "image_reference", "compatibility"))
+put("release_current_is_known_good", "yes" if same and cur.get("status") in ("succeeded", "restored_known_good") else "no")
 put("release_last_outcome", last.get("result"))
+put("release_last_recovery", str(last.get("rollback_result")) + ":" + str(last.get("external_recovery_verification")) if last.get("rollback_result") else "none")
 ' "$HOME/sandbox/.release-state" < /dev/null
   say release_checkout_commit "$(git -C "$HOME/sandbox" rev-parse HEAD < /dev/null 2>/dev/null)"
 
