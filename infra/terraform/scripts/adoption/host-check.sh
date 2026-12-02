@@ -24,7 +24,8 @@ mkdir -p "$health"
 
 out="$health/host-$label.txt"
 # The host key must already be known: an unknown host is refused.
-ssh -i "$key" -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes "$user@$ip" \
+# Bounded: a host that stops answering must not hold the operator (or the maintenance window) for ever.
+timeout 120 ssh -i "$key" -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 "$user@$ip" \
   "bash -s -- '$app' '$container' '$certificate' '${cron_file:-/etc/cron.d/docstore-certbot}'" <"$here/host-state.sh" | tee "$out"
 
 failed=0
