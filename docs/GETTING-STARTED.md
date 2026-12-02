@@ -7,6 +7,11 @@ exact document.** About 15 minutes the first time.
 
 Address: **https://syncflow.duckdns.org**
 
+**Quick path (course staff and classmates):** join our Slack workspace (step 1), sign in, connect
+your three accounts (step 2), add one project folder and one Trello card (step 3), install the CLI
+(step 4), then try the sample task: *Prepare my Friday review for ATLAS* (step 5). Approve it and
+open the saved document in your Dropbox.
+
 ## What you need
 
 - **Our Slack workspace.** You sign in with Slack. Join it with the invite link in our submission
@@ -94,6 +99,10 @@ You can also ask in plain English, for example *What is missing for my ATLAS rev
 answer), takes about 5 to 20 seconds, and never saves anything itself: a proposed document always
 comes back to you to approve. Press **Ctrl+C** to cancel a running request.
 
+The agent reads issues from your own Trello lists. With one open list it uses that one; with
+several it asks which one, naming each as board / list, and uses only the one you choose. If two
+projects match the name you gave, it asks which one too.
+
 Commands instead of the menu: `/readiness ATLAS --list <list id>`,
 `/review ATLAS 2026-12-04 --list <list id>`, `/approve <proposal id>`, `/whoami`, `/logout`.
 Type `/help` for the rest.
@@ -116,6 +125,8 @@ Type `/help` for the rest.
 | A step shows `[failed]` with a provider name | That provider did not answer | Nothing was saved; the line under it says what to do. Try again in a minute |
 | `[unknown]` after approving | The save may have happened but could not be confirmed | Check the file in Dropbox before trying again |
 | `503 writes_paused` or `agent_paused` | The team paused saving or the agent | Try later; reading still works |
+| The agent says you have no open Trello lists | Your Trello account has no open list it can read | Create a list with a card that names the project, then ask again |
+| The agent says Dropbox or Trello is not connected | That connection is missing or was disconnected | Run the step 2 snippet for that provider again |
 
 ## Limits of this first version
 
