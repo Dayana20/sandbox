@@ -26,13 +26,13 @@ not blocked. **Blocked** = waits for the named item. A script, a test or a proce
 | 7 | **Monitoring and alerting** | **Partial** | Metrics, events, status view; one local drill by the author | Drill on a deployed host confirmed by a non-author; status view of the release | Yashwanth; Laya or Dayana confirms | 14.2, 14.3 |
 | 8 | **Rollback and stop controls** | **Partial** | Automatic rollback proven independently (row 5); stop switches tested locally | Production rollback identity recorded; stop switches on a deployed host (OBS-05) | Yashwanth | 13.3, 15; OBS-05 |
 | 9 | **Two-user demonstration** | **Pending** | Fake-provider and simulated checks | `ISO-01` to `ISO-05`, `ISO-07` with two real users | Dayana | 11, 13.7 |
-| 10 | **Staff onboarding instructions** | **Pending (no page exists)** | CLI "Getting started" | A short page: access (allowed workspace, test accounts), `documentagent login` against the domain, what to try, limits, contacts; linked from README | Laya, Dayana | B-14 |
+| 10 | **Staff onboarding instructions** | **Done locally; team review pending** | [Restricted-launch guide](STAFF-ONBOARDING.md): access, test accounts, production login, safe tasks, limits, stop conditions and contacts; linked from README | Dayana confirms availability and contacts before sharing | Laya, Dayana | B-14 |
 | 11 | **Known limitations and risks** | **Partial** | Readiness risk register; section 4 below | Update after the release | Team | 4 |
 | 12 | Launch criteria, capacity estimate, dependency failures, rollout (10.1, 10.2, 10.4, 10.5) | **Partial** | LAUNCH-READINESS | Real-model rows; the rollout executed | Yashwanth (Annie reviews) | 13.7 |
 | 13 | **Launch decision** (10.7) | **Pending** | Draft; line blank | Signed line | Team | 11.3, 14.4 |
 | 14 | SLIs, SLOs, error budget with values; VM section of SLO-RESULTS | **Pending** | Definitions; Dec 1 VM baseline | VM measurements after the release; status snapshots; launch recommendation | Yashwanth | 14.1, 14.3, 14.4 |
 | 15 | Agent behaviour and evaluation (7.3, 8.3, 8.4) | **Partial** | Evaluated for the earlier prompt | **Re-run for prompt and tools `2026-12-02.1`** | Yashwanth (key holder; Annie reviews) | 14.10 |
-| 16 | Product brief | **Partial** | Draft with five `TO FILL` places | Filled with real statements | Laya | 14.5 |
+| 16 | Product brief | **Done locally; team review pending** | Project board linked; undocumented case/interview evidence and absence of outside conversations stated honestly; external demand remains an assumption | Replace evidence-limit statements only if attributable team evidence is available | Laya | 14.5 |
 | 17 | Infrastructure as code, guarded teardown | **Partial** | Terraform docs; `destroy-plan` run | Teardown after the release (`TEARDOWN VERIFIED`) | Yashwanth | [teardown](HW3-M2-DISPOSABLE-RUNBOOK.md#teardown) |
 | 18 | Cost evidence | **Pending** | Expected free tier | Cost Analysis after teardown | Yashwanth | readiness operator action 1 |
 
@@ -98,7 +98,7 @@ The core release does not depend on any of these.
 | VM measurements, status view, alert drill | 14.1 to 14.3 | SLO-RESULTS subsection; `docs/evidence/observability/`; drill record |
 | Evaluation re-run | 14.10 | `docs/evals/results/`; evals README note replaced |
 | Launch recommendation and decision | 14.4 | SLO-RESULTS, LAUNCH-READINESS |
-| Product brief, staff onboarding | 14.5, B-14 | PRODUCT-BRIEF; a new page linked from README |
+| Product brief and staff onboarding review | 14.5, B-14 | Local drafts complete: PRODUCT-BRIEF and STAFF-ONBOARDING; Laya and Dayana confirm before submission |
 
 No address, key, passphrase, password, token, cookie, plan hash, cloud identifier or raw log in the repository (the raw probe file
 `probe-shini.txt` stays with the operator).

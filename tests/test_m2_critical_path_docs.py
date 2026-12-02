@@ -76,3 +76,18 @@ def test_critical_path_local_links_and_section_anchors_exist():
                 heading = re.sub(r"[^\w\s-]", "", heading)
                 headings.append(re.sub(r"[\s-]+", "-", heading).strip("-"))
         assert anchor in headings, reference
+
+
+def test_independent_submission_docs_are_complete_and_use_release_tool_contracts():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    brief = (ROOT / "docs" / "PRODUCT-BRIEF.md").read_text(encoding="utf-8")
+    onboarding = ROOT / "docs" / "STAFF-ONBOARDING.md"
+    observability = (ROOT / "docs" / "OBSERVABILITY.md").read_text(encoding="utf-8")
+    database = (ROOT / "docs" / "HW3-M2-DATABASE.md").read_text(encoding="utf-8")
+
+    assert onboarding.is_file()
+    assert "docs/STAFF-ONBOARDING.md" in readme
+    assert "TO FILL" not in brief
+    assert "DOCSTORE_RELEASE" in observability
+    assert "never add `RELEASE` to `.env` or `agent.env`" in observability
+    assert "COMPOSE_FILE=compose.data.yaml DOCSTORE_IMAGE=<immutable-release-reference>" in database

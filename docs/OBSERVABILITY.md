@@ -157,10 +157,15 @@ The same policy applies to the unexpected API failure SLO: more than 1 % over a 
 
 No new code is needed from you. These are configuration steps; every change goes through a PR into `hw3-milestone2`, not straight onto the VM.
 
-1. **Commit:** deploy the commit that merges this PR. Pass `RELEASE=<git short sha>` to both containers (for example `RELEASE=$(git rev-parse --short HEAD)` in the deploy step), then check: `curl -s http://127.0.0.1:8000/metrics | grep build_info` shows that sha.
+1. **Commit:** deploy the authorized manifest with `scripts/deploy_release.py`. The tool sets `DOCSTORE_RELEASE` from the
+   manifest's full commit SHA for Compose; never add `RELEASE` to `.env` or `agent.env`. Check
+   `curl -s http://127.0.0.1:8000/metrics | grep build_info` and the same command on port 8001 show that SHA.
 2. **Agent container:** done in PR #68 (`compose.production.yaml`: the same image digest, port `127.0.0.1:8001`, its own env file, `mem_limit: 192m`).
 3. **No public metrics:** `/metrics` on 8000 and 8001 is read from the VM's loopback. Through Nginx it needs the gateway login like every protected route; to block it from outside entirely, add `location = /metrics { return 404; }` to `infra/nginx/document-storage.conf` (its test will need that location too).
-4. **Settings (names only, values in the VM's `.env`):** `RELEASE`, `AGENT_MAX_CONCURRENT_RUNS=4`, `AGENT_PRICE_INPUT_PER_MTOK`, `AGENT_PRICE_OUTPUT_PER_MTOK` (from the model's price page; note the date in SLO-RESULTS.md), and on whichever machine runs the checker `ALERT_SLACK_WEBHOOK_URL`. Leave `WRITES_PAUSED` and `AGENT_PAUSED` unset.
+4. **Settings (names only):** in `agent.env`, `AGENT_MAX_CONCURRENT_RUNS=4`, `AGENT_PRICE_INPUT_PER_MTOK` and
+   `AGENT_PRICE_OUTPUT_PER_MTOK` (from the model's price page; note the date in SLO-RESULTS.md); on whichever machine runs the
+   checker, `ALERT_SLACK_WEBHOOK_URL`. Leave `WRITES_PAUSED` and `AGENT_PAUSED` unset. Release identity comes from the
+   deployment manifest, not either env file.
 5. **Log rotation:** done in PR #68 for both services.
 6. **Verify after deploy:**
    ```bash

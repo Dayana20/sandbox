@@ -163,7 +163,7 @@ Run from `~/sandbox` on the VM, at the commit that contains this branch.
    ```
 7. **Schedule** (cron, as the deploy user), then copy off-host the same way:
    ```cron
-   15 3 * * * cd ~/sandbox && DB_BACKUP_ENVIRONMENT=oci scripts/db/backup.sh >> ~/docstore-backup.log 2>&1
+   15 3 * * * cd ~/sandbox && COMPOSE_FILE=compose.data.yaml DOCSTORE_IMAGE=<immutable-release-reference> DB_BACKUP_ENVIRONMENT=oci scripts/db/backup.sh >> ~/docstore-backup.log 2>&1
    ```
    Alert when the newest `backups/*.manifest.json` is older than 26 h, or the log's last line is not `backup_ok`.
 8. **Restore drill** (disposable, safe on the VM; needs the private key temporarily, deleted afterwards):
