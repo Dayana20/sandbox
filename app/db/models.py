@@ -163,7 +163,7 @@ class CliFamilyAccessToken(Base):
 
 
 class SlackRequestReplay(Base):
-    """A Slack request the bot route already accepted (migration 0010).
+    """A Slack request the bot route already accepted (migration 0011).
 
     Stored as a hash of Slack's signature. The same signed request again is a
     replay and is refused. Rows expire after twice Slack's 5-minute window.

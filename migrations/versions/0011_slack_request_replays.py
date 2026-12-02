@@ -1,10 +1,10 @@
 """Remember accepted Slack bot requests so a replay is refused.
 
-DRAFT by Laya for the Slack bot (app/auth/slack_bot.py). Shini authors and
-merges migrations: please review or replace.
+For the Slack bot (app/auth/slack_bot.py). The API's role (docstore_app) may
+DELETE from this table only, because expired rows are pruned on each request.
 
-Revision ID: 0010
-Revises: 0009
+Revision ID: 0011
+Revises: 0010
 """
 
 from collections.abc import Sequence
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0010"
-down_revision: str | None = "0009"
+revision: str = "0011"
+down_revision: str | None = "0010"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -25,6 +25,9 @@ def upgrade() -> None:
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index("ix_slack_request_replays_expires_at", "slack_request_replays", ["expires_at"])
+    # remember() deletes expired rows; docstore_app has no DELETE by default (see 0010).
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("GRANT DELETE ON slack_request_replays TO docstore_app")
 
 
 def downgrade() -> None:

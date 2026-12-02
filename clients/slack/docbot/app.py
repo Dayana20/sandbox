@@ -190,19 +190,18 @@ class Bot:
 
         if name == "ask" and args:
             run = agent.start_run(" ".join(args), key)
-            return self.after_run(run, api)
+            return self.after_run(run, api, say)
 
         if name == "answer" and len(args) >= 2 and args[0].startswith("run_"):
             run = agent.answer(args[0], " ".join(args[1:]))
-            return self.after_run(run, api)
+            return self.after_run(run, api, say)
 
         return blocks.HELP
 
-    def after_run(self, run: dict[str, Any], api: ApiClient) -> blocks.Message:
+    def after_run(self, run: dict[str, Any], api: ApiClient, say: Callable[[blocks.Message], None]) -> blocks.Message:
         if run.get("status") == "awaiting_approval" and run.get("proposal_id"):
-            proposal = blocks.proposal_message(api.get_proposal(str(run["proposal_id"])))
-            proposal["blocks"] = blocks.run_message(run)["blocks"] + proposal["blocks"]
-            return proposal
+            say(blocks.run_message(run))  # the agent's steps and answer first, then the full proposal
+            return blocks.proposal_message(api.get_proposal(str(run["proposal_id"])))
         return blocks.run_message(run)
 
     # --- Approve / Reject ----------------------------------------------------------------

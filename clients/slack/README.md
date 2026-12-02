@@ -40,7 +40,7 @@ Slack ──signed request──► bot ──same bytes + X-Bot-Secret──►
 - It calls the API and the agent on the server's loopback addresses, never a provider or the database.
 
 API side: `app/auth/slack_bot.py`, tests in `tests/auth/test_slack_bot_token.py`. The table is
-migration `0010_slack_request_replays` (draft for Shini).
+migration `0011_slack_request_replays`, which also lets the API's role delete expired rows.
 
 ## Try it without Slack
 

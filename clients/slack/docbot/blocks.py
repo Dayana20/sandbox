@@ -108,29 +108,68 @@ def readiness_text(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+MAX_BLOCKS = 50  # Slack's limit per message
+CHUNK = 2700  # document characters per section, inside a ``` block
+
+
+def chunks(text: str, size: int = CHUNK) -> list[str]:
+    """Split text into pieces of at most `size` characters, at line breaks where possible."""
+    pieces: list[str] = []
+    current = ""
+    for line in text.splitlines(keepends=True):
+        while len(line) > size:  # one very long line
+            if current:
+                pieces.append(current)
+                current = ""
+            pieces.append(line[:size])
+            line = line[size:]
+        if len(current) + len(line) > size:
+            pieces.append(current)
+            current = ""
+        current += line
+    if current or not pieces:
+        pieces.append(current)
+    return pieces
+
+
 def proposal_message(proposal: dict[str, Any]) -> Message:
-    """The exact change, with Approve / Reject. The buttons carry the version and hash shown here."""
+    """The exact change, in full, with Approve / Reject.
+
+    The user must see everything Approve would save. The whole document is
+    shown, split across sections; if it can't all fit in one Slack message,
+    Approve is left out and the user approves in the CLI instead. The buttons
+    carry the version and hash shown here, and the API refuses any other.
+    """
+    proposal_id = esc(proposal.get("proposal_id"))
     blocks: list[Block] = [section("*Proposed change (nothing saved yet)*")]
     for number, action in enumerate((proposal.get("payload") or {}).get("actions") or [], start=1):
         if action.get("type") == "storage.create":
-            content = str(action.get("content", ""))
-            shown = content if len(content) < 2500 else content[:2500] + "\n… (cut here; the full document is saved)"
             blocks.append(section(f"{number}. *Save a document* to Dropbox at `{esc(action.get('path'))}`"))
-            blocks.append(section(f"```{esc(shown)}```"))
+            blocks += [section(f"```{piece}```") for piece in chunks(esc(action.get("content", "")))]
         elif action.get("type") == "calendar.create":
             blocks.append(section(f"{number}. *Schedule a meeting*: {esc(action.get('title'))}, "
                                   f"{esc(action.get('start'))} to {esc(action.get('end'))}"))
     choice = json.dumps({"id": proposal.get("proposal_id"), "v": proposal.get("version"),
                          "h": proposal.get("proposal_hash")}, separators=(",", ":"))
-    blocks.append(context(f"Proposal `{esc(proposal.get('proposal_id'))}` · version {esc(proposal.get('version'))} · "
-                          f"expires {esc(proposal.get('expires_at'))}"))
-    blocks.append({"type": "actions", "elements": [
-        {"type": "button", "action_id": "approve", "style": "primary", "value": choice,
-         "text": {"type": "plain_text", "text": "Approve"}},
-        {"type": "button", "action_id": "reject", "style": "danger", "value": choice,
-         "text": {"type": "plain_text", "text": "Reject"}},
-    ]})
-    return message(blocks, "A change is waiting for your approval")
+    details = context(f"Proposal `{proposal_id}` · version {esc(proposal.get('version'))} · "
+                      f"expires {esc(proposal.get('expires_at'))}")
+    approve = {"type": "button", "action_id": "approve", "style": "primary", "value": choice,
+               "text": {"type": "plain_text", "text": "Approve"}}
+    reject = {"type": "button", "action_id": "reject", "style": "danger", "value": choice,
+              "text": {"type": "plain_text", "text": "Reject"}}
+
+    if len(blocks) + 2 <= MAX_BLOCKS:
+        blocks += [details, {"type": "actions", "elements": [approve, reject]}]
+        return message(blocks, "A change is waiting for your approval")
+
+    # Too long to show in full: never offer Approve for text the user didn't see.
+    head = blocks[:MAX_BLOCKS - 4]
+    head.append(section(
+        "*This document is too long to show in full here, so it can't be approved in Slack.* "
+        f"Read and approve it in the terminal: `documentagent approve {proposal_id}`. You can still reject it here."
+    ))
+    head += [details, {"type": "actions", "elements": [reject]}]
+    return message(head, "A change is waiting for your approval (approve it in the CLI)")
 
 
 def outcome_message(proposal: dict[str, Any], who: str) -> Message:
