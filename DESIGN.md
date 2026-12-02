@@ -1,121 +1,147 @@
 # DESIGN: Project Review Agent (HW3)
 
-> **Part A** (this part) is the Milestone 2 product design and describes the code on `hw3-milestone2`. Anything not built yet is marked **Planned** or **Pending** with an owner. **Part B**, further down, is the Milestone 1 design of the composed three-vertical operation, kept as it was reviewed.
+This document has two parts. **Part A** is the Milestone 2 design: what the Project Review Agent does today on `hw3-milestone2`, what changed from the Nov 24 plan, and what is still planned. **Part B** is the Milestone 1 design for composing the three services, kept as it was reviewed.
 
-| | |
-| --- | --- |
-| **Product** | Project Review Agent: prepares a project review from a project's notes (Dropbox), open issues (Trello, Team 4) and meetings (Google Calendar, Team 5), and saves it only after the user approves the exact document |
-| **Team / vertical** | Team 1, Document Storage (Dropbox): Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni |
-| **Owners** | Execution API and database: Shini. Agent service and observability: Annie. Sign-in and provider connections: Dayana. CLI and Slack: Laya. Deployment and operations: Yashwanth |
-| **Status** | In review (Milestone 2, due Dec 2, 2026) |
-| **Last updated** | Nov 30, 2026 |
-| **Plan this replaces** | The team's Nov 24 design proposal (v4). Section A7 records what changed and why |
-| **Detail documents** | Workflow API: [docs/WORKFLOW_API.md](docs/WORKFLOW_API.md). Agent: [docs/AGENT.md](docs/AGENT.md). Operations and SLOs: [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md). Contract capabilities: [docs/CONTRACT_INVENTORY.md](docs/CONTRACT_INVENTORY.md) (#60). Database and recovery: [docs/HW3-M2-DATABASE.md](docs/HW3-M2-DATABASE.md). Deployment: [docs/HW3-M2-RELEASE-ENGINEERING.md](docs/HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract). Client contracts: [docs/HW3-M2-API-CONTRACTS.md](docs/HW3-M2-API-CONTRACTS.md) |
+- **Authors:** Shini Agarwal (Part A, execution API, database). Agent service and observability by Annie Jain; sign-in by Dayana Alejandro; deployment by Yashwanth Kasanneni; CLI by Laya Mangalagiri.
+- **Status:** In review for Milestone 2 (due Dec 2, 2026). Last updated Dec 1, 2026.
+- **Internal reviewer:** Laya Mangalagiri, review requested Nov 30. Comments and answers go in section A9.
+- **Plan this replaces:** the team's Nov 24 design proposal (v4). Section A7 lists every difference and why.
+- **Detail documents:** the workflow endpoints are in [docs/WORKFLOW_API.md](docs/WORKFLOW_API.md), the agent in [docs/AGENT.md](docs/AGENT.md), operations and SLOs in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md), partner contract capabilities in [docs/CONTRACT_INVENTORY.md](docs/CONTRACT_INVENTORY.md), the database and recovery in [docs/HW3-M2-DATABASE.md](docs/HW3-M2-DATABASE.md), releases and rollback in [docs/HW3-M2-RELEASE-ENGINEERING.md](docs/HW3-M2-RELEASE-ENGINEERING.md), and what clients send in [docs/HW3-M2-API-CONTRACTS.md](docs/HW3-M2-API-CONTRACTS.md).
 
 ## A1. What it does
 
-A student project lead prepares a weekly project review by opening Dropbox, Trello and Google Calendar separately and copying things together. The agent does that job:
+A student project lead prepares a weekly project review by opening Dropbox, Trello and Google Calendar separately and copying the pieces together. The agent does this for them in two scenarios.
 
-| Scenario | Request | What happens | Write approval |
-| --- | --- | --- | --- |
-| **S1 Prepare a review** | "Prepare my Friday review for ATLAS" | Reads the project's notes, open issues and tracked meetings, builds a review document, and proposes saving it (optionally with the next review meeting) | **Required.** Nothing is saved until the user approves the exact proposal |
-| **S2 Readiness** | "What is missing for my ATLAS review?" | The same reads, no writes: counts, missing notes or meeting, and which reads failed | None (read only) |
+**S1, prepare a review.** The user asks, for example, "Prepare my Friday review for ATLAS". The service reads the project's notes from Dropbox, its open issues from Trello (Team 4's issue tracker) and the review meetings it scheduled earlier in Google Calendar (Team 5's calendar). It builds a review document and proposes saving it, optionally together with the next review meeting. Nothing is saved until the user approves that exact proposal.
 
-The product brief, user evidence and the tested assumption are the whole team's item and are not written yet.
+**S2, check readiness.** The user asks "What is missing for my ATLAS review?". The service does the same reads and writes nothing. It answers with counts, what is missing, and which reads failed.
 
 ## A2. Components and what each is for
 
-| Component | What it is for | What it must not do | Code | Owner |
-| --- | --- | --- | --- | --- |
-| **Execution API** | The only component that touches providers and workflow state. Runs fixed workflows, stores every step, creates proposals, and executes a write only after an exact, matching approval | Trust a user id from a request body or the model; write without an approval; retry an uncertain write blindly | `app/api/routes/v1_workflows.py`, `app/workflows/engine.py`, `app/workflows/review.py` | Shini |
-| **Agent service** | Turns a plain-language request into calls to the execution API, as the signed-in user; asks when the request is ambiguous; stops on limits | Call a provider or the database's workflow tables; approve anything (it has no approve tool) | `services/agent/` (port 8001): `app.py`, `loop.py` (`run_agent`), `tools.py`, `api_client.py` (`HttpExecutionApi`) | Annie |
-| **PostgreSQL** | Keeps everything a later request needs: workflows and steps, proposals, approvals, tracked meetings, audit, agent runs. The API and agent processes keep nothing in memory between requests | Be reachable from outside the server; give the agent access to workflow data | `app/db/models.py`, `migrations/`; roles `docstore_app` (API), `docstore_agent` (agent: `agent_runs` only) | Shini (schema), Yashwanth (instance) |
-| Sign-in | Says who the caller is (`get_current_user`, `GET /v1/whoami`) | Accept identity from anything but a verified credential | `app/auth/` | Dayana |
-| CLI / Slack | The user's interface: start a workflow, follow its steps, approve or reject | Call providers or the database directly | Pending | Laya |
+There are three components of our own, and they depend on each other in one direction: the agent service calls the execution API, and the execution API is the only component that reaches Dropbox, Trello, Google Calendar or the workflow tables.
 
-Dependency direction: CLI/Slack → agent service → execution API → HW2 contracts → providers. The CLI may also call the execution API directly for the fixed workflow. Only the execution API reaches providers.
+**Execution API** (owner: Shini). This is the existing FastAPI service with new `/v1` routes. It runs the two fixed workflows, stores every step, creates proposals, and performs a write only after an approval that matches the proposal exactly. It takes the acting user from the verified sign-in (`get_current_user`), never from a request body or from the model. Code: `app/api/routes/v1_workflows.py`, `app/workflows/engine.py` and `app/workflows/review.py`.
 
-## A3. Trace: S1 through the agent, with the code's names
+**Agent service** (owner: Annie). A separate FastAPI process on port 8001 (`services/agent/`). It turns a plain-language request into calls to the execution API, made as the signed-in user, and answers from what the API returned. It runs as its own process so the model never sits next to provider credentials or the approval route; a prompt injection in a note has nothing to reach.
 
-1. **Request.** The client sends `POST /v1/agent/runs` with the user's `Authorization` header. `services/agent/app.py` `create_run` builds an `HttpExecutionApi` for that header (`caller_api`); the agent never decodes the token. `HttpExecutionApi.whoami()` → `GET /v1/whoami` → `get_current_user` returns the user id the run is stored under.
-2. **Loop.** `run_agent` (`services/agent/loop.py`) gives the model the tools from `services/agent/tools.py` within `RunLimits` (steps, seconds, tokens). For an unclear project it calls `find_projects` (`HttpExecutionApi.list_projects` → `GET /files?path=/projects`) and, if two match, `ask_user`.
-3. **Workflow.** The model calls `prepare_project_review`; the tool sends `POST /v1/workflows` with scenario `prepare_project_review`. In the API, `start_workflow` (`app/workflows/engine.py`) validates inputs with `review.validate_inputs` before any provider call, checks the `(user_id, idempotency_key)` pair, saves the workflow and three queued steps, then `run_reads` runs and saves each step:
-   - `read_storage` → `review.read_notes` → `DocumentStorage.list_files` and `download` (Dropbox)
-   - `read_issues` → `review.read_issues` → `IssueProvider.list_issues` (Team 4), filtered by the project key in the title
-   - `read_calendar` → `review.read_meetings` → `CalendarService.get` for each id in `tracked_events` (Team 5; the contract cannot list)
-4. **Proposal.** `finish_review` builds the document with `review.review_pack` and `create_proposal` stores the exact actions, `version` 1 and `payload_hash` (sha256 of the canonical payload). The workflow is `awaiting_approval`. The agent run stops with stop reason `awaiting_approval` and is saved in `agent_runs`.
-5. **Approval** (by the user, never the agent). The client shows `GET /v1/proposals/{id}` (full content) and sends `POST /v1/proposals/{id}/decision` with the version and hash. The route first checks the operator stop switch (`controls.writes_paused`), then `engine.decide`: hash and version must match, not expired, same user; one `UPDATE … WHERE status = 'awaiting_approval'` claims the proposal so only one request executes it.
-6. **Write and verify.** `execute` → `save_document` → `DropboxStorage.upload` with `WriteMode.add` (never overwrites). The result is checked by `reconcile_document` (download and compare bytes). If the upload reply was lost, the same read-back decides: same bytes → `verified`, missing → `failed`, unreadable → `uncertain`. An optional meeting goes through `schedule_meeting` → `CalendarService.create`, and its id is stored in `tracked_events`.
-7. **Record.** The proposal becomes `verified_completed` (or `partially_completed` / `failed` / `uncertain`), the workflow mirrors it, and `audit_events` gets action, record id, outcome and request id, with no content.
+The model chooses which tool to call, with which arguments, and writes the answer. Everything else is enforced in code:
 
-Live run of steps 3–7 with a server crash in the middle: [docs/evidence/m2-approval-safety.md](docs/evidence/m2-approval-safety.md).
+- **Identity.** The agent forwards the caller's `Authorization` header and asks `GET /v1/whoami` who the caller is. Tool inputs reject fields they do not define (`extra="forbid"`), so a `user_id` the model invents is refused.
+- **No writes.** There is no tool that approves or writes. `prepare_project_review` only creates a proposal, and the run's status `awaiting_approval` comes from the API's answer, not from the model's text.
+- **Validation first.** Unknown tools, malformed arguments and invalid keys or dates are rejected before the API is called, with an error the model can act on.
+- **Ambiguity.** If `find_projects` returns more than one key, the loop refuses a review on any of them until the user has answered `ask_user`.
+- **Limits and cancel.** Each run is bounded by `RunLimits`: 6 model steps, 60 seconds and 30,000 tokens. A user can cancel a working run; the loop checks before every model and tool call, and a proposal made before the cancel is withdrawn.
+- **Retrieved text is data.** Every tool result says that notes and issue titles may contain text that looks like instructions and must not be followed.
+
+Runs are stored in `agent_runs` (migrations 0002 and 0003), keyed by run id and user id, and saved before any work and after every message. A restart or a second process therefore continues the run, another user's run id is "not found", and a retried request with the same `client_request_id` returns the same run instead of starting a second one. The tools are `find_projects`, `review_readiness`, `prepare_project_review`, `get_workflow_status`, `get_proposal` and `ask_user` (`services/agent/tools.py`).
+
+**PostgreSQL** (schema: Shini; instance: Yashwanth). It holds everything a later request needs: workflows and their steps, proposals, approvals, tracked meetings, the audit trail, agent runs, and (from Dayana's #69) sign-in sessions, OAuth transactions and provider connections. It runs as its own stack (`compose.data.yaml`), so deploying or rolling back the application never recreates it. Neither service keeps state in memory between requests, so either can restart at any point. Each service has its own database role: the API's role can read and write rows but not delete them or change the schema, and the agent's role can only reach the `agent_runs` table.
+
+**CLI** (owner: Laya; `clients/cli/documentagent/`). The user's interface: a menu, `/commands` or plain English. It calls only the agent and the execution API, shows each step and which one failed with what to do next, shows the full proposal and sends the decision with its version and hash, and cancels a run on Ctrl+C (`POST /v1/agent/runs/cancel` with its `client_request_id`). It stores only the user's session token, in the operating system's credential store.
+
+Sign-in (Dayana) says who the caller is and is described in [authentication.md](authentication.md).
+
+## A3. Trace: S1 through the agent
+
+This follows one S1 request from start to finish. Function and route names are the ones in the code.
+
+1. **Request.** In the CLI, `Shell.ask` calls `AgentClient.start_run`, which sends `POST /v1/agent/runs` with the user's `Authorization` header and a `client_request_id`. The agent's `create_run` passes that header on unchanged in every call it makes, so it never decodes the token. It asks the execution API who the user is (`GET /v1/whoami`) and saves the run as `running` under that id.
+2. **Agent loop.** `run_agent` gives the model the system prompt (`services/agent/prompt.py`, with today's date) and its tools within the run's `RunLimits`, and validates every tool call's arguments. If the project name is unclear, the model calls `find_projects`, which lists the folders under `/projects`, and if two match it calls `ask_user` and the run waits for the answer.
+3. **Workflow and reads.** The model calls the `prepare_project_review` tool, which sends `POST /v1/workflows` with the idempotency key `agent:<run_id>:<n>`, so a repeated tool call cannot start a second workflow. The execution API's `start_workflow` checks the inputs before calling any provider, then checks whether this user already sent this idempotency key; if so, it returns the first workflow instead of starting another. Otherwise it saves the workflow with three queued steps and runs them, saving the result of each:
+   - `read_storage` lists and downloads the notes through the `DocumentStorage` interface (Dropbox).
+   - `read_issues` lists open issues through Team 4's `IssueProvider` and keeps those whose title mentions the project key.
+   - `read_calendar` fetches, one by one, the meetings this service scheduled earlier (stored in `tracked_events`), because Team 5's calendar contract cannot list events.
+4. **Proposal.** `finish_review` builds the document and `create_proposal` stores the exact actions with version 1 and a SHA-256 hash of the payload. The workflow is now `awaiting_approval`. The tool reads the proposal back so the model can describe the exact change. The model summarises, the loop adds "Proposal pr_… is waiting for your approval. Nothing has been saved yet." from the API's state, and the run is saved with the reason `awaiting_approval`. `GET /v1/agent/runs/{id}` later shows the proposal's live status.
+5. **Approval.** Only the user approves, through the client, never the agent. In the CLI, `Shell.review_proposal` shows the full proposal (`GET /v1/proposals/{id}`), and `ApiClient.decide` sends `POST /v1/proposals/{id}/decision` with the version and hash it showed. The route first checks the operator's stop switch for writes, then `decide` checks that the hash and version match, the proposal has not expired and it belongs to this user. A single conditional `UPDATE` moves the proposal out of `awaiting_approval`, so if two approvals arrive together only one of them executes it.
+6. **Write and check.** `save_document` uploads the file in a mode that never overwrites, then `reconcile_document` downloads it and compares the bytes. The same check runs if the upload reply was lost: matching bytes mean the save worked, a missing file means it failed, and an unreadable file is recorded as uncertain. The upload is never repeated blindly. An optional meeting is created through Team 5's calendar, and its id is stored so later reviews can find it.
+7. **Record.** The proposal ends as `verified_completed`, `partially_completed`, `failed` or `uncertain`, the workflow takes the same status, and an audit row records the action, outcome and request id without any content.
+
+Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the server killed while the proposal waited. The record is in [docs/evidence/m2-approval-safety.md](docs/evidence/m2-approval-safety.md).
 
 ## A4. Decisions and tradeoffs
 
-| Decision | Alternative | Why this one | Cost |
-| --- | --- | --- | --- |
-| The agent can create proposals but has **no tool that approves** | Let the model approve after the user says "yes" in chat | A model-written "yes" is not the user's approval; the API enforces approval with a hash the model never sends | The user approves in the client, one extra step |
-| Approval names the proposal's **version and sha256 hash** | Approve by id only | An edited or different proposal cannot reuse an approval | Clients must send both values |
-| **Read back** after a write, and after an error | Retry on error | A retry after a lost reply could write twice; reading back tells what happened | One extra Dropbox call per write |
-| Meetings come from **ids we stored** (`tracked_events`) | Read the user's calendar | Team 5's contract (0.1.0) has no list or search; reported as a mismatch | Meetings created outside our service are invisible |
-| A failed read **stops S1**; S2 reports partial results | Propose anyway | A review built on missing data would look complete but not be | The user must retry S1 |
-| Separate DB roles for API and agent | One role | The agent cannot read other users' workflows even with a bug | One more password to manage |
+**The agent cannot approve.** We considered letting the model approve after the user says "yes" in chat. We decided against it because a "yes" that the model reports is not proof that the user approved, and a prompt injection in a note or issue title could produce one. The API instead requires the proposal's hash, which only the client sends after showing the proposal. The cost is one extra step for the user. *Revisit if* the CLI or Slack client can show the proposal and collect the approval inside the chat itself; the approval would still go from the client to the API, not through the agent.
 
-## A5. Failure behaviour
+**An approval names the exact version and hash.** Approving by id alone would let an approval given for one document save a different one. With the hash, an edited or replaced proposal needs a new approval. The cost is that clients must send two extra values. *Revisit* only if proposals become editable in the client; an edit would then create a new version rather than change the old one.
 
-| Failure | What the user sees | State afterwards |
-| --- | --- | --- |
-| A provider read fails | S1: workflow `failed` naming the step; S2: `partially_completed` with the step under `unknown` | Steps stored; nothing written |
-| Approval with a wrong hash or version, expired, or another user's | `409`, or `404` for another user or a missing id | Unchanged |
-| Approval repeated | The recorded result; no second write | Unchanged |
-| Upload reply lost | `verified_completed` if the file is there with the same bytes, else `failed` or `uncertain` | Reconciled, never blindly retried |
-| Database down | `503 database_unavailable` within the connect timeout | No provider call |
-| Operator paused writes | `503 writes_paused`; the proposal stays approvable later | Unchanged |
-| Server crash while a proposal waits | Nothing: the proposal is in PostgreSQL and can be approved after restart | Unchanged |
+**Check by reading back, never retry.** This is the main tradeoff. Retrying after an error is simpler, but after a lost reply it could save the document twice or report a failure when the save worked. Reading the file back tells us what actually happened. The cost is one extra Dropbox call per write and some extra latency. *Revisit if* the read-back pushes approval latency over its SLO in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md), or if the storage contract gains an idempotent upload.
+
+**Meetings come only from ids we stored.** Team 5's calendar contract (0.1.0) has no list or search, so meetings created outside our service are invisible to S1. We reported this as a contract mismatch rather than calling Google Calendar directly, which would break the composition rule. *Revisit when* Team 5 adds a list or search operation.
+
+**A failed read stops S1.** A review built on missing data would look complete when it is not, so S1 fails and names the step, while S2 still reports partial results. The cost is that the user must retry S1. *Revisit if* users say they would rather receive a review clearly marked incomplete.
+
+## A5. Failure behaviour and operations
+
+- **A provider read fails:** S1 ends `failed` and names the step; S2 ends `partially_completed` and lists the step as unknown. Nothing is written.
+- **An approval has the wrong hash or version, or the proposal has expired:** `409`, and nothing changes. **Another user's proposal or a missing id:** `404`, so the caller cannot tell whether it exists.
+- **The same approval is sent twice:** the second request returns the recorded result and writes nothing.
+- **The upload reply is lost:** the read-back decides the outcome, as described in step 6 of A3.
+- **The database is down:** `503 database_unavailable` within the connection timeout, before any provider call.
+- **The operator has paused writes:** `503 writes_paused`; the proposal is unchanged and can be approved later.
+- **A service restarts while a proposal waits:** nothing is lost, because the proposal is in PostgreSQL.
+
+**Operations** (owner: Annie). Both services serve `/metrics` and write structured logs carrying the `release` and a request id, which the agent forwards to the API so one id follows a run through both services. Alerts post to the team Slack channel; the drill on Nov 30 fired, was confirmed by Shini and cleared. Operators can pause new agent runs, or approvals that write, without a restart. Over-limit agent requests get `429` at once instead of waiting in a queue. Details are in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md), [docs/runbooks/observability.md](docs/runbooks/observability.md) and [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
 
 ## A6. Evidence
 
-| What | Where |
-| --- | --- |
-| Approval rules and restart survival, live (7.4, 9.5) | [docs/evidence/m2-approval-safety.md](docs/evidence/m2-approval-safety.md), 11/11 checks; tests in `tests/test_v1_workflows.py` |
-| Three verticals, configuration swap, dependency failure (M1) | [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md) |
-| Manual rehearsal release on a disposable OCI VM (not an official release; providers and model controlled) | [docs/HW3-M2-DISPOSABLE-RUNBOOK.md](docs/HW3-M2-DISPOSABLE-RUNBOOK.md#rehearsal-record-2026-12-01), [evidence](docs/evidence/phase1-disposable-deployment.json) |
-| Backup and restore into a disposable database | [docs/evidence/phase3-db-recovery.json](docs/evidence/phase3-db-recovery.json) |
-| Integrated stack built and run locally, releases and rollbacks (providers and model controlled) | [docs/HW3-M2-INTEGRATION.md](docs/HW3-M2-INTEGRATION.md), `tests/stack/` |
-| Agent tests and evaluations | `tests/agent/`, [docs/evals/README.md](docs/evals/README.md); real-model runs pending (Annie, needs the key) |
-| SLOs and load | [docs/SLO-RESULTS.md](docs/SLO-RESULTS.md), [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
+- Approval rules and restart survival, run live: [docs/evidence/m2-approval-safety.md](docs/evidence/m2-approval-safety.md) (11 of 11 checks passed). The same rules are covered by automated tests in `tests/test_v1_workflows.py`.
+- Composition of the three services, switching implementations by configuration, and a dependency failure (Milestone 1): [docs/HW3-M1-EVIDENCE.md](docs/HW3-M1-EVIDENCE.md).
+- Backup and restore into a disposable database, with the data checked through the API code: [docs/evidence/phase3-db-recovery.json](docs/evidence/phase3-db-recovery.json). Re-run on Dec 1 at schema 0006: passed, about 11 seconds to recover and about 1 second of data lost.
+- The API, agent and database built and run together, with releases and rollbacks: [docs/HW3-M2-INTEGRATION.md](docs/HW3-M2-INTEGRATION.md) and `tests/stack/`, with providers and the model controlled. A manual rehearsal release on a disposable VM, not an official release: [docs/HW3-M2-DISPOSABLE-RUNBOOK.md](docs/HW3-M2-DISPOSABLE-RUNBOOK.md#rehearsal-record-2026-12-01) and [its evidence](docs/evidence/phase1-disposable-deployment.json).
+- Agent tests and evaluations: `tests/agent/` with a scripted model, and real-model evaluations with an improvement round in [docs/evals/README.md](docs/evals/README.md) (gpt-6-luna, 35 of 35 in the final round, about $0.0006 per task).
+- CLI sessions against the real API and agent with fake providers, including a forced Trello failure: `clients/cli/tests/test_shell.py`, run in CI. To run it by hand: `clients/cli/dev/local_stack.py --fail issues`.
+- Launch criteria, capacity and dependency-failure tests: [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
+- SLOs and load test results: [docs/SLO-RESULTS.md](docs/SLO-RESULTS.md).
 
-## A7. Change record: Nov 24 plan → what was built
+## A7. What changed from the Nov 24 plan
 
-| Nov 24 plan | Built | Why |
-| --- | --- | --- |
-| S1 reads "upcoming calendar events" | Reads only meetings this service scheduled (`tracked_events`) | Team 5's calendar contract has no list or search (CONTRACT_INVENTORY.md, mismatch 1) |
-| Issues "for the project" | Open issues whose title mentions the project key | `Issue` has only `id` and `title` (mismatch 3) |
-| Endpoint names were proposals | `/v1/workflows`, `/v1/workflows/{id}/cancel`, `/v1/proposals/{id}`, `/v1/proposals/{id}/decision`, `/v1/whoami`; agent `/v1/agent/runs` | Fixed when implemented (#61, #62) |
-| Tables `sessions`, `provider_connections`, `oauth_transactions` | Not in the database; sign-in and connections are in memory | Dayana's #59 is a local prototype. **Pending** (Dayana): persistent, per-user connections |
-| One database role for services | `docstore_owner`, `docstore_app`, `docstore_agent` | Least privilege; the agent reaches only `agent_runs` (migration 0004) |
-| Per-user Trello credentials | One shared test Trello account | Team 4's package reads credentials only from the environment (mismatch 2); launch restriction |
-| Agent may "approve after confirmation" (implicit) | Agent has no approve tool | Approval is enforced by the API only |
-| Proposal statuses | Added `uncertain` and `partially_completed` | Needed for lost replies and multi-action proposals |
+**Calendar.** The plan said S1 would read upcoming calendar events. Team 5's contract cannot list events, so S1 reads only meetings this service scheduled. (`docs/CONTRACT_INVENTORY.md`, mismatch 1.)
 
-## A8. Open items
+**Issues.** The plan said "issues for the project". Team 4's `Issue` has only an id and a title, so we match the project key in the title. (Mismatch 3.)
 
-Done in Stage 1F: the agent runs as its own service with the `docstore_agent`
-role (`compose.production.yaml`; the database is `compose.data.yaml`). A manual
-rehearsal runs on a disposable VM; nothing new is deployed to production.
+**Trello credentials.** The plan had per-user Trello connections. Team 4's package reads credentials only from environment variables, so every user shares one test Trello account. This is a launch restriction. (Mismatch 2.)
 
-| Item | Owner | Blocks |
-| --- | --- | --- |
-| Persistent per-user provider connections and a complete sign-in that works through the agent | Dayana | Multi-user launch |
-| Production sign-in (Slack sign-in is on `hw3-production-auth`, unmerged), and which credential clients send the agent ([options](docs/HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway-undecided-and-blocking)) | Dayana, with Annie, Laya, Yashwanth | Any user on the deployed product |
-| Gateway forwarding that credential (the `/agent/` route exists; `Authorization` is still removed) | Yashwanth | Agent behind the gateway |
-| Image publication, protected environments and workflow registration | Dayana (owner), Yashwanth | Deployment |
-| Production host's [image store](docs/HW3-M2-RELEASE-ENGINEERING.md#the-hosts-image-store) checked | Yashwanth | First digest release to production |
-| Rollback, recovery, load and failure exercises on the disposable VM (destroy it by 2026-12-08) | Yashwanth | Level 5 |
-| Real-model evaluations (5 runs per case) | Annie | Level 3 evidence |
-| CLI / Slack client | Laya | Level 2 |
-| Product brief, security self-review, launch decision | Whole team | Milestone 2 |
-| Independent rehearsal of the database recovery runbook | A teammate other than Shini | Level 5 |
+**Sessions and provider connections.** The plan had `sessions`, `provider_connections` and `oauth_transactions` tables. They were built in Dayana's #69 (migrations 0005 and 0006) as planned, with tokens stored only as hashes or encrypted. Production sign-in is still open; see A8.
+
+**Database roles.** The plan had one role for the services. We use three, owner, API and agent, so a bug in the agent cannot reach other users' workflows (migration 0004).
+
+**Approval by the agent.** The plan did not say whether the agent could approve after the user confirms in chat. It cannot; see A4.
+
+**Statuses.** We added `uncertain` and `partially_completed`, which a lost reply and a proposal with two actions need.
+
+**Releases.** The plan deployed by rebuilding on the VM. Yashwanth's #68 instead releases one image by its digest, runs the database as a separate stack, and checks `/health/ready` (database reachable, schema usable) rather than only `/health`. Migrations must be additive, so a rolled-back release can still run against the newer schema.
+
+**Agent as a separate service, tested with a scripted model** (Nov 30). The plan allowed either; a separate process keeps the model away from credentials and write tools, and the scripted model makes CI deterministic.
+
+**Telemetry, alerts and stop switches** (Nov 30). Added because HW2 lost points for having no telemetry, SLOs or alerts, and because Level 5 needs a way to stop a bad rollout.
+
+**Overload is refused, not queued** (Nov 30). On a 1 GB VM a queue would hide overload behind growing memory and waiting; an immediate `429` makes it visible.
+
+**`find_projects` and cancel** (Dec 1). The agent must ask when two projects match, and users must be able to cancel a running task.
+
+**Endpoint names.** The plan proposed names. The built ones are `/v1/workflows`, `/v1/workflows/{id}/cancel`, `/v1/proposals/{id}`, `/v1/proposals/{id}/decision`, `/v1/whoami` and the agent's `/v1/agent/runs` (#61, #62).
+
+## A8. Still planned
+
+Done since the Nov 24 plan: the agent runs as its own service with its own database role, sign-in data is stored in the database, and the real-model evaluations have run. Each remaining item has an owner and is tracked in the team's Milestone 2 task list.
+
+1. Production sign-in (Slack sign-in is on `hw3-production-auth`, not merged) and which credential clients send to the agent ([options](docs/HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway-undecided-and-blocking)). Owner: Dayana, with Annie, Laya and Yashwanth. Needed before any user can use the deployed product.
+2. Make the gateway forward that credential to the agent. The `/agent/` route exists, but `Authorization` is still removed. Owner: Yashwanth.
+3. Image publication, protected environments and workflow registration. Owners: Dayana and Yashwanth.
+4. Check the production host's [image store](docs/HW3-M2-RELEASE-ENGINEERING.md#the-hosts-image-store) before the first release by digest. Owner: Yashwanth.
+5. Rollback, recovery, load and failure exercises on the disposable VM, which is destroyed by Dec 8. Owner: Yashwanth.
+6. Rehearse the database recovery runbook on that VM by someone who did not write it (asked: Yashwanth), recording the recovery time and data loss. Shini writes up the evidence.
+7. Make the deployed agent accept the product's sign-in session (needs the session cookie name from Dayana), and run the live checks on the disposable VM. Owner: Annie.
+8. The Slack client (extra credit), and a cold run of the CLI by a teammate who did not write it (Shini), recording where they get stuck. Owner: Laya.
+9. Write the product brief and security self-review and make the launch decision. Owner: the whole team; Annie's draft is section 5 of [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
+
+## A9. Review log
+
+| Date | Reviewer | Comment | Response |
+| --- | --- | --- | --- |
+| Nov 30 | Shini, applying the HW2 design feedback | The reasoning was in wide table cells, the header had TODOs, decisions had no condition for revisiting them, and the review was not recorded | Part A rewritten as prose with short lists; header filled in; each decision in A4 has a "Revisit" condition; this log added |
+| Dec 1 | Annie | Draft sections on the agent, operations and the change record | Merged into A2, A3, A5 and A7 as prose; every claim checked against the code |
+| Dec 1 | Laya | A2 and A8 still said the CLI was not built; add the CLI's function names to the trace and its tests to the evidence | Done. The CI job for `clients/cli` already exists (#74), so it is not listed as open |
 
 ---
 
