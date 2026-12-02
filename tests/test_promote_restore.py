@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -105,7 +106,7 @@ class Host:
         docker.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}")
         docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
         self.state_file = tmp_path / "docker.json"
-        self.state = {
+        self.state: dict[str, Any] = {
             "calls": [],
             "fail": {},
             "volumes": [LIVE, RESTORED],
@@ -144,7 +145,7 @@ class Host:
         return result
 
     @property
-    def db(self) -> dict:
+    def db(self) -> dict[str, Any]:
         return self.state["containers"].get(DB, {})
 
     def env_file(self) -> str:
