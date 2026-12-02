@@ -64,8 +64,22 @@ used and an invalid header does not fall back to the cookie.
 
 `POST /v1/auth/cli/logout` revokes the presented bearer credential. It does not
 revoke the browser session; browser logout does not revoke CLI credentials.
-The CLI must discard its stored credential after a successful logout. The API
-does not yet offer a sign-out-everywhere option.
+The CLI must discard its stored credential after a successful logout.
+
+If a device is lost, sign in from a trusted browser and visit `/v1/auth/cli`.
+Choose **Sign out other devices** and confirm. This revokes all CLI credentials
+and all other browser sessions for the current user, while keeping the current
+browser signed in. Provider connections and other users' credentials are not
+affected. The button calls `POST /v1/auth/cli/revoke-other-devices` with the
+browser session cookie and CSRF token; a CLI bearer credential alone cannot
+perform this action. Each affected device must sign in or obtain a new CLI
+credential. Database-backed authentication is required.
+
+Revocation blocks subsequent credential checks at the API, but cannot undo
+operations already authorized or cancel in-flight requests. It does not revoke
+the user's Slack account or prevent a new Slack sign-in; recover a compromised
+Slack account through Slack. Agent-side replay rejection and deployed gateway
+behavior must also be verified in the integrated two-user test.
 
 `GET /v1/projects` accepts the session cookie or CLI bearer and returns
 `{"projects": ["ATLAS", ...]}`: valid project-key folder names under

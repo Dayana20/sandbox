@@ -1,6 +1,8 @@
 import json
 import os
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from types import SimpleNamespace
@@ -164,6 +166,108 @@ def test_cli_credential_is_independent_hashed_and_revocable(production_settings)
         assert client.post("/v1/auth/cli/logout", headers=bearer).status_code == 204
         assert client.get("/v1/whoami", headers=bearer).status_code == 401
         assert client.post("/v1/auth/cli/logout", headers=bearer).status_code == 401
+
+
+def test_revoke_other_devices_requires_browser_csrf_and_preserves_other_users(production_settings):
+    from app.db.models import AuditEvent
+
+    app = create_app()
+    store = app.state.local_slack_store
+    cookie, alice = store.create_session("T123", "alice")
+    old_cookie, _ = store.create_session("T123", "alice")
+    bob_cookie, bob = store.create_session("T123", "bob")
+    alice_cli, _ = store.create_cli_credential(old_cookie, alice.user_id)
+    bob_cli, _ = store.create_cli_credential(bob_cookie, bob.user_id)
+    connection = ProviderConnection(
+        user_id=alice.user_id, provider="storage", account_id="account", account_name="Account",
+        scopes=("read",), refresh_token_encrypted="encrypted", status="connected",
+    )
+    app.state.user_connection_store.save_connection(connection)
+    route = "/v1/auth/cli/revoke-other-devices"
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.post(route).status_code == 401
+        assert client.post(route, headers={"Authorization": f"Bearer {alice_cli}"}).status_code == 401
+        client.cookies.set(SESSION_COOKIE, cookie)
+        assert client.post(route).status_code == 403
+        assert client.post(route, headers={
+            "Authorization": "Bearer invalid", "X-CSRF-Token": alice.csrf_token,
+        }).status_code == 401
+        assert store.get_session(old_cookie) is not None
+        response = client.post(route, headers={"X-CSRF-Token": alice.csrf_token})
+        assert response.status_code == 204
+        assert response.headers["cache-control"] == "no-store"
+        assert client.get("/v1/me").status_code == 200
+        assert app.state.user_connection_store.get_connection(alice.user_id, "storage") == connection
+        new_cli, _ = store.create_cli_credential(cookie, alice.user_id)
+        assert client.get("/v1/whoami", headers={
+            "Authorization": f"Bearer {new_cli}",
+        }).status_code == 200
+        assert client.get("/v1/whoami", headers={
+            "Authorization": f"Bearer {alice_cli}",
+        }).status_code == 401
+        client.cookies.set(SESSION_COOKIE, old_cookie)
+        assert client.get("/v1/me").status_code == 401
+        client.cookies.set(SESSION_COOKIE, bob_cookie)
+        assert client.get("/v1/me").status_code == 200
+        assert client.get("/v1/whoami", headers={
+            "Authorization": f"Bearer {bob_cli}",
+        }).status_code == 200
+    with production_settings() as db:
+        event = db.query(AuditEvent).filter_by(
+            user_id=alice.user_id, action="auth.revoke_other_credentials"
+        ).one()
+        assert event.outcome == "completed"
+        assert alice_cli not in event.target and cookie not in event.target
+    with TestClient(create_app(), base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, old_cookie)
+        assert client.get("/v1/me").status_code == 401
+        client.cookies.set(SESSION_COOKIE, cookie)
+        assert client.get("/v1/me").status_code == 200
+
+
+def test_revoke_other_devices_rechecks_session_after_logout(production_settings):
+    store = create_app().state.local_slack_store
+    cookie, alice = store.create_session("T123", "alice")
+    other_cookie, _ = store.create_session("T123", "alice")
+    store.revoke_session(cookie)
+    with pytest.raises(Unauthenticated):
+        store.revoke_other_credentials(cookie, alice.user_id, None)
+    assert store.get_session(other_cookie) is not None
+
+
+def test_revocation_serializes_against_cli_issue_from_lost_session(production_settings, monkeypatch):
+    store = create_app().state.local_slack_store
+    cookie, alice = store.create_session("T123", "alice")
+    old_cookie, _ = store.create_session("T123", "alice")
+    locked, release, issue_started = threading.Event(), threading.Event(), threading.Event()
+    original = store._lock_active_user
+
+    def lock_user(db, user_id):
+        original(db, user_id)
+        if threading.current_thread().name.startswith("revocation"):
+            locked.set()
+            assert release.wait(5)
+
+    def issue():
+        issue_started.set()
+        return store.create_cli_credential(old_cookie, alice.user_id)
+
+    monkeypatch.setattr(store, "_lock_active_user", lock_user)
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="revocation") as revokers:
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="issuer") as issuers:
+            revocation = revokers.submit(store.revoke_other_credentials, cookie, alice.user_id, None)
+            assert locked.wait(5)
+            issuance = issuers.submit(issue)
+            assert issue_started.wait(5)
+            try:
+                assert not issuance.done()
+            finally:
+                release.set()
+            revocation.result(timeout=5)
+            with pytest.raises(Unauthenticated):
+                issuance.result(timeout=5)
+    assert store.get_session(cookie) is not None
+    assert store.get_session(old_cookie) is None
 
 
 def test_cli_logout_does_not_revoke_browser_session(production_settings):

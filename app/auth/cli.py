@@ -25,6 +25,11 @@ def cli_page(request: Request) -> HTMLResponse:
 It expires after seven days. Treat it like a password.</p>
 <button id="generate">Generate credential</button>
 <p id="status" role="status"></p><pre id="token"></pre>
+<h2>Lost device</h2>
+<p>Sign out all other browsers and revoke all CLI credentials. This browser stays signed in.
+Provider connections are not disconnected.</p>
+<button id="revoke">Sign out other devices</button>
+<p id="revoke-status" role="status"></p>
 </main><script nonce="NONCE">
 document.getElementById("generate").addEventListener("click", async () => {
   const button = document.getElementById("generate");
@@ -45,6 +50,28 @@ document.getElementById("generate").addEventListener("click", async () => {
     status.textContent = "Copy this credential now. It cannot be shown again.";
   } catch (error) {
     status.textContent = error.message;
+    button.disabled = false;
+  }
+});
+document.getElementById("revoke").addEventListener("click", async () => {
+  if (!confirm("Sign out all other browsers and revoke all CLI credentials?")) return;
+  const button = document.getElementById("revoke");
+  const status = document.getElementById("revoke-status");
+  button.disabled = true;
+  try {
+    const me = await fetch("/v1/me", {cache: "no-store"});
+    if (!me.ok) throw new Error("Please sign in again.");
+    const response = await fetch("/v1/auth/cli/revoke-other-devices", {
+      method: "POST", cache: "no-store",
+      headers: {"X-CSRF-Token": (await me.json()).csrf_token}
+    });
+    if (!response.ok) throw new Error("Could not sign out other devices.");
+    document.getElementById("token").textContent = "";
+    document.getElementById("status").textContent = "";
+    status.textContent = "Other browser sessions and all CLI credentials were revoked.";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
     button.disabled = false;
   }
 });
@@ -73,6 +100,21 @@ def issue_cli_credential(request: Request, response: Response) -> dict[str, str]
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     return {"token": token, "expires_at": expires.isoformat()}
+
+
+@router.post("/auth/cli/revoke-other-devices", status_code=204)
+def revoke_other_devices(request: Request) -> Response:
+    if "authorization" in request.headers:
+        raise Unauthenticated()
+    session = current_session(request)
+    require_csrf(request, session.csrf_token)
+    session_token = request.cookies.get(SESSION_COOKIE)
+    if not session_token:
+        raise Unauthenticated()
+    request.app.state.cli_credential_store.revoke_other_credentials(
+        session_token, session.user_id, getattr(request.state, "request_id", None)
+    )
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/auth/cli/logout", status_code=204)
