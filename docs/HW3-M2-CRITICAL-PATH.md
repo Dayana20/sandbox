@@ -187,8 +187,8 @@ Deployment success does not complete Milestone 2. Before submission:
    clearing confirmed by a non-author (`OBS-04`), record model latency/cost when authorized (`OBS-08`), and keep the lab stop-
    switch result (`OBS-05`). Exact commands and evidence destinations are in
    [section 14](HW3-M2-FINAL-EXECUTION-RUNBOOK.md#14-observability-and-launch-evidence-annies-handoff).
-3. Run the first production backup, copy it off-host and record its checksum. Complete the prompt/tool evaluation, launch
-   recommendation, product brief and staff onboarding items in the
+3. Run the first production backup, copy it off-host and record its checksum. Confirm the merged prompt/tool evaluation and
+   product brief, then complete the launch recommendation and staff onboarding items in the
    [final checklist](HW3-M2-FINAL-RELEASE-CHECKLIST.md).
 4. Create the GitHub Release only after the production evidence is complete, then lift the freeze. Evidence PRs merge after
    the release; the optional Slack bot remains out of this release.

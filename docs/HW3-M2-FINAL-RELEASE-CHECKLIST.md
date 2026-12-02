@@ -1,6 +1,6 @@
 # HW3 Milestone 2: final release and submission checklist
 
-**Revision 2, 2026-12-02**, at `3708446`. Companion to the
+**Revision 3, 2026-12-02**, audited at `57b9fc1`. Companion to the
 [critical-path command sheet](HW3-M2-CRITICAL-PATH.md), [execution runbook](HW3-M2-FINAL-EXECUTION-RUNBOOK.md) and the
 [validation matrix](HW3-M2-FINAL-VALIDATION-MATRIX.md).
 
@@ -31,8 +31,8 @@ not blocked. **Blocked** = waits for the named item. A script, a test or a proce
 | 12 | Launch criteria, capacity estimate, dependency failures, rollout (10.1, 10.2, 10.4, 10.5) | **Partial** | LAUNCH-READINESS | Real-model rows; the rollout executed | Yashwanth (Annie reviews) | 13.7 |
 | 13 | **Launch decision** (10.7) | **Pending** | Draft; line blank | Signed line | Team | 11.3, 14.4 |
 | 14 | SLIs, SLOs, error budget with values; VM section of SLO-RESULTS | **Pending** | Definitions; Dec 1 VM baseline | VM measurements after the release; status snapshots; launch recommendation | Yashwanth | 14.1, 14.3, 14.4 |
-| 15 | Agent behaviour and evaluation (7.3, 8.3, 8.4) | **Partial** | Evaluated for the earlier prompt | **Re-run for prompt and tools `2026-12-02.1`** | Yashwanth (key holder; Annie reviews) | 14.10 |
-| 16 | Product brief | **Done locally; team review pending** | Project board linked; undocumented case/interview evidence and absence of outside conversations stated honestly; external demand remains an assumption | Replace evidence-limit statements only if attributable team evidence is available | Laya | 14.5 |
+| 15 | Agent behaviour and evaluation (7.3, 8.3, 8.4) | **Done** | Dec. 2 re-run for prompt/tools `2026-12-02.1`: 35/35 main cases; targeted Trello-list evaluation 5/5 | Preserve the committed result files and include the measured latency/cost in the submission | Claude; Annie reviews | 14.10 |
+| 16 | Product brief | **Done** | Project board, team/partner conversations, scope and evidence limits recorded in the merged brief | Include the merged brief in the submission | Laya | 14.5 |
 | 17 | Infrastructure as code, guarded teardown | **Partial** | Terraform docs; `destroy-plan` run | Teardown after the release (`TEARDOWN VERIFIED`) | Yashwanth | [teardown](HW3-M2-DISPOSABLE-RUNBOOK.md#teardown) |
 | 18 | Cost evidence | **Pending** | Expected free tier | Cost Analysis after teardown | Yashwanth | readiness operator action 1 |
 
@@ -54,7 +54,8 @@ The core release does not depend on any of these.
 - [ ] Exercise closing checks: performer sessions ended, deployed-host verification, production `/health` (5.5, gate G1)
 - [ ] Staged lab credentials restored **after** the previous line (8.3)
 - [ ] No overlap with `10.254.254.0/29` on either VM; lab gateway address read (8.4)
-- [ ] #109 merged; #112 merged or held until after the release; **freeze announced** with `RELEASE_SHA` (9.1)
+- [x] #109 and #112 merged
+- [ ] **Freeze announced** with `RELEASE_SHA` (9.1)
 - [ ] Publication green; manifest checked; package read access confirmed (9.3)
 - [ ] Lab: `rec-s1-deploy-b` rebaselined under the new Compose file and files; migrated to `0010`; published digest deployed and finalized; image ID equals the manifest; trust proof `401 403 403 401` (10, gate G2)
 - [ ] Lab gate rows passed (11, gates G3 to G5); go/no-go signed (G10)
@@ -98,7 +99,7 @@ The core release does not depend on any of these.
 | VM measurements, status view, alert drill | 14.1 to 14.3 | SLO-RESULTS subsection; `docs/evidence/observability/`; drill record |
 | Evaluation re-run | 14.10 | `docs/evals/results/`; evals README note replaced |
 | Launch recommendation and decision | 14.4 | SLO-RESULTS, LAUNCH-READINESS |
-| Product brief and staff onboarding review | 14.5, B-14 | Local drafts complete: PRODUCT-BRIEF and STAFF-ONBOARDING; Laya and Dayana confirm before submission |
+| Staff onboarding review | 14.5, B-14 | Product brief merged; STAFF-ONBOARDING is locally complete and needs Dayana's contact/availability confirmation |
 
 No address, key, passphrase, password, token, cookie, plan hash, cloud identifier or raw log in the repository (the raw probe file
 `probe-shini.txt` stays with the operator).

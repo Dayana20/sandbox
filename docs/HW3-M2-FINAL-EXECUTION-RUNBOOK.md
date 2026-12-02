@@ -1,7 +1,7 @@
 # HW3 Milestone 2: final integration, validation and production release runbook
 
-**Revision 2, 2026-12-02**, audited at `origin/hw3-milestone2` **`3708446`** (PR #111 agent gateway and PR #113 independent
-recovery evidence merged; CI green on that commit). Revision 1 (`721326a`) is in this file's history.
+**Revision 3, 2026-12-02**, audited at `origin/hw3-milestone2` **`57b9fc1`** (PR #112 CLI cold-run fixes,
+PR #116 evaluation results and PR #117 product brief merged). Revision 1 (`721326a`) is in this file's history.
 
 **This document executes nothing.** Neither VM was accessed while writing it, no credential was read, no cloud resource was
 changed, no workflow was dispatched. Every command is **written, not run**, unless a result is quoted with its source.
@@ -75,7 +75,7 @@ export PUBLISH_RUN_ID=<publish-image.yml run id from 9.2>
 
 | Owner | Responsibilities in this runbook |
 | --- | --- |
-| **Yashwanth** | Cloud and deployment: both VMs, security lists, gateway, release tooling, publication dispatch, backups off-host, alert checker, status view, VM measurements, model key and the evaluation re-run (Annie's area, delegated while she is unavailable) |
+| **Yashwanth** | Cloud and deployment: both VMs, security lists, gateway, release tooling, publication dispatch, backups off-host, alert checker, status view, VM measurements and model-key custody |
 | **Dayana** | Provider integration validation: Slack, Dropbox, Trello, Google apps and callbacks; the shared-key check (B-4); signed-in agent runs, the Trello-list workflow, approval and two-user isolation on the lab and production; repository owner (package visibility) |
 | **Shini** | Database: production initialization review, grants, backup schedule, support for the non-author restore |
 | **Laya** | Product brief and staff-onboarding review, CLI and interface checks, the CLI feedback-time row; Slack bot (optional) |
@@ -103,7 +103,7 @@ export PUBLISH_RUN_ID=<publish-image.yml run id from 9.2>
 | PR | State | Effect on this plan |
 | --- | --- | --- |
 | #109 (this) | Open | Merge before the freeze |
-| #112 CLI cold-run fixes and Level 2 evidence (`clients/cli`, docs) | Open | **Merge before the freeze or after the GitHub Release**, never between: any merge invalidates a publication (9.4) |
+| #112 CLI cold-run fixes and Level 2 evidence (`clients/cli`, docs) | Merged at `28dc052` | Included in the release candidate; no further action |
 | #105 Slack bot | Open, changes requested; its migration is now **`0011` revising `0010` with its own `GRANT DELETE`** (head `d48d1e7`) | Optional; outside the core release |
 | #107, #54, #19, #14, #13 | Milestone submissions | Never merged ([AGENTS.md](../AGENTS.md)) |
 
@@ -163,7 +163,7 @@ domains; OCI boot-volume backup; gateway render.
 ### 3.4 Mandatory before submission, not deployment gates
 
 Non-author database restore with RPO/RTO (5.6); live alert drill by a non-author (14.2); status view and VM measurements (14.1,
-14.3); evaluation re-run for prompt and tools `2026-12-02.1` (14.10); product brief and onboarding review (14.5); launch recommendation
+14.3); confirm the merged prompt/tool evaluation (14.10) and product brief; onboarding review (14.5); launch recommendation
 (14.4).
 
 ### 3.5 Optional extra credit
@@ -370,7 +370,7 @@ baseline is a target only during the first deployment.
 ```text
 NOW: 8.1 lab access ─► 5.5 closing checks ─► 8.3 restore lab credentials ─► 8.4 subnet/gateway checks
      8.5 production read-only checks · 8.6 backup key · 8.7 callbacks (Dayana) · 8.8 boot-volume backup   (in parallel)
-     Review and merge #109; decide on #112 (merge now or after the release)
+     Confirm #109 and #112 remain in the frozen integration tip
                       │
                       ▼
 9  FREEZE + publish (approval) ─► 10 lab: register digest, rebaseline once, migrate, deploy, finalize, trust proof
@@ -518,7 +518,7 @@ before 12.6.
 | | |
 | --- | --- |
 | **Owner** | Yashwanth dispatches; another teammate approves `ghcr-publishing`; Dayana confirms package access |
-| **Preconditions** | 8.1 to 8.4 done; #109 merged; #112 merged or deliberately left until after the release; freeze announced |
+| **Preconditions** | 8.1 to 8.4 done; #109 and #112 merged; freeze announced |
 | **Evidence** | `RELEASE_SHA`, CI run, `PUBLISH_RUN_ID` and attempt, approver, manifest file, 9.3 output |
 | **Failure** | Red `validate`/`build_and_test`: nothing pushed; fix through a PR (freeze lifted), start again. Red `publish` after push: do not deploy that image; dispatch again from the same tip |
 
@@ -1069,12 +1069,12 @@ ssh -N -L 18000:127.0.0.1:8000 -L 18001:127.0.0.1:8001 <lab or prod>
 | 14.2 | Live alert delivery and recovery | Yashwanth runs; a non-author (Laya or Dayana) confirms receipt | Tunnel to the **lab** (a deployed host; stopping production's agent is not needed); webhook from the team's secrets | `[Git Bash]` `read -s ALERT_SLACK_WEBHOOK_URL && export ALERT_SLACK_WEBHOOK_URL`; `python -m scripts.observability.alerts --api http://127.0.0.1:18000 --agent http://127.0.0.1:18001 --interval 10 --evidence docs/evidence/observability/alerts-lab-<date>.jsonl`; `[lab SSH]` `sudo docker stop document-storage-agent`, wait for the message, then `sudo docker start document-storage-agent` | `agent_unavailable` posted after about 30 s; a teammate confirms; "cleared" within one interval after the start | The drill table in [runbooks/observability.md](runbooks/observability.md#alert-drill) (new dated record), screenshot cropped, `alerts.jsonl` | No message: check the webhook and the checker's output; a container not back: `sudo docker start`, then `/health` |
 | 14.3 | Status view | Yashwanth | Tunnel | `[Git Bash]` `python -m scripts.observability.status --api http://127.0.0.1:18000 --agent http://127.0.0.1:18001 --window 60 --markdown docs/evidence/observability/status-prod-<date>.md` | Both services healthy with release `RELEASE_SHA`; nothing `UNKNOWN`; model cost shown once prices are set | The Markdown file | `UNKNOWN`: the tunnel or `/metrics`; fallback in [runbooks/observability.md](runbooks/observability.md#if-the-operations-view-or-alerts-are-down) |
 | 14.4 | Final launch recommendation | Yashwanth drafts; the team signs | 11.3, 13.7, 14.1 to 14.3 | Edit "Launch recommendation" in SLO-RESULTS and the decision line in LAUNCH-READINESS section 5 | One of ready / ready with restrictions / not ready, with the restrictions, the missed 5 s first-feedback target stated, names and date | The two edits in one PR after section 16 | Disagreement: "not ready" until resolved |
-| 14.5 | Review [PRODUCT-BRIEF.md](PRODUCT-BRIEF.md) and [staff onboarding](STAFF-ONBOARDING.md) | Laya, Dayana | Local drafts completed; team input if available | `grep -n "TO FILL" docs/PRODUCT-BRIEF.md` prints nothing; confirm contacts, limits and project-board link | Real statements only; missing interview evidence stated, never invented | PR | Replace an evidence-limit statement only with attributable team evidence |
+| 14.5 | Confirm merged [PRODUCT-BRIEF.md](PRODUCT-BRIEF.md) and review [staff onboarding](STAFF-ONBOARDING.md) | Dayana | Product brief merged; onboarding draft completed | `grep -n "TO FILL" docs/PRODUCT-BRIEF.md` prints nothing; confirm onboarding contacts, limits and project-board link | Real statements only; no invented evidence | PR | Correct only attributable facts; otherwise record the review decision |
 | 14.6 | Signed-in agent run through the trusted HTTPS gateway | Dayana; Yashwanth on call | 10.8 (lab) / 13.4 (prod); `U1` signed in | `[Git Bash]` `DOCUMENTAGENT_API_URL=https://<origin> DOCUMENTAGENT_AGENT_URL=https://<origin>/agent documentagent ask "Which projects do I have?"`; browser: console `fetch('/v1/me').then(r=>r.json()).then(m=>fetch('/agent/v1/agent/runs',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':m.csrf_token},body:JSON.stringify({message:'Which projects do I have?'})})).then(r=>r.status)` | Answer lists `U1`'s own folders; the browser call `201`; status `completed` | Matrix `AGT-01` row | `502 execution_api_error (forbidden)`: the four-request proof (10.8/13.4); `401`: credential forwarding |
 | 14.7 | Real production-mode workflow with the user's Trello list | Dayana | 14.6; Dropbox and Trello connected for `U1`; at least two open lists on the test board | `documentagent ask "Prepare my project review for <TESTKEY> on <date>"`; answer the list question | The agent asks which list; the proposal is `awaiting_approval`; the workflow's stored input equals the chosen list (the API's response does not return inputs; Shini or the operator reads it: `[lab SSH]` `sudo docker exec -i document-storage-db sh -c 'psql -XAtq -U docstore_owner -d "$DOCSTORE_DB"' <<< "select inputs::json->>'trello_list_id' from workflows where id='<wf id>';"`) | Matrix `ISO-07` (part 1) | `400 Select a valid Trello list ID.` or `unknown_trello_list`: record the run id; Annie reviews |
 | 14.8 | Explicit approval, then the document in the correct user's Dropbox | Dayana | 14.7 | Approve in the CLI; open `U1`'s Dropbox at `/projects/<TESTKEY>/reviews/`; open `U2`'s; operator: `curl -s -o /dev/null -w '%{http_code}' -u <gateway login> "https://<origin>/files?path=/projects/<TESTKEY>/reviews"` (the shared account) | One review document in `U1`'s Dropbox containing the chosen list's issues; none in `U2`'s; the shared account has no such file (`404`) | Matrix `ISO-07` (part 2); folder screenshots (names only) | A file in the wrong account: **security stop**, roll back (section 15) |
 | 14.9 | Two-user isolation | Dayana | `U1` and `U2` fully connected to different accounts | Matrix `ISO-01` to `ISO-05` | `404` on every cross-user read or action | Matrix rows | **Security stop** |
-| 14.10 | Re-evaluate prompt and tools `2026-12-02.1` | Yashwanth (holds the key; Annie reviews later) | Laptop with the evaluation stack of [evals "How to run"](evals/README.md) (real Dropbox in the laptop's `.env`, dev sign-in, local SQLite) | `[Git Bash]` the two terminals of "How to run"; `python -m services.agent.evals.run_evals --attempts 5 --label trello-list` | Every case passes at the previous round's rate (35/35 in the final round) or the difference is explained; prompt and tool versions recorded in the result file | `docs/evals/results/` files; replace the "Not yet re-evaluated" note in `docs/evals/README.md` | A regression: record it, keep the old results labelled as the earlier versions; Annie decides |
+| 14.10 | Confirm prompt/tools `2026-12-02.1` evaluation evidence | Claude; Annie reviews later | Merged evaluation artifacts at `57b9fc1` | `[Git Bash] git show --stat fc718e1 -- docs/evals/ services/agent/evals/` | Main re-run is 35/35 and targeted Trello-list evaluation is 5/5; prompt/tool versions, latency and cost are recorded | Committed files under `docs/evals/results/` and the results table in `docs/evals/README.md` | Missing or inconsistent evidence: stop submission and reconcile the committed artifacts; do not re-run without the key holder's approval |
 
 ## 15. Rollback: three different things
 
@@ -1106,4 +1106,4 @@ gh release upload hw3-m2-<version> "release-$PUBLISH_RUN_ID/release-manifest.jso
 ```
 
 Notes (sanitized): commit, image reference by digest, image ID, publication and deployment run ids, migration head `0010`, matrix
-summary, known limitations (checklist section 4), rollback identity. Then lift the freeze; merge the evidence PRs and #112 if held.
+summary, known limitations (checklist section 4), rollback identity. Then lift the freeze and merge the evidence PRs.
