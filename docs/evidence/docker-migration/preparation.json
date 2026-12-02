@@ -1,0 +1,148 @@
+{
+ "date_utc": "2026-12-02",
+ "window": "02:20 to 02:50 UTC",
+ "purpose": "Pre-maintenance preparation for the Docker image-store migration. The migration itself was NOT run and is not authorized. No address, key, passphrase or raw log is recorded.",
+ "drift_against_plan": {
+  "result": "none",
+  "identical_facts": 34,
+  "only_differences": [
+   "disk use (+158 MB, the archive)",
+   "load and memory in the ordinary way"
+  ],
+  "container": {
+   "id_prefix": "3d4a09a807ac",
+   "started": "2026-11-29T03:28:38Z",
+   "restarts": 0,
+   "image": "sha256:8a6aa002949eb2f51166af1089f092399469461a54e0357e7835093d8e9c2972"
+  }
+ },
+ "tools_on_host": {
+  "directory": "~/docker-migration (mode 700, outside the Git checkout)",
+  "docker_store_check_sh_sha256_prefix": "25c6848b6c8c03e6",
+  "docker_store_identity_py_sha256_prefix": "e257c57f50ddd91f",
+  "match_committed_files": true,
+  "python": "3.12.3"
+ },
+ "image_archive": {
+  "exported_while_running": true,
+  "priority": "nice 19, ionice idle",
+  "duration_seconds": 35,
+  "bytes": 164678656,
+  "sha256": "1a1b0c6109b590e433df62d505e580922ada0035e1d1bb2466ecad69b6c2745d",
+  "blobs": 17,
+  "bad_blobs": 0,
+  "config_digest": "sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77",
+  "config_digest_equals_required": true,
+  "tags": [
+   "sandbox-api:latest"
+  ],
+  "top_level_index": "sha256:8a6aa002949eb2f51166af1089f092399469461a54e0357e7835093d8e9c2972",
+  "location_on_host": "/var/backups/docker-store-migration-20261202T0223Z (root-only, mode 600)",
+  "application_during_export": {
+   "health_samples": 31,
+   "all_http_200": true,
+   "slowest_seconds": 0.099,
+   "host_peak_steal_percent": 72,
+   "host_lowest_idle_percent": 2,
+   "host_max_io_wait_percent": 25
+  }
+ },
+ "encrypted_copy_on_laptop": {
+  "method": "streamed over SSH into gpg AES-256, no plaintext file written",
+  "encrypted_bytes": 163732155,
+  "plaintext_checksum_while_streaming_equals_host": true,
+  "independent_verification": {
+   "decrypted_stream_sha256_equals_expected": true,
+   "blobs_verified": 17,
+   "bad_blobs": 0,
+   "config_digest_equals_required": true,
+   "wrong_passphrase_exit_code": 2
+  },
+  "location": "outside Git and outside synced folders",
+  "passphrase": "random, 48 characters, in a file readable only by the operator's Windows account; never printed (operator action: move to a password manager)"
+ },
+ "host_configuration_backup": {
+  "method": "tar streamed over SSH into gpg AES-256, nothing written on the host",
+  "encrypted_bytes": 38099,
+  "members": 128,
+  "plaintext_stream_sha256": "76854b0a4f95ee7e3a703e77de8f14b7d210716f2888f00957d865ed790ff8c6",
+  "decrypts_to_streamed_checksum": true,
+  "covers": [
+   "sandbox .env",
+   "sandbox secrets directory",
+   "sandbox compose.yaml",
+   "/etc/nginx (both gateway files, login file)",
+   "/etc/letsencrypt (both certificates, keys, renewal settings, deploy hook)",
+   "renewal cron file",
+   "/etc/docker (empty)",
+   "/etc/containerd",
+   "SSH daemon settings",
+   "authorized keys",
+   "runtime record"
+  ],
+  "excluded_on_purpose": [
+   "SSH host private keys"
+  ],
+  "runtime_state_capture": {
+   "encrypted_bytes": 7482,
+   "lines": 603,
+   "secret_looking_lines": 0
+  }
+ },
+ "original_containerd_store": {
+  "containerd_kib_before": 2483288,
+  "containerd_kib_after": 2483288,
+  "images": 1,
+  "containers": 1,
+  "pruned": false,
+  "docker_diff_unchanged": true
+ },
+ "external_health": {
+  "before": "20 of 20 passed (both names)",
+  "after": "20 of 20 passed (both names)",
+  "script": "scripts/production_external_checks.sh"
+ },
+ "certificates": {
+  "address": {
+   "not_before": "2026-12-02T00:25:23Z",
+   "not_after": "2026-12-08T16:25:22Z",
+   "renewed_by_schedule": true
+  },
+  "domain": {
+   "not_before": "2026-12-01T18:41:43Z",
+   "not_after": "2027-03-01T18:41:42Z"
+  },
+  "cron_lines": 2,
+  "tls_config_changed": false
+ },
+ "commands_checked_on_host": {
+  "dockerd_validate_forward_config": "configuration OK",
+  "dockerd_validate_rollback_config": "configuration OK",
+  "dockerd_validate_broken_file": "refused",
+  "compose_up_dry_run": "Running (no change planned)",
+  "compose_config_quiet": "ok",
+  "daemon_json_after": "absent",
+  "verify_tool_on_current_containerd_host": {
+   "failed": [
+    "classic store active",
+    "image ID equals configuration digest",
+    "container runs that image"
+   ],
+   "passed": [
+    "platform linux/amd64",
+    "exactly one container",
+    "runtime configuration unchanged",
+    "health ok"
+   ],
+   "expected": true
+  }
+ },
+ "oci_boot_volume_backup": {
+  "created": false,
+  "reason": "billable-class resource; needs the owner's authorization and the OCI key passphrase",
+  "allowance": "five volume backups in total (Always Free)",
+  "existing_at_last_inventory": 1,
+  "expected_cost_within_allowance": "none",
+  "worst_case_if_outside_allowance": "about 0.2 USD a month for 8 GB, at most about 1.3 USD for 50 GB (unconfirmed price)"
+ }
+}

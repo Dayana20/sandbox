@@ -3,7 +3,8 @@
 2026-12-02 (UTC). Prepared by Yashwanth with an AI assistant. **Nothing in this document has been executed on production.**
 Production was only read (a read-only inventory over SSH: no file, setting, container or service was changed), and the
 migration was rehearsed in an isolated engine on a laptop. Executing the procedure needs the owner's explicit written
-approval ([section 11](#11-operator-authorization)).
+approval ([section 11](#11-operator-authorization)). The pre-maintenance preparation (archive, encrypted backups, checks against the live host)
+is done and recorded in [the maintenance checklist](HW3-M2-DOCKER-MIGRATION-CHECKLIST.md).
 
 ## 1. Summary and recommendation
 
@@ -233,7 +234,11 @@ go to [section 8](#8-rollback) if the application is down.
    sudo docker stop -t 30 document-storage-api
    sudo docker inspect document-storage-api --format '{{.State.Status}} {{.State.ExitCode}}'     # exited 0
    ```
-   The service is now down; Nginx answers 502. Note the time.
+   ```sh
+   sudo docker ps -q | wc -l                         # 0: no container is running
+   sudo ss -ltnH 'sport = :8000' | wc -l             # 0: nothing listens on 8000
+   ```
+   The service is now down; Nginx answers 502. Note the time. **Do not continue unless both numbers are 0.**
 3. **Write the one setting, validate it, never overwrite an existing file:**
    ```sh
    sudo test ! -e /etc/docker/daemon.json || { echo "STOP: daemon.json exists now; review it and merge by hand"; false; }
@@ -245,6 +250,7 @@ go to [section 8](#8-rollback) if the application is down.
    sudo systemctl restart docker && until sudo docker info > /dev/null 2>&1; do sleep 1; done
    sudo docker info -f '{{.Driver}} {{.DriverStatus}}'        # overlay2 [[Backing Filesystem extfs] ...]: no io.containerd.snapshotter
    sudo docker ps -a -q | wc -l; sudo docker image ls -q | wc -l       # 0 and 0: the old store is invisible, not deleted
+   sudo ss -ltnH 'sport = :8000' | wc -l                               # still 0
    ```
 5. **Load the verified archive and check its identity:**
    ```sh
@@ -252,8 +258,10 @@ go to [section 8](#8-rollback) if the application is down.
    sudo docker image inspect sandbox-api:latest --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}}'
    # sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77 linux/amd64 appuser
    ```
-6. **Recreate without building or pulling** (from the existing Compose project; the network `sandbox_default` is kept):
+6. **Recreate without building or pulling** (from the existing Compose project; the network `sandbox_default` is kept). The
+   guard comes first: it refuses to start anything while any container exists or anything listens on 8000:
    ```sh
+   [ "$(sudo docker ps -aq | wc -l)" = 0 ] && [ "$(sudo ss -ltnH 'sport = :8000' | wc -l)" = 0 ] || { echo "STOP: not clean"; false; }
    cd ~/sandbox && sudo docker compose up -d --no-build --pull never
    until [ "$(curl -s -m 3 http://127.0.0.1:8000/health)" = '{"status":"ok"}' ]; do sleep 1; done
    ```
@@ -296,7 +304,8 @@ the input files' hashes changed; or the window's agreed limit (propose **15 minu
 operating decides; nobody needs permission to roll back.
 
 1. **Stop the new container by hand**, if it exists, so it cannot restart on its own and no two instances can ever run:
-   `sudo docker stop -t 30 document-storage-api` (if Docker is not answering, skip to step 2).
+   `sudo docker stop -t 30 document-storage-api` (if Docker is not answering, skip to step 2). Then
+   `sudo docker ps -q | wc -l` must be 0 and `sudo ss -ltnH 'sport = :8000' | wc -l` must be 0.
 2. **Write the rollback setting. Do not just delete the file** (the engine would stay on overlay2):
    ```sh
    printf '{\n  "features": {\n    "containerd-snapshotter": true\n  }\n}\n' | sudo tee /etc/docker/daemon.json > /dev/null
@@ -304,9 +313,11 @@ operating decides; nobody needs permission to roll back.
    sudo systemctl restart docker && until sudo docker info > /dev/null 2>&1; do sleep 1; done
    sudo docker info -f '{{.Driver}} {{.DriverStatus}}'      # overlayfs [[driver-type io.containerd.snapshotter.v1]]
    ```
-3. **Check the original is back**, then start **the original container** (not a rebuild, not a pull):
+3. **Check the original is back**, then start **the original container** (not a rebuild, not a pull), only if nothing is
+   running and nothing listens on 8000:
    ```sh
    sudo docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'   # document-storage-api Exited (0) ... sha256:8a6aa002949eb2f5...
+   [ "$(sudo docker ps -q | wc -l)" = 0 ] && [ "$(sudo ss -ltnH 'sport = :8000' | wc -l)" = 0 ] || { echo "STOP: something is running"; false; }
    sudo docker start document-storage-api
    until [ "$(curl -s -m 3 http://127.0.0.1:8000/health)" = '{"status":"ok"}' ]; do sleep 1; done
    ```
@@ -320,11 +331,15 @@ operating decides; nobody needs permission to roll back.
 6. **Afterwards** leave `daemon.json` with the explicit `true` (a stable, valid state), keep the archive and every record, and
    write down what failed before trying again.
 
-**Why two instances cannot run together.** One Docker daemon has one active store at a time and cannot see the other
-store's containers, so the old and new containers are never both listed or runnable. The risks are the two cases the rehearsal
-exposed: a new container left *running* when the store is switched back would restart by policy the next time the classic store
-is active (hence the manual stop), and a `docker start` of a container that is not in the active store does nothing useful.
-Both are covered by the steps above. Nothing in the procedure uses `docker system prune`, `docker rm`, `docker rmi`,
+**Why two instances cannot run together.** Five independent guards, each checked by a command in the procedure:
+(1) one Docker daemon has one active store at a time and cannot see the other store's containers, so the old and new
+containers are never both listed or runnable; (2) the application is stopped **by hand** before the store changes, so
+neither container is flagged to restart by itself; (3) both want `127.0.0.1:8000`, a port that can be bound once, so a second
+instance cannot start while the first runs; (4) the procedure checks, before every start, that no container is running and
+nothing listens on 8000; (5) the recreate refuses to run unless `docker ps -aq` is empty, so Compose has nothing to
+"recreate" and nothing to remove. The two cases the rehearsal exposed are covered: a new container left *running*
+when the store is switched back would restart by policy the next time the classic store is active (hence the manual stop),
+and a `docker start` of a container that is not in the active store does nothing useful. Nothing in the procedure uses `docker system prune`, `docker rm`, `docker rmi`,
 `docker volume rm`, `docker compose down`, or deletes any Docker data directory.
 
 ## 9. Verification criteria

@@ -104,7 +104,7 @@ def test_the_store_kind_is_read_from_docker_info():
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-@pytest.mark.parametrize("script", ["docker_store_check.sh", "rehearse_docker_store_migration.sh"])
+@pytest.mark.parametrize("script", ["docker_store_check.sh", "rehearse_docker_store_migration.sh", "production_external_checks.sh"])
 def test_the_scripts_are_valid_shell(script: str):
     assert subprocess.run(["bash", "-n", script], cwd=SCRIPTS, capture_output=True, check=False).returncode == 0
 
@@ -128,3 +128,10 @@ def test_the_rehearsal_can_only_drive_its_own_engine():
     assert '"$BIN/docker" -H "unix://$SOCK"' in code            # every Docker call names the rehearsal socket
     assert "rm -rf" not in code.replace('rm -rf "$RH"', "")    # the one recursive delete is of the marked rehearsal directory
     assert '[ -f "$RH/.rehearsal-engine" ] || die' in code
+
+
+def test_the_external_checks_only_read_and_never_send_a_body_or_a_login():
+    code = chr(10).join(line for line in (SCRIPTS / "production_external_checks.sh").read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
+    for forbidden in ("--data", " -d ", " -F ", " -T ", "-X PUT", "-X DELETE", "-X PATCH", " -u ", "--user", "-k ", "--insecure", "Authorization"):
+        assert forbidden not in code
+    assert code.count("-X POST") == 2 and "Content-Length: 158334977" in code   # one unauthenticated POST and one announced-size POST, no body sent
