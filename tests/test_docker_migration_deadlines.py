@@ -382,3 +382,24 @@ def test_the_hashes_the_operator_is_told_to_check_are_the_committed_scripts():
     for script in (CHECK, CLOCK, SCRIPTS / "docker_store_identity.py"):
         digest = hashlib.sha256(script.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         assert digest in CHECKLIST, f"{script.name}: the checklist's hash is stale; the host copy would be refused"
+
+
+def test_the_tools_work_from_copies_that_are_not_executable(host, tmp_path):
+    # scp does not promise the mode the repository has (git stores these two as 0644, and CI checks them out that way): nothing
+    # may depend on the execute bit, including the clock starting itself or the check script calling the clock.
+    copy = tmp_path / "docker-migration"
+    copy.mkdir()
+    for script in (CHECK, CLOCK, SCRIPTS / "docker_store_identity.py"):
+        target = copy / script.name
+        shutil.copyfile(script, target)
+        target.chmod(0o644)
+    env = {**host, "CLOCK_DIR": str(tmp_path / "clock2")}
+
+    started, _ = run(copy / "docker_migration_clock.sh", env, "run", "rollback", "step", "10", "true")
+    assert started.returncode == 0 and "starting it now" in started.stderr
+    assert (Path(env["CLOCK_DIR"]) / "rollback.clock").exists() and "REFUSED" not in clock_log(env, "rollback")   # it really started
+    run(copy / "docker_migration_clock.sh", env, "start", "forward", "0")
+    spent, _ = run(copy / "docker_store_check.sh", env, "guard", "running", DEADLINE_CLOCK="forward")
+    assert spent.returncode == 1 and calls(env) == []
+    ok, _ = run(copy / "docker_store_check.sh", env, "guard", "running", DEADLINE_CLOCK="rollback")
+    assert ok.returncode == 0

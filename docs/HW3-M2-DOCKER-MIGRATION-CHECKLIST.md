@@ -233,7 +233,7 @@ curl -i -u <your login> https://syncflow.duckdns.org/health/provider            
 | --- | --- |
 | Owner | Written approval of the plan and the window (plan section 11) |
 | Operator | Move the backup passphrase into the password manager; optionally re-encrypt. Check Cost Analysis the day after the backup |
-| Operator and observer | **Copy the three tools to the host** (the host still has the older `docker_store_check.sh`; this change added `docker_migration_clock.sh` and made the check script time-bounded) and check their hashes: `docker_store_check.sh` `c77d75b2e4fb1c64a77d8a9d0a621af899b73b7488e8ca1207827c920db2d6d4`, `docker_migration_clock.sh` `fcd0d3c6d0f49fc5600fc683e6e4bdc8e0cdfeaebfe059c479d1a141dff2812e`, `docker_store_identity.py` `e257c57f50ddd91f414806e08666f423b7578cf6bc659f240fbeca058da86d3c` (unchanged). Run the window with this checklist |
+| Operator and observer | **Copy the three tools to the host** (the host still has the older `docker_store_check.sh`; this change added `docker_migration_clock.sh` and made the check script time-bounded) and check their hashes: `docker_store_check.sh` `c77d75b2e4fb1c64a77d8a9d0a621af899b73b7488e8ca1207827c920db2d6d4`, `docker_migration_clock.sh` `0e4bc955d022421f540e46b830604254a8cf4bfd9a1ba3204f94023b698f3056`, `docker_store_identity.py` `e257c57f50ddd91f414806e08666f423b7578cf6bc659f240fbeca058da86d3c` (unchanged). Run the window with this checklist |
 | Team | Review of the pull request carrying these documents and tools (it changes no production setting) |
 
 ## 6. Are the technical pre-maintenance requirements satisfied?

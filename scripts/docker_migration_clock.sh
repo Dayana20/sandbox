@@ -30,6 +30,8 @@ ROLLBACK_BUDGET=1500
 KILL_AFTER=5
 NO_LIMIT=999999
 
+START=0; BUDGET=0; ELAPSED=0      # set by load(); defined so a failed load can never leave them unbound
+
 now() { local up; if read -r up _ < /proc/uptime 2> /dev/null; then echo "${up%%.*}"; else date +%s; fi; }
 stamp() { date -u +%FT%TZ; }
 usage() { sed -n '2,24p' "$0"; exit 2; }
@@ -55,7 +57,7 @@ left() {
   if ! load; then
     if [ "$name" = forward ]; then echo "FAIL  there is no forward clock: run 'docker_migration_clock.sh start forward' first" >&2; echo 0; return 1; fi
     echo "NOTE  the rollback clock was not started; starting it now" >&2
-    "$0" start rollback > /dev/null || true; load || { echo "$NO_LIMIT"; return 0; }
+    bash "$0" start rollback > /dev/null || true; load || { echo "$NO_LIMIT"; return 0; }
   fi
   if [ "$ELAPSED" -lt 0 ]; then   # the host rebooted: the clock is void
     if [ "$name" = forward ]; then echo "FAIL  the host rebooted since the forward clock started: stop and roll back" >&2; echo 0; return 1; fi
