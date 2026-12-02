@@ -1,0 +1,35 @@
+# LOCAL VERIFICATION ONLY. Never part of a release: the deployment script reads
+# compose.production.yaml alone and refuses anything but ENV=production and
+# AUTH_MODE=session. Use together:
+#
+#   docker compose -f compose.production.yaml -f tests/stack/compose.verification.yaml up -d
+#
+# It runs the same image against the real database, with development sign-in
+# (Bearer dev:<user>), controlled providers and a scripted model. Ports stay on
+# loopback.
+services:
+  api:
+    environment:
+      ENV: test
+      AUTH_MODE: dev
+      FAKE_PROVIDER_DELAY_MS: "${FAKE_PROVIDER_DELAY_MS:-50}"
+    command: ["python", "-m", "uvicorn", "tests.stack.app:api_app", "--factory",
+              "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]
+    volumes:
+      - type: bind
+        source: ${DOCSTORE_TESTS_DIR:?DOCSTORE_TESTS_DIR must be the repository's tests directory}
+        target: /app/tests
+        read_only: true
+  agent:
+    environment:
+      ENV: test
+      AUTH_MODE: dev
+      FAKE_AGENT_STORE: sql
+      FAKE_MODEL_DELAY_MS: "${FAKE_MODEL_DELAY_MS:-300}"
+    command: ["python", "-m", "uvicorn", "tests.stack.app:agent_app", "--factory",
+              "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log"]
+    volumes:
+      - type: bind
+        source: ${DOCSTORE_TESTS_DIR:?DOCSTORE_TESTS_DIR must be the repository's tests directory}
+        target: /app/tests
+        read_only: true

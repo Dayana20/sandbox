@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -156,6 +157,11 @@ def create_app() -> FastAPI:
     if settings.auth_mode == "dev" and settings.env == "production":
         raise RuntimeError("Dev authentication is not allowed in production")
 
+    if settings.local_auth_database and (
+        not settings.local_slack_sign_in or settings.env != "development"
+    ):
+        raise RuntimeError("Local database authentication requires local Slack sign-in.")
+
     if settings.local_dropbox_oauth and (
         settings.env != "development" or settings.redis_url
     ):
@@ -271,6 +277,7 @@ def create_app() -> FastAPI:
         docs_url=None,
         lifespan=lifespan,
     )
+    app.state.local_auth_database = settings.local_auth_database
 
     app.include_router(api_router)
 
@@ -288,7 +295,13 @@ def create_app() -> FastAPI:
             max_age=300,
             https_only=urlsplit(settings.slack_redirect_uri or "").scheme == "https",
         )
-        app.state.local_slack_store = LocalSlackStore()
+        if settings.local_auth_database:
+            from app.auth.database_slack_store import DatabaseSlackStore
+            from app.db.session import get_sessionmaker
+
+            app.state.local_slack_store = DatabaseSlackStore(get_sessionmaker())
+        else:
+            app.state.local_slack_store = LocalSlackStore()
         app.state.slack_oauth = create_slack_oauth(
             settings.slack_client_id, settings.slack_client_secret
         )
@@ -300,9 +313,15 @@ def create_app() -> FastAPI:
         or settings.local_user_calendar_oauth
         or settings.local_user_trello_oauth
     ):
-        from app.auth.connection_store import LocalConnectionStore
+        if settings.local_auth_database:
+            from app.auth.database_connection_store import DatabaseConnectionStore
+            from app.db.session import get_sessionmaker
 
-        app.state.user_connection_store = LocalConnectionStore()
+            app.state.user_connection_store = DatabaseConnectionStore(get_sessionmaker())
+        else:
+            from app.auth.connection_store import LocalConnectionStore
+
+            app.state.user_connection_store = LocalConnectionStore()
 
     if settings.local_user_dropbox_oauth:
         from app.providers.dropbox.user_oauth import router as user_dropbox_router
@@ -362,6 +381,15 @@ def create_app() -> FastAPI:
     async def handle_auth_error(request: Request, exc: AuthError):
         return error_response(
             request, exc.status_code, exc.code, exc.message, provider=False
+        )
+
+    from app.auth.crypto import CryptoError
+
+    @app.exception_handler(CryptoError)
+    async def handle_crypto_error(request: Request, exc: CryptoError):
+        return error_response(
+            request, 503, "auth_crypto_unavailable",
+            "Authentication encryption is unavailable.", provider=False,
         )
 
     # Give every request an id so a failure in the logs can be matched to
@@ -492,6 +520,30 @@ def create_app() -> FastAPI:
                 "error": {
                     "code": "internal_error",
                     "message": "Internal server error",
+                }
+            },
+        )
+
+    # The workflow database is down or unreachable. A 503 the caller can
+    # retry, never a 500, and never a partial success: no provider write runs
+    # without its database record (app/workflows/engine.py).
+    @app.exception_handler(OperationalError)
+    async def handle_database_unavailable(
+        request: Request,
+        exc: OperationalError,
+    ):
+        logger.error(
+            "database_unavailable method=%s path=%s status=503 request_id=%s",
+            request.method,
+            request.url.path,
+            getattr(request.state, "request_id", None),
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "code": "database_unavailable",
+                    "message": "The service database is unavailable; try again shortly",
                 }
             },
         )

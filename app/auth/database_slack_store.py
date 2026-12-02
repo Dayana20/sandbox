@@ -1,0 +1,115 @@
+"""Database-backed sessions for the opt-in local Slack prototype."""
+
+import secrets
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.auth.crypto import TokenCipher, hash_state
+from app.auth.slack import SESSION_SECONDS, TRANSACTION_SECONDS, SlackSession
+from app.db.models import AuthSession, SlackIdentity, SlackOAuthTransaction, User, new_id
+
+
+class DatabaseSlackStore:
+    def __init__(self, sessions: sessionmaker[Session]) -> None:
+        self._sessions = sessions
+
+    def start_transaction(self) -> str:
+        state = secrets.token_urlsafe(32)
+        with self._sessions.begin() as db:
+            db.add(SlackOAuthTransaction(
+                state_hash=hash_state(state),
+                expires_at=datetime.now(UTC) + timedelta(seconds=TRANSACTION_SECONDS),
+            ))
+        return state
+
+    def consume_transaction(self, state: str) -> bool:
+        now = datetime.now(UTC)
+        with self._sessions.begin() as db:
+            consumed = db.execute(update(SlackOAuthTransaction).where(
+                SlackOAuthTransaction.state_hash == hash_state(state),
+                SlackOAuthTransaction.expires_at > now,
+                SlackOAuthTransaction.consumed_at.is_(None),
+            ).values(consumed_at=now).returning(SlackOAuthTransaction.state_hash)).scalar_one_or_none()
+            return consumed is not None
+
+    def create_session(self, team_id: str, user_id: str) -> tuple[str, SlackSession]:
+        token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        now = datetime.now(UTC)
+        expires = now + timedelta(seconds=SESSION_SECONDS)
+        with self._sessions.begin() as db:
+            identity = db.scalar(select(SlackIdentity).where(
+                SlackIdentity.team_id == team_id, SlackIdentity.slack_user_id == user_id
+            ))
+            if identity is None:
+                try:
+                    with db.begin_nested():
+                        internal_id = new_id("usr")
+                        db.add(User(id=internal_id))
+                        db.flush()
+                        identity = SlackIdentity(
+                            user_id=internal_id, team_id=team_id, slack_user_id=user_id
+                        )
+                        db.add(identity)
+                        db.flush()
+                except IntegrityError:
+                    identity = db.scalar(select(SlackIdentity).where(
+                        SlackIdentity.team_id == team_id, SlackIdentity.slack_user_id == user_id
+                    ))
+                    if identity is None:
+                        raise
+            user = db.get(User, identity.user_id)
+            if user is None or user.disabled_at is not None:
+                from app.auth.errors import Unauthenticated
+
+                raise Unauthenticated()
+            db.add(AuthSession(
+                token_hash=hash_state(token), user_id=identity.user_id,
+                slack_identity_id=identity.id,
+                csrf_token_encrypted=TokenCipher().encrypt(csrf, identity.user_id),
+                expires_at=expires,
+            ))
+            result = SlackSession(
+                user_id=identity.user_id, team_id=team_id, slack_user_id=user_id,
+                csrf_token=csrf, expires_at=expires.timestamp(),
+            )
+        return token, result
+
+    def get_session(self, token: str | None) -> SlackSession | None:
+        if not token:
+            return None
+        now = datetime.now(UTC)
+        with self._sessions() as db:
+            row = db.execute(
+                select(AuthSession, SlackIdentity)
+                .join(SlackIdentity, AuthSession.slack_identity_id == SlackIdentity.id)
+                .join(User, AuthSession.user_id == User.id)
+                .where(
+                    AuthSession.token_hash == hash_state(token),
+                    AuthSession.revoked_at.is_(None),
+                    AuthSession.expires_at > now,
+                    User.disabled_at.is_(None),
+                )
+            ).one_or_none()
+            if row is None:
+                return None
+            session, identity = row
+            expiry = session.expires_at
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=UTC)
+            return SlackSession(
+                user_id=session.user_id, team_id=identity.team_id,
+                slack_user_id=identity.slack_user_id,
+                csrf_token=TokenCipher().decrypt(session.csrf_token_encrypted, session.user_id),
+                expires_at=expiry.timestamp(),
+            )
+
+    def revoke_session(self, token: str | None) -> None:
+        if token:
+            with self._sessions.begin() as db:
+                db.execute(update(AuthSession).where(
+                    AuthSession.token_hash == hash_state(token),
+                    AuthSession.revoked_at.is_(None),
+                ).values(revoked_at=datetime.now(UTC)))

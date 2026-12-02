@@ -1,3 +1,4 @@
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -14,9 +15,12 @@ target_metadata = Base.metadata
 
 
 def url() -> str:
-    # A URL passed with `alembic -x url=...` wins, so tests can migrate a
-    # throwaway database without touching DATABASE_URL.
-    return context.get_x_argument(as_dictionary=True).get("url", settings.database_url)
+    # In order: `alembic -x url=...` (tests), MIGRATION_DATABASE_URL (the
+    # schema owner role, used by scripts/db/migrate.sh), then DATABASE_URL.
+    # The running API's role cannot create tables, so production migrations
+    # must use MIGRATION_DATABASE_URL.
+    explicit = context.get_x_argument(as_dictionary=True).get("url")
+    return explicit or os.getenv("MIGRATION_DATABASE_URL") or settings.database_url
 
 
 def run_migrations_offline() -> None:

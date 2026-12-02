@@ -29,6 +29,33 @@ build/
 .env
 secrets/
 
+# Terraform state, plans, real variables and local inventory, wherever they land.
+# These match by name only: a plan saved under another name is not covered.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan*
+*plan*.json
+*.tfvars
+*.tfvars.json
+*.local.*
+
+# OCI configuration and private keys
+.oci/
+*.pem
+*.key
+id_rsa
+id_ecdsa
+id_ed25519
+
 .coverage*
 TESTING_STATUS.md
 local.db
+backups/
+db.env
+agent.env
+*.dump
+*.dump.age
+.restore-*/
+infra/db/backup-recipients.txt

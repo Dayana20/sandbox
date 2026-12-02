@@ -33,6 +33,7 @@ class Settings:
     token_encryption_key: str | None = os.getenv("TOKEN_ENCRYPTION_KEY")
     local_dropbox_oauth: bool = os.getenv("LOCAL_DROPBOX_OAUTH", "0") == "1"
     local_slack_sign_in: bool = os.getenv("LOCAL_SLACK_SIGN_IN", "0") == "1"
+    local_auth_database: bool = os.getenv("LOCAL_AUTH_DATABASE", "0") == "1"
     local_user_dropbox_oauth: bool = os.getenv("LOCAL_USER_DROPBOX_OAUTH", "0") == "1"
     dropbox_user_redirect_uri: str | None = os.getenv("DROPBOX_USER_REDIRECT_URI")
     local_user_calendar_oauth: bool = os.getenv("LOCAL_USER_CALENDAR_OAUTH", "0") == "1"
@@ -51,6 +52,14 @@ class Settings:
     # deployment (postgresql+psycopg://user:pass@host/db); the SQLite default
     # is for local runs only.
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./local.db")
+
+    # Connection limits, kept small for the 1 GB VM: at most
+    # DB_POOL_SIZE + DB_MAX_OVERFLOW connections per API process.
+    db_pool_size: int = int(os.getenv("DB_POOL_SIZE", "3"))
+    db_max_overflow: int = int(os.getenv("DB_MAX_OVERFLOW", "2"))
+    db_pool_timeout_seconds: int = int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "5"))
+    db_connect_timeout_seconds: int = int(os.getenv("DB_CONNECT_TIMEOUT_SECONDS", "5"))
+    db_statement_timeout_ms: int = int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "15000"))
 
     # How long a proposal can wait for a decision before it expires.
     proposal_ttl_seconds: int = int(os.getenv("PROPOSAL_TTL_SECONDS", "86400"))

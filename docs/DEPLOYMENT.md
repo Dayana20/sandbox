@@ -22,6 +22,13 @@ How the Document Storage API is run on Oracle Cloud (OCI), how to deploy a new v
 
 **How do I roll back or tear it down?** [Roll back](#roll-back) and [Teardown](#teardown). A rollback does not undo documents, events or cards that were already created.
 
+## Milestone 2 (not yet deployed)
+
+This guide describes what runs today: Milestone 1, one API container. Milestone 2
+adds the agent and PostgreSQL and is released by image digest. Its procedure,
+including the one-way move from this setup, is in
+[HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract).
+
 ## How it fits together
 
 ```
