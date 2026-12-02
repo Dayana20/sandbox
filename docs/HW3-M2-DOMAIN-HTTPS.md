@@ -16,7 +16,7 @@ ones from before ([the checks](#production-host-checks)).
   the operator**: the assistant has no gateway login. The 401 was observed from outside.
 * **Dayana's production authentication is merged** (#87, #88, #98). It does not conflict with this gateway file
   ([compatibility](#for-dayana-authentication-and-the-oauth-callbacks)).
-* The Docker image store problem below has a reviewed plan and a rehearsal in PR #99; it has not been executed.
+* The Docker image store problem below was migrated on 2026-12-02 (plan and rehearsal in PR #99; [results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)). The text below describes it as found.
 
 ## Use this
 
@@ -176,7 +176,7 @@ Read-only, 2026-12-01 19:38 to 19:50 UTC.
 
 | Check | Result |
 | --- | --- |
-| **Docker image store** (`docker info -f '{{.Driver}} {{.DriverStatus}}'`) | `overlayfs [[driver-type io.containerd.snapshotter.v1]]`: **the containerd image store**. Docker 29.9.3. Not changed |
+| **Docker image store** (`docker info -f '{{.Driver}} {{.DriverStatus}}'`) | `overlayfs [[driver-type io.containerd.snapshotter.v1]]`: **the containerd image store**. Docker 29.9.3. Not changed at the time of this inventory; migrated to overlay2 on 2026-12-02 ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)) |
 | Application | One container `document-storage-api`, image `sha256:8a6aa002949eb2f51166af1089f092399469461a54e0357e7835093d8e9c2972`, created 2026-11-29 03:28 UTC, up 2 days, **0 restarts**, not OOM-killed, restart policy `unless-stopped`. Identical before and after this work |
 | Deployed commit | `483e58ca934857cd6d615632a0aec3dab0b7be92` (PR #58, Milestone 1, branch `hw3-milestone1`), clean working tree. Unchanged |
 | Listeners | 22, 80 and 443 on all addresses; 8000 on `127.0.0.1` only |
@@ -184,6 +184,9 @@ Read-only, 2026-12-01 19:38 to 19:50 UTC.
 | Disk, memory | 40 GB free of 48; 644 MiB available of 952 |
 
 ### The image store
+
+> **Update 2026-12-02:** migrated to the classic overlay2 store, 15:43 to 15:48 UTC, without a rollback ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)). The
+> text below is the situation as found and the plan as it was; the migration plan and rehearsal are in PR #99.
 
 Production uses the containerd image store, the same one that made the release
 tooling refuse every release on the disposable VM until it was switched to the
@@ -328,8 +331,8 @@ release, never one of them.
    available as it is. Let's Encrypt validation also depends on it each renewal.
 3. **The IP certificate is short-lived.** It renewed on 2026-12-02 ([verified](#certificate-renewal)) and now ends
    2026-12-08 16:25 UTC. If a renewal ever fails, it lapses within days: check `certbot certificates` before that date.
-4. **Production's image store blocks an official release** until it is changed
-   deliberately ([above](#the-image-store)).
+4. **Production's image store blocked an official release** until it was changed
+   deliberately ([above](#the-image-store)). *Resolved 2026-12-02 ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)).*
 5. **Root SSH login with a key is allowed.**
 6. **No HSTS header** is sent on either name. Not added: it would pin browsers to
    HTTPS for a name that depends on a free DNS service.

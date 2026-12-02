@@ -2,7 +2,9 @@
 
 Companion to [HW3-M2-PRODUCTION-DOCKER-MIGRATION.md](HW3-M2-PRODUCTION-DOCKER-MIGRATION.md) (the plan, rehearsal and exact
 commands). This file records what the **pre-maintenance preparation** found on 2026-12-02 and gives the operator the checklist
-for the window. **The migration itself is not authorized and has not been run.** Nothing below changed Docker, its
+for the window. **The migration was executed on 2026-12-02 (15:43 to 15:48 UTC) and completed without a rollback:
+[results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md); [section 7](#7-outcome-of-the-window-2026-12-02) maps it to this checklist.**
+Sections 1 to 6 are the record as written **before** the window, kept as they were. Nothing in sections 1 and 2 changed Docker, its
 configuration or store, the container, Nginx, TLS, Terraform or the disposable VM.
 
 **Time limits (added after the production preflight, 2026-12-02).** The first version counted tries instead of seconds and let a
@@ -206,11 +208,12 @@ Reviewed for every command the window, the pre-window steps and the checks run (
 
 ### After the window
 
-- [ ] Outside checks pass on both names; the prober's failed probes are recorded as the interruption; `/health/provider` 200 with the login.
-- [ ] `docker_store_check.sh verify` was `ALL CHECKS PASSED` (or the rollback verified the original).
-- [ ] Evidence recorded (sanitized): image ID and configuration digest, the archive checksum, the interruption in seconds, the times of each step (the output of `$CLK show forward` and, if used, `$CLK show rollback`), the boot-volume backup name, any step that differed. No address, key, passphrase or raw log.
-- [ ] `sudo docker tag sandbox-api:latest document-storage-rollback:m1-483e58c` done (plan 7.2.9). The old containerd store is **left alone** (no prune, no deletion).
-- [ ] Teammates told; the M2 deployment stays a separate, later step.
+- [x] Outside checks pass on both names; the prober's failed probes are recorded as the interruption; `/health/provider` 200 with the login. *(Operator-reported: 20 of 20 before and after; 219 failed probes, 277.79 s.)*
+- [x] `docker_store_check.sh verify` was `ALL CHECKS PASSED` (or the rollback verified the original). *(Operator-reported: forward verification completed at +345 s of 900 s and passed; no rollback.)*
+- [x] Evidence recorded (sanitized): *(Done: [results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md) and the JSON record. The clock log itself stays with the operator.)*
+  Original checklist text: image ID and configuration digest, the archive checksum, the interruption in seconds, the times of each step (the output of `$CLK show forward` and, if used, `$CLK show rollback`), the boot-volume backup name, any step that differed. No address, key, passphrase or raw log.
+- [x] `sudo docker tag sandbox-api:latest document-storage-rollback:m1-483e58c` done (plan 7.2.9). *(Operator-reported: the tag exists.)* The old containerd store is **left alone** (no prune, no deletion).
+- [ ] Teammates told; the M2 deployment stays a separate, later step. *(Not reported. The M2 deployment has not happened.)*
 
 ## 4. External verification commands (by hand)
 
@@ -229,6 +232,8 @@ curl -i -u <your login> https://syncflow.duckdns.org/health/provider            
 
 ## 5. What remains
 
+*As of before the window. After it: the forward clock ran on the host, so the updated tools were in place (whether their hashes were checked first was not reported); the authorization was operator-reported and there was no observer; see [section 7](#7-outcome-of-the-window-2026-12-02).*
+
 | Owner | Action |
 | --- | --- |
 | Owner | Written approval of the plan and the window (plan section 11) |
@@ -237,6 +242,8 @@ curl -i -u <your login> https://syncflow.duckdns.org/health/provider            
 | Team | Review of the pull request carrying these documents and tools (it changes no production setting) |
 
 ## 6. Are the technical pre-maintenance requirements satisfied?
+
+*As assessed before the window (kept as written).*
 
 **Yes, once the updated tools are copied to the host; nothing else technical stands between this and the window. What remains is authorization.** Checked against the plan and the
 checklist on 2026-12-02:
@@ -260,3 +267,31 @@ checklist on 2026-12-02:
 **Time limits (2026-12-02, after the preflight):** the forward procedure is bounded to **900 s** and the rollback to **835 s / 1455 s** by
 tools, not by a person's clock; the host's copy of the tools must be replaced first (section 5). **Not technical, still open:** the owner's written approval, the named operator and observer, the announced window, and the
 password-manager step. **Not measured:** the interruption on production (inferred 1.5 to 4 minutes) and a reboot.
+
+## 7. Outcome of the window (2026-12-02)
+
+**Executed 15:43:01 to 15:48:46 UTC; completed on the forward path; no rollback.** Full timeline, outage and final state:
+[results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md). **Everything below is operator-reported; there was no observer.** An item the operator's report does not mention is
+marked *not reported*, not ticked.
+
+| Requirement in section 3 | Outcome |
+| --- | --- |
+| Written approval; operator and observer named | **Deviation.** Authorization operator-reported (no written approval in the repository); **no observer** |
+| OCI boot-volume backup available | Reported before the window (section 2); not seen by the author |
+| Backup passphrase in the password manager | *Not reported* |
+| The observer re-ran the laptop archive verification | **Not done** (no observer) |
+| Window announced at least an hour ahead | *Not reported* |
+| Archive intact, inputs unchanged | **Reported:** archive checksum verified; production configuration inputs unchanged |
+| External checks before | **20 of 20 passed** |
+| Forward procedure inside the 900 s clock | **Yes:** verified at +345 s, 555 s remaining. Stop +12 s, store confirmed +106 s, loads done +239 s, healthy +278 s |
+| Rollback triggers | **None fired.** Rollback not performed |
+| Image identity | Configuration digest `sha256:40a35438…fdb77`; storage driver `overlay2`; new container `52e2867ea79d` |
+| Outside checks and `/health/provider` with the login after | **20 of 20 passed; authenticated provider connectivity passed** |
+| Rollback tag; old containerd store left alone | **Done / retained** |
+| Interruption | **277.79 s** (upper bound 279.02 s; 219 failed probes), **above the inferred 1.5 to 4 minutes** |
+
+**Deviations:** no observer; operator-reported authorization; the archive was loaded twice (both succeeded; the reason is not recorded); the outage
+exceeded the estimate. **Limitations that remain:** no production reboot and no production rollback were exercised; the rollback is rehearsed, not proven
+on production; the backups are not independently re-verified by this report; the first official release has not yet run on the host (the tool's first
+M1-to-M2 deployment captures the legacy baseline). The old containerd store is **retained** (no prune); removing it is a separate decision after the
+Milestone 2 release has run and been accepted.

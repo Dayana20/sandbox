@@ -10,7 +10,7 @@ contacts neither production nor the disposable VM. Every figure comes from a rep
 | Question | Answer |
 | --- | --- |
 | Is the **infrastructure ready to rehearse** the final integrated release? | **Yes, with conditions.** The immutable release, rollback, recovery and capacity behaviour were exercised on the disposable VM with controlled providers and the scripted model. The VM is retained until the final rehearsal is complete |
-| Is the **production launch ready**? | **No-go for now.** Production still runs the Milestone 1 application. Authentication, the agent's recovery behaviour (D1), database restoration by someone other than its author, deployed alerting, the production image store, official image publication and an independent recovery exercise are all unresolved. This document does not declare production readiness |
+| Is the **production launch ready**? | **No-go for now.** Production still runs the Milestone 1 application. Authentication, the agent's recovery behaviour (D1), database restoration by someone other than its author, deployed alerting, official image publication and an independent recovery exercise are all unresolved. This document does not declare production readiness. *Update 2026-12-02: the production image store, listed here when this was written, was migrated to overlay2 afterwards ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)); the other items are unchanged.* |
 
 ## Contents
 
@@ -73,7 +73,7 @@ documents cite, and must be checked against the assignment sheet.
 | Application | **Milestone 1 only:** one container, the API, built on the VM from commit `483e58c` (PR #58); up since 2026-11-29, 0 restarts **(read-only host checks, 2026-12-01)** | **Milestone 2 stack:** API, agent and PostgreSQL, rehearsal release B (commit `d932d82f28fe`, image `sha256:175ed1834ec7…`, registry digest `sha256:98a9dfdc2284…`), healthy |
 | Not on production | No agent, no PostgreSQL, no `/metrics` (404), no digest-pinned release, no stop switches | Real providers, real model, real sign-in |
 | Image provenance | Built on the host from source | Built on a laptop, smoke-tested, pushed to a loopback registry (stopped). `manual_rehearsal` origin; **no GitHub Actions run and no GHCR publication** |
-| Image store | **containerd** (Docker 29.9.3). The release tooling refuses it: [unresolved](#r-10) | Classic overlay2, as the tooling requires |
+| Image store | **Classic overlay2** since 2026-12-02 15:44 UTC ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)); the original containerd store is **retained**. When this table was written: containerd (Docker 29.9.3), which the release tooling refuses ([R-10](#r-10)) | Classic overlay2, as the tooling requires |
 | Terraform | Network and instance adopted into local state on 2026-12-01 (six resources, no change). The host itself (Docker, Nginx, certificates, DNS, cron) is **not** managed | Created through Terraform on 2026-12-01 with its own state folder (six resources) |
 | TLS | Let's Encrypt, publicly trusted: a short-lived certificate for the address (ends 2026-12-05 08:19 UTC) and one for `syncflow.duckdns.org` (ends 2027-03-01) | A test certificate; clients verify against the certificate the host published, never the operating system's store |
 | Retention | Permanent | **Retained until the final integrated rehearsal is complete**, then destroyed. The recorded date of 2026-12-08 is a tag and a promise, not automatic deletion; it is extended only by an explicit, recorded decision if the rehearsal runs past it |
@@ -105,11 +105,13 @@ script's, not the cloud's ([runbook](HW3-M2-DISPOSABLE-RUNBOOK.md#how-production
 topic and its subscription (still `PENDING` when last inventoried) are not in Terraform
 ([Terraform doc](HW3-M2-TERRAFORM.md#operational-follow-ups)).
 
-**Image store compatibility.** Production's containerd store makes the image ID differ from the registry's
+**Image store compatibility.** Production's containerd store made the image ID differ from the registry's
 configuration digest, which the release tooling's identity check rejects. The disposable VM had to be moved to the
-classic store first. A reviewed migration plan with a rollback exists on the unpushed domain branch (back up,
-save the image, change `daemon.json`, restart Docker, reload, verify). It was **not** performed, and it stops the
-API for the Docker restart. It must be rehearsed and scheduled before any official deployment.
+classic store first. **Production was migrated the same way on 2026-12-02** (15:43 to 15:48 UTC; back up, save the image,
+change `daemon.json`, restart Docker, reload, verify), without a rollback, inside the 900 s forward budget. The API was stopped for
+**277.79 s** (above the 1.5 to 4 minutes this document inferred). Operator-reported, with no observer, and the archive was loaded
+twice (both succeeded); the original containerd store is retained. See the [results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md). What is still open: no production
+reboot or rollback was exercised, and the release tool has not yet run on the host.
 
 ## 3. Capacity and launch restrictions
 
@@ -397,7 +399,7 @@ and [OBSERVABILITY.md](OBSERVABILITY.md); those marked **P** are proposed here a
 | Step | Gate (all measurable) | Who |
 | --- | --- | --- |
 | 1. Confirm contributions and approved PRs | #75, #89, this PR, the domain branch, #87 and #88 (if used), Annie's and Shini's work merged to `hw3-milestone2` after a review by someone other than the author (**T**: stage 1, CI green: tests, ruff, mypy, image build, migrations on PostgreSQL 17); D1 decision recorded by Annie (**P**) | Team |
-| 2. Resolve the production image store | A written, reviewed migration plan, rehearsed on a disposable host; boot-volume backup and saved image taken first; rollback tested (**P**) | Yashwanth |
+| 2. Resolve the production image store | A written, reviewed migration plan, rehearsed on a disposable host; boot-volume backup and saved image taken first; rollback tested (**P**) | Yashwanth. **Done 2026-12-02** ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)): operator-reported, no observer; the rollback was rehearsed, not exercised on production |
 | 3. Backups and rollback targets | Fresh boot-volume backup; encrypted database backup restored by someone other than its author with the content check passing, and off-host copy verified; known-good digest recorded (**P**) | Yashwanth, Shini |
 | 4. Production authentication and gateway | Callbacks registered; gateway map reviewed against the legacy routes; secrets installed; checked on the disposable VM first (**P**) | Dayana, Yashwanth |
 | 5. Publish the official release | Protected workflows registered, environments and secrets configured, publication run green, manifest digest and smoke result recorded from the workflow, not by hand (**T** for the pipeline; the repository owner configures it) | Dayana, Yashwanth |
@@ -436,7 +438,7 @@ for the team to confirm; I do not accept or close any other owner's risk.
 | R-7 | **Real-provider and real-model performance unverified**; first-feedback p95 20.6 s against the 5 s target | High | [capacity section 13](HW3-M2-CAPACITY.md#13-what-is-measured-estimated-and-unverified); Annie's evaluation | Measure through the real providers on the disposable VM; show progress in clients | Annie, Laya, Yashwanth | Open | **Yes** (target missed) |
 | R-8 | **Single-instance deployment** interrupts service on every release and for minutes on failure | Medium | Measured (31 to 189 s) | Announce windows; accept for the class launch | Yashwanth | Accepted limitation | No |
 | R-9 | **Interrupted deployment** needs an operator to run `recover`; one interruption point exercised | Medium | Measured | Runbook; independent exercise | Yashwanth | Open | No |
-| R-10<a id="r-10"></a> | **Production Docker image store** (containerd) makes every official release fail identity checks | High | Observed on production, 2026-12-01 | Rehearsed migration with rollback, in a window | Yashwanth | **Unresolved** | **Yes** |
+| R-10<a id="r-10"></a> | **Production Docker image store** (containerd) makes every official release fail identity checks | High | Observed on production, 2026-12-01 | Rehearsed migration with rollback, in a window | Yashwanth | **Resolved 2026-12-02** ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)): overlay2, digest `sha256:40a35438…`, outage 277.79 s. The release tool's first run on the host is still to come | No |
 | R-11 | **Authentication and gateway integration**: callbacks, bearer and cookie forwarding, agent route, legacy routes | High | #87 and #88 drafts, unverified | [5.2](#52-authentication-integration-requirements) | Dayana, Yashwanth, Annie | Draft PRs | **Yes** |
 | R-12 | **Migration 0007 compatibility** with the deployed schema and the restore tools | Medium | In #87, applied only on test databases | Apply on the disposable VM; confirm backup and restore at 0007 | Dayana, Shini | Open | **Yes**, if #87 is used |
 | R-13 | **Database restoration evidence**: author-run laptop drill, a scratch restore content check on the VM, **no non-author restore, no off-host copy verified, no RPO/RTO from this work** | High | [Shini's evidence](evidence/phase3-db-recovery.json) (on `hw3-milestone2`), [safety backup](evidence/recovery/safety-backup.json) | A teammate restores from an off-host copy and records it | Shini, Yashwanth | **Pending** | **Yes** |
@@ -495,7 +497,7 @@ exercise and the official-image rehearsal there before production.
 ### Final production launch readiness: not ready (no-go for now)
 
 Not because an infrastructure experiment failed, but because these are unresolved: production still runs M1 and
-cannot take an official release (image store); authentication and the shared Dropbox account (#87, #88 are drafts);
+has not yet taken an official release (its image store was migrated on 2026-12-02); authentication and the shared Dropbox account (#87, #88 are drafts);
 D1 awaits Annie's decision; no non-author database restore or off-host backup evidence; alerting and stop controls
 unproven on a deployed host; no official GHCR image; no independent recovery exercise; the real model misses the
 5 s feedback target; renewal of the short-lived certificate is unverified; and the PRs are unreviewed. **This turns
@@ -506,7 +508,7 @@ decision line.** Passing infrastructure experiments does not make the product la
 
 | Owner | Blocking work |
 | --- | --- |
-| **Yashwanth** | Rehearse and perform the production image-store migration; verify certificate renewal; push the domain branch and PR; run the alert checker and host checks on the deployed VM; enforce or formally accept the upload and rate restrictions at the gateway; first official publication and disposable deployment with Dayana; cost verification; extend the disposable VM's recorded date only by an explicit decision |
+| **Yashwanth** | Production image-store migration: **done 2026-12-02**; verify certificate renewal; push the domain branch and PR; run the alert checker and host checks on the deployed VM; enforce or formally accept the upload and rate restrictions at the gateway; first official publication and disposable deployment with Dayana; cost verification; extend the disposable VM's recorded date only by an explicit decision |
 | **Dayana** | Review and finish #87 and #88; callbacks and provider configuration; gateway map review; migration 0007; repository environments, protections and workflow registration for publication |
 | **Annie** | Decide D1 and D2; verify the retry fix and admission behaviour on the VM; real-model latency against the 5 s target; run an alert drill with a non-author; exercise the stop switches on the deployed host; collect launch-week SLO values |
 | **Shini** | Database restore by a non-author from an off-host copy with RPO and RTO; backup freshness probe; migration 0007 with the restore tools |

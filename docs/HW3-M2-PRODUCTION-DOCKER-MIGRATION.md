@@ -1,7 +1,8 @@
 # Production Docker image store: migration plan, rehearsal and rollback
 
-2026-12-02 (UTC). Prepared by Yashwanth with an AI assistant. **Nothing in this document has been executed on production.**
-Production was only read (a read-only inventory over SSH: no file, setting, container or service was changed), and the
+2026-12-02 (UTC). Prepared by Yashwanth with an AI assistant. **Status: executed on production the same day, 15:43 to 15:48 UTC, without a
+rollback ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)).** The text below is the plan as it stood before the window and is kept as written (it speaks in the future tense and
+says "not executed"). When it was written, production was only read (a read-only inventory over SSH: no file, setting, container or service was changed), and the
 migration was rehearsed in an isolated engine on a laptop. Executing the procedure needs the owner's explicit written
 approval ([section 11](#11-operator-authorization)). The pre-maintenance preparation (archive, encrypted backups, checks against the live host)
 is done and recorded in [the maintenance checklist](HW3-M2-DOCKER-MIGRATION-CHECKLIST.md).
@@ -14,7 +15,7 @@ is done and recorded in [the maintenance checklist](HW3-M2-DOCKER-MIGRATION-CHEC
 | **Recommended fix** | Switch production to the **classic overlay2 store** (`{"features": {"containerd-snapshotter": false}}`), load a verified archive of the exact M1 image, recreate the one container without building. The disposable VM already runs this way and the release tool is proven there |
 | **Rejected** | Changing the verifier to read the configuration digest another way: it touches about 33 references to image identity in the safety-critical path, would be new and unrehearsed, and is not needed ([section 4](#4-recommended-approach-and-the-alternative)) |
 | **Rehearsed** | Yes, in an isolated engine with production's exact versions, 13 scripted stages, all passed ([section 6](#6-rehearsal)) |
-| **Expected interruption** | Measured 22 to 28 s on a laptop. **Inferred 1.5 to 4 minutes on production** (a throttled CPU), plus Nginx answering 502. Not measured on production |
+| **Expected interruption** | Measured 22 to 28 s on a laptop. **Inferred 1.5 to 4 minutes on production** (a throttled CPU), plus Nginx answering 502. **Measured on production afterwards: 277.79 s**, above that range ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)) |
 | **State at risk** | None. The container's writable layer holds nothing, there is no volume and no database. The inputs are the image, `.env` and `secrets/`, which are backed up |
 | **Recommendation** | **Conditional GO**, on the conditions in [section 12](#12-gono-go-recommendation). Not before the fresh backups, the verified image archive and written approval exist |
 

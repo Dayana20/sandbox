@@ -176,4 +176,4 @@ The rehearsal host ran Compose 5.8.0; the VMs run 5.7.1.
 | Integrated backend builds and runs with its database | **Yes**, locally |
 | Image publication | **Code ready; not possible yet:** needs review and merge into `hw3-milestone2`, protected environments and workflow registration |
 | Disposable deployment | **Done by hand** later on 2026-12-01, as a [rehearsal](HW3-M2-DISPOSABLE-RUNBOOK.md#rehearsal-record-2026-12-01). It needed two things this stage had not found: a rehearsal mode in the release tooling, and the host's classic [image store](HW3-M2-RELEASE-ENGINEERING.md#the-hosts-image-store) |
-| Production deployment | **No.** Sign-in, publication, a rollback rehearsal and a check of production's image store come first |
+| Production deployment | **No.** Sign-in, publication and a rollback rehearsal come first. (Production's image store was migrated to overlay2 on 2026-12-02: [results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md).) |
