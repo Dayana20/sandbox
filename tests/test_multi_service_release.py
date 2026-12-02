@@ -376,8 +376,11 @@ def compose(name: str) -> dict:
 
 def test_production_compose_forces_production_and_keeps_ports_private():
     services = compose("compose.production.yaml")["services"]
-    assert set(services) == {"api", "agent"}
-    for name, limit in (("api", release.API_MEMORY_BYTES), ("agent", release.AGENT_MEMORY_BYTES)):
+    # The Slack bot is the only other service, and only behind its profile (tests/test_slack_deployment.py).
+    assert set(services) == {"api", "agent", "slack"} and services["slack"]["profiles"] == ["slack"]
+    assert all("profiles" not in services[name] for name in ("api", "agent"))
+    for name, limit in (("api", release.API_MEMORY_BYTES), ("agent", release.AGENT_MEMORY_BYTES),
+                        ("slack", release.SLACK_MEMORY_BYTES)):
         service = services[name]
         assert service["environment"]["ENV"] == "production" and service["environment"]["AUTH_MODE"] == "session"
         assert all(port.startswith("127.0.0.1:") for port in service["ports"])
