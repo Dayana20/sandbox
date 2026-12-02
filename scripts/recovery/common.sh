@@ -38,5 +38,5 @@ release() {
     --manifest "$REC/bundles/$bundle/release-manifest.json" --trusted-origin "$REC/bundles/$bundle/trusted-origin.json" \
     --compose-file compose.production.yaml --runtime-env "$SANDBOX/.env" --agent-env "$SANDBOX/agent.env" \
     --secrets-dir "$SANDBOX/secrets" --state-dir "$STATE" --authorized-image-repository "$REPO" \
-    --deployment-id "$id" --docker-sudo --readiness-timeout "${READINESS_TIMEOUT:-90}" --command-timeout 300 "$@" < /dev/null)
+    --deployment-id "$id" --docker-sudo --external-checks-source operator_manual --readiness-timeout "${READINESS_TIMEOUT:-90}" --command-timeout 300 "$@" < /dev/null)
 }

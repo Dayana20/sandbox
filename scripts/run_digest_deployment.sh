@@ -32,7 +32,8 @@ if [ "$mode" = fail ]; then
   esac
   set -- --registry-auth-stdin --failure-kind "$failure_kind"
 elif [ "$mode" = finalize ]; then
-  set --
+  # Only the protected deployment workflow calls this script, after its own external checks passed.
+  set -- --external-checks-source protected_workflow
 else
   set -- --registry-auth-stdin
 fi

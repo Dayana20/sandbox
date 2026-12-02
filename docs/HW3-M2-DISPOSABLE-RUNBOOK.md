@@ -208,16 +208,19 @@ changed, SSH stops working: the plan guard accepts creation and teardown only.
 4. **Image.** Build from a clean export of a commit that CI passed, for
    `linux/amd64` with `--provenance=false` and the `org.opencontainers.image`
    `source`, `revision` and `created` labels. Run `publish-image.yml`'s smoke
-   steps on it. `docker save`, compress, record the SHA-256, copy, verify the
+   steps on it and keep their receipt (JSON with `image_id`, `git_commit_sha`,
+   `result` and `executed_at`; `scripts/recovery/smoke.sh` writes one when `SMOKE_REPORT` is set).
+   `docker save`, compress, record the SHA-256, copy, verify the
    checksum, `docker load`, and check the image ID is the one you tested.
 5. **Temporary registry,** loopback only:
    `sudo docker run -d --name rehearsal-registry -p 127.0.0.1:5000:5000 -v rehearsal-registry:/var/lib/registry registry:2`,
    then `sudo docker push localhost:5000/rehearsal/document-storage:<tag>`.
-6. **Rehearsal manifest,** written from what the host holds:
+6. **Rehearsal manifest,** written from what the host holds. The smoke result in it is read from the receipt;
+   with no receipt, a receipt for another image or commit, or any result but `passed`, nothing is written:
 
    ```sh
    python3 -m scripts.rehearsal_manifest --reference <repository>@sha256:<digest> \
-     --tested-image-id sha256:<id> --archive image.tar.gz --commit <sha> \
+     --tested-image-id sha256:<id> --smoke-report <receipt.json>      --archive image.tar.gz --commit <sha> \
      --branch <branch> --out ~/rehearsal/evidence --docker-sudo
    ```
 
@@ -242,7 +245,10 @@ changed, SSH stops working: the plan guard accepts creation and teardown only.
    release and has no `/agent/` route.
 10. **External checks,** from your machine, as
     `deploy-image-oci.yml` does them, with `curl --cacert`, never `-k`. Only
-    then repeat step 8 with `finalize` instead of `deploy`.
+    then repeat step 8 with `finalize` instead of `deploy`, adding
+    `--external-checks-source operator_manual` because you ran the checks. The tool cannot see them: it records
+    the source you state (`passed_by_operator_manual_checks`) and refuses `protected_workflow` together with
+    `--rehearsal`. Only the deployment workflow's wrapper (`run_digest_deployment.sh`) states `protected_workflow`.
 
 **Smoke tests** need a sign-in the release does not have. Stop Nginx, recreate
 `api` and `agent` with `tests/stack/compose.verification.yaml` added (same image,
@@ -376,8 +382,8 @@ experiments in the recovery document were run by one operator under direction an
 
 1. `disposable.ps1 -Action verify` passes (state, cloud and host), and the host is the disposable one (`hostname` starts `dsam2lab`, address is not production's).
 2. Take a snapshot: `python3 ~/recovery/snapshot.py snapshot before --t0 <baseline t0>` and keep the file.
-3. Start the registry (`sudo docker start rehearsal-registry`), deploy the second release with a new deployment id, run the external checks, `finalize`. Confirm known-good changed only at `finalize`.
-4. Deploy a broken variant. Confirm the automatic rollback, `rollback_succeeded` and `passed`, and that known-good did not move.
+3. Start the registry (`sudo docker start rehearsal-registry`), deploy the second release with a new deployment id, run the external checks, `finalize --external-checks-source operator_manual`. Confirm known-good changed only at `finalize`, and that `last-outcome.json` says `passed_by_operator_manual_checks`.
+4. Deploy a broken variant (reuse the `C_port` or `C_exit` bundles already on the VM under `~/recovery/bundles`: the corrected manifest tool refuses to register a broken image, because no smoke test passes on it). Confirm the automatic rollback, `rollback_succeeded` and `passed`, and that known-good did not move.
 5. Kill a deployment 5 s after `replacement_started`; confirm a second deployment is refused; run `recover`.
 6. `kill -9` the API's main process; confirm it comes back by itself.
 7. Stop the database for under a minute; confirm `503` on readiness, then recovery.

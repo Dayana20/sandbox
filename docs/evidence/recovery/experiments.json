@@ -22,7 +22,7 @@
    "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
    "operator_intervention": "yes: ran the external checks and called finalize (the normal procedure)",
    "result": "pass",
-   "limitations": "A single-instance release is not zero-downtime. The tool records external_checks as passed_by_protected_workflow although the operator ran them by hand."
+   "limitations": "A single-instance release is not zero-downtime. The finalize call recorded external_checks as passed_by_protected_workflow although the operator ran the checks by hand (defect D4, fixed after the run): read it as operator-run checks."
   },
   {
    "id": "E2",
@@ -44,7 +44,8 @@
    "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
    "operator_intervention": "yes: external checks and finalize",
    "result": "pass",
-   "limitations": "Detection took 154 s although the readiness timeout is 90 s. Consistent with docker compose waiting for the API's own health check (the agent depends on a healthy API); not separately instrumented."
+   "limitations": "Detection took 154 s, longer than the 90 s readiness timeout, because the failure was raised by the docker compose step (attempt phase 'replacement'), so the readiness loop never ran. Explanation inferred from the health-check configuration (agent depends on a healthy API; 20 s start period, 30 s interval, 3 retries), not observed; the extra 41 s against experiment 4b is unexplained (about one health interval). Not a safety defect: rollback was automatic and the wait is bounded by --command-timeout. See docs/HW3-M2-RECOVERY.md.",
+   "detection_note": "replacement_started to rollback_pending; not the readiness polling time"
   },
   {
    "id": "E3",
@@ -105,7 +106,8 @@
    "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
    "operator_intervention": "yes: external checks and finalize",
    "result": "pass",
-   "limitations": "The negative case (rollback image missing locally while the registry is down) was verified by 9 existing offline tests, not live, to protect the recovery target."
+   "limitations": "The negative case (rollback image missing locally while the registry is down) was verified by 9 existing offline tests, not live, to protect the recovery target.",
+   "detection_note": "replacement_started to rollback_pending; attempt phase 'replacement' (compose step), readiness loop not reached"
   },
   {
    "id": "E5a",
@@ -181,7 +183,7 @@
    "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
    "database": "canaries and baseline rows intact; the synthetic runs of this experiment are additional rows",
    "operator_intervention": "yes, to resolve the stuck runs",
-   "result": "fail (service recovered; interrupted runs are not: defect D1)",
+   "result": "service recovered; interrupted runs did not (D1: high-priority unresolved application risk, agent owner's decision needed before launch)",
    "limitations": "Exactly-once execution is NOT claimed. Providers were in-memory fakes, so duplicated external writes could not be observed; only duplicate runs and workflows were checked."
   },
   {
@@ -198,8 +200,26 @@
    "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
    "database": "baseline rows and canaries intact",
    "operator_intervention": "yes: started the database; stuck run needs reconciliation",
-   "result": "fail (defect D2; D1 again)",
+   "result": "fail (D2: unresolved dependency error-handling issue; D1 again)",
    "limitations": "-"
+  }
+ ],
+ "evidence_integrity": {
+  "external_checks": "Every external_checks value written by these experiments' finalize calls reads passed_by_protected_workflow although the operator ran the checks (D4, fixed afterwards: the tool now records the caller's stated source).",
+  "smoke_test_result": "Release B's manifest says passed and its smoke steps were run and passed. The two broken fixtures' manifests (exit, port) also say passed, which is NOT true: no smoke test was run on them (D5, fixed afterwards: the manifest tool needs a smoke receipt)."
+ },
+ "unresolved_risks": [
+  {
+   "id": "D1",
+   "priority": "high",
+   "status": "unresolved",
+   "summary": "Agent runs interrupted by a crash or database outage stay running for ever; the agent owner must decide before launch."
+  },
+  {
+   "id": "D2",
+   "priority": "medium",
+   "status": "unresolved",
+   "summary": "Agent returns a bare 500 during a database outage, while the API returns 503 database_unavailable."
   }
  ]
 }

@@ -20,6 +20,8 @@ sudo docker push "$tag" 2>&1 | tail -2
 digest=$(sudo docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$REPO@" | head -n1)
 [ -n "$digest" ] || { echo "no registry digest recorded" >&2; exit 5; }
 echo "registry reference: $digest"
-cd "$SANDBOX" && python3 -m scripts.rehearsal_manifest --reference "$digest" --tested-image-id "$got" --archive "$archive" \
+# The smoke test (smoke.sh, run with SMOKE_REPORT set) must have been executed on this image first; its receipt is required.
+smoke=${SMOKE_REPORT:?run smoke.sh on this image with SMOKE_REPORT set, then pass the same file here}
+cd "$SANDBOX" && python3 -m scripts.rehearsal_manifest --reference "$digest" --tested-image-id "$got" --smoke-report "$smoke" --archive "$archive" \
   --commit "$commit" --branch "$branch" --out "$REC/bundles/$name" --docker-sudo
 echo "$digest" > "$REC/bundles/$name/reference.txt"

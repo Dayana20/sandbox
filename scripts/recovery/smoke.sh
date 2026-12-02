@@ -5,7 +5,9 @@
 #   smoke.sh <registry reference> <image id> <commit>
 . "$(dirname "$0")/common.sh"
 ref=${1:?reference} id=${2:?image id} commit=${3:?commit}
-fail() { echo "SMOKE FAIL: $*" >&2; sudo docker rm -f rec-smoke-api rec-smoke-agent > /dev/null 2>&1; exit 1; }
+# The receipt is what scripts.rehearsal_manifest reads: written on a pass and on a failure, bound to this image and commit.
+receipt() { [ -z "${SMOKE_REPORT:-}" ] || printf '{"image_id": "%s", "git_commit_sha": "%s", "result": "%s", "failed_step": "%s", "executed_at": "%s"}\n' "$id" "$commit" "$1" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SMOKE_REPORT"; }
+fail() { echo "SMOKE FAIL: $*" >&2; receipt failed "$*"; sudo docker rm -f rec-smoke-api rec-smoke-agent > /dev/null 2>&1; exit 1; }
 inspect() { sudo docker image inspect "$ref" --format "$1"; }
 [ "$(inspect '{{.Id}}')" = "$id" ] || fail "image id"
 [ "$(inspect '{{.Architecture}}')" = amd64 ] || fail "architecture"
@@ -28,4 +30,5 @@ for i in $(seq 1 45); do [ "$(code "http://127.0.0.1:$api/health")" = 200 ] && [
 [ "$(curl -s -m 5 "http://127.0.0.1:$agent/health")" = '{"status":"ok"}' ] || fail "agent health"
 sudo docker rm -f rec-smoke-api rec-smoke-agent > /dev/null 2>&1
 [ "$(inspect '{{.Id}}')" = "$id" ] || fail "image id changed during the smoke test"
+receipt passed ""
 echo "SMOKE PASSED: $ref"
