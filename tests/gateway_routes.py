@@ -76,6 +76,7 @@ APP_AUTH_ROUTES = {
 BEARER_ROUTES = {
     ("GET", "/v1/whoami"),
     ("GET", "/v1/projects"),
+    ("GET", "/v1/connections/trello/lists"),     # the terminal client's Trello list picker
     ("POST", "/v1/workflows"),
     ("GET", "/v1/workflows/{workflow_id}"),
     ("POST", "/v1/workflows/{workflow_id}/cancel"),

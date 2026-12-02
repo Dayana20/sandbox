@@ -419,3 +419,46 @@ def test_an_agent_run_succeeds_with_a_browser_session_through_the_gateway(stack)
                                  headers={**stack.cookie_headers(csrf=True), "Content-Type": "application/json"})
 
     assert status == 201 and data["status"] == "completed", (status, data)
+
+
+# --- the Trello list picker the terminal client uses ---------------------------------------------------------------------
+
+
+def test_the_trello_list_picker_takes_a_cli_token_through_the_gateway(stack, token):
+    # A user who has not connected Trello. The answer must come from the application's own check, which proves the token reached
+    # it, and nothing leaves this machine: the application looks the connection up before it would ever call Trello.
+    status, data, reply = stack.send(DOMAIN, "GET", "/v1/connections/trello/lists", headers={"Authorization": f"Bearer {token}"})
+
+    assert status == 409 and error_code(data) == "provider_not_connected"
+    assert "www-authenticate" not in reply.headers
+
+
+def test_the_trello_list_picker_takes_the_browser_session_too(stack):
+    status, data, _ = stack.send(DOMAIN, "GET", "/v1/connections/trello/lists", headers=stack.cookie_headers())
+
+    assert status == 409 and error_code(data) == "provider_not_connected"
+
+
+@pytest.mark.parametrize("headers", [
+    {}, {"Authorization": "Bearer sfcli_" + "A" * 43}, {"Authorization": "Bearer dev:alice"}, {"Authorization": "Basic YWxpY2U6eA=="},
+    {"Cookie": f"{SESSION_COOKIE}=not-a-session"}, {"Authorization": "Bearer sfcli_" + "A" * 42},
+])
+def test_the_trello_list_picker_refuses_every_caller_without_a_valid_credential(stack, headers):
+    status, data, reply = stack.send(DOMAIN, "GET", "/v1/connections/trello/lists", headers=headers)
+
+    assert status == 401 and error_code(data) == "unauthenticated" and "www-authenticate" not in reply.headers
+
+
+def test_the_trello_list_picker_refuses_an_expired_and_a_revoked_token(stack, token):
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert stack.send(DOMAIN, "GET", "/v1/connections/trello/lists", headers=bearer)[0] == 409
+    assert stack.send(DOMAIN, "POST", "/v1/auth/cli/logout", headers=bearer)[0] == 204
+
+    assert stack.send(DOMAIN, "GET", "/v1/connections/trello/lists", headers=bearer)[0] == 401
+
+
+def test_the_trello_list_picker_is_not_reachable_with_a_token_under_the_address_name(stack, token):
+    # The API's production origin is the domain; the address name is refused by the API (403), not given a login box.
+    status, _, reply = stack.send(ADDRESS, "GET", "/v1/connections/trello/lists", headers={"Authorization": f"Bearer {token}"})
+
+    assert status == 403 and "www-authenticate" not in reply.headers

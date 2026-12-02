@@ -403,3 +403,62 @@ def test_there_is_one_authentication_map_and_the_opt_in_file_is_gone():
     text = MAIN.read_text()
     assert len(re.findall(r'^map "\$request_method:\$request_uri" \$docstore_auth_realm \{', text, flags=re.MULTILINE)) == 1
     assert not (MAIN.parent / "slack-auth-map.conf").exists()
+
+
+# --- the terminal client's Trello list picker (GET /v1/connections/trello/lists) -----------------------------------------
+
+LISTS = "/v1/connections/trello/lists"
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_the_trello_list_picker_receives_a_valid_bearer_token_unchanged(both, name):
+    for target in (LISTS, LISTS + "?filter=open"):
+        both.forget()
+        reply = both.send(name, "GET", target, headers={"Authorization": TOKEN})
+
+        assert reply.status == 200
+        (seen,) = both.upstream.requests
+        assert authorization_seen(seen) == [TOKEN] and seen.target == target
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_the_trello_list_picker_still_takes_the_session_cookie_and_never_the_gateway_login(both, name):
+    both.send(name, "GET", LISTS, headers={"Cookie": SESSION})
+    both.send(name, "GET", LISTS, headers=both.login())
+
+    cookie_request, login_request = both.upstream.requests
+    assert ("cookie", SESSION) in cookie_request.raw and authorization_seen(cookie_request) == []
+    assert authorization_seen(login_request) == [] and both.password not in str(login_request.raw)
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("value", BAD_TOKENS)
+def test_a_malformed_or_foreign_credential_is_dropped_on_the_trello_list_picker_too(both, name, value):
+    both.send(name, "GET", LISTS, headers={"Authorization": value})
+
+    for seen in both.upstream.requests:
+        assert authorization_seen(seen) == []
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+def test_only_get_reaches_the_trello_list_picker_without_the_gateway_login(both, name, method):
+    reply = both.send(name, method, LISTS, headers={"Authorization": TOKEN})
+
+    assert reply.status == 401 and reply.headers["www-authenticate"] == gw.REALM
+    assert both.upstream.requests == []
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("target", [
+    LISTS + "/", "/" + LISTS, "//v1/connections/trello/lists", "/v1/connections/trello/lists%2f", "/v1/connections/%74rello/lists",
+    "/v1/connections/trello/../trello/lists", "/v1/connections/trello/lists/../lists", "/V1/connections/trello/lists",
+    "/v1/connections/trello/list", "/v1/connections/trello/lists.json", "/v1/connections/trello/lists;x", "/v1/connections/dropbox/lists",
+    "/v1/connections/trello/lists%00",
+])
+def test_an_odd_spelling_of_the_trello_list_picker_is_asked_for_the_gateway_login(both, name, target):
+    for extra in ({"Authorization": TOKEN}, {"Cookie": SESSION}, {}):
+        both.forget()
+        reply = both.send(name, "GET", target, headers=extra)
+        assert both.upstream.requests == [], (target, extra)
+        assert reply.status in (400, 401, 404)

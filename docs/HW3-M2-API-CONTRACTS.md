@@ -52,7 +52,7 @@ is still open. Both options that were on the table now exist, and the gateway le
 | Client | Credential | What the gateway does |
 | --- | --- | --- |
 | Browser | Session cookie `local_slack_session` (set at Slack sign-in), plus `X-CSRF-Token` (from `GET /v1/me`) on every state-changing request | Passes the cookie and the header as sent. No gateway login is asked on the sign-in, `/v1` workflow and proposal routes or the five agent run routes |
-| Terminal client | `Authorization: Bearer sfcli_...` from `documentagent login` (PKCE) | Forwards the header only on the routes that use it (`/v1/whoami`, `/v1/projects`, workflows, proposals, `/v1/auth/cli/logout` and the agent run routes), and only if it has exactly the token's shape |
+| Terminal client | `Authorization: Bearer sfcli_...` from `documentagent login` (PKCE) | Forwards the header only on the routes that use it (`/v1/whoami`, `/v1/projects`, `/v1/connections/trello/lists`, workflows, proposals, `/v1/auth/cli/logout` and the agent run routes), and only if it has exactly the token's shape |
 | Anything else | The gateway's own Basic login | Asked on every other route. It is never forwarded to the API or the agent |
 
 The API checks the credential itself on every request, and the agent forwards the caller's own credential and asks the

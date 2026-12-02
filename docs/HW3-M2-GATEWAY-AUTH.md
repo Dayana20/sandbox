@@ -37,7 +37,7 @@ spellings of the application routes, with and without a Bearer token or a cookie
 | Header | Rule |
 | --- | --- |
 | `Authorization: Basic ...` (the gateway login) | **Never forwarded**, on any route, even when it is valid |
-| `Authorization: Bearer sfcli_<43 characters>` | Forwarded **only** on the routes that use a Bearer token: `/v1/whoami`, `/v1/projects`, `POST /v1/workflows`, `GET` workflow, workflow cancel, `GET` proposal, proposal decision, `POST /v1/auth/cli/logout`, and the five agent run routes. These are the routes whose handler uses `get_api_user`; a test checks it against the code. Anywhere else the header is dropped |
+| `Authorization: Bearer sfcli_<43 characters>` | Forwarded **only** on the routes that use a Bearer token: `/v1/whoami`, `/v1/projects`, `GET /v1/connections/trello/lists`, `POST /v1/workflows`, `GET` workflow, workflow cancel, `GET` proposal, proposal decision, `POST /v1/auth/cli/logout`, and the five agent run routes. These are the routes whose handler uses `get_api_user`; a test checks it against the code. Anywhere else the header is dropped |
 | `Authorization: Bearer dev:...`, a malformed or longer or shorter token, another scheme | **Dropped at the gateway**, so production cannot be offered development sign-in |
 | `Cookie`, `X-CSRF-Token` | Passed as sent (the session cookie is `local_slack_session`, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`). Reads need no token; every write needs the session's |
 | `X-Forwarded-Proto` | **Set** to the connection's own scheme; the client's copies (even several) are replaced |
