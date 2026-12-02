@@ -162,6 +162,19 @@ class CliFamilyAccessToken(Base):
     family_id: Mapped[str] = mapped_column(ForeignKey("cli_token_families.id"), index=True)
 
 
+class SlackRequestReplay(Base):
+    """A Slack request the bot route already accepted (migration 0010).
+
+    Stored as a hash of Slack's signature. The same signed request again is a
+    replay and is refused. Rows expire after twice Slack's 5-minute window.
+    """
+
+    __tablename__ = "slack_request_replays"
+
+    signature_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class ProviderConnectionRecord(Base):
     __tablename__ = "provider_connections"
     __table_args__ = (UniqueConstraint("user_id", "provider"),)

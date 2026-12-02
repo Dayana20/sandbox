@@ -1,0 +1,189 @@
+"""The Slack bot against the team's real API and agent (fake providers, scripted model).
+
+Same workflows as the CLI, as a second interface: Slack -> bot -> API/agent.
+"""
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from conftest import RESPONSE_URL, SIGNING, Slack, make_stack
+from fastapi.testclient import TestClient
+from issue_tracker_contract import ErrorCode as IssueCode
+from issue_tracker_contract import ServiceError
+
+from docbot.app import Bot, create_app
+from docbot.config import BotConfig
+from services.agent.model import ModelTurn, ToolCall
+
+REVIEW_PATH = "/projects/ATLAS/reviews/2026-12-05.md"
+
+
+def test_unsigned_or_old_requests_are_refused_before_any_work(slack: Slack) -> None:
+    body = b"command=%2Fdocagent&text=readiness+ATLAS&team_id=T1&user_id=U_LAYA"
+    assert slack.send("/slack/commands", body, signature="v0=" + "0" * 64).status_code == 401
+    assert slack.send("/slack/commands", body, ts=str(int(time.time()) - 400)).status_code == 401
+    assert slack.posted == []
+
+
+def test_help(slack: Slack) -> None:
+    assert slack.command("help").json()["text"] == "🦉 On it..."
+    assert "/docagent readiness ATLAS" in slack.text()
+
+
+def test_readiness(slack: Slack) -> None:
+    slack.command("readiness atlas")
+
+    out = slack.text()
+    assert "Read project notes (Dropbox)" in out and "Read open issues (Trello)" in out
+    assert "Notes: 2" in out and "Open issues: 2" in out
+    assert "No review meeting scheduled" in out
+    assert "(O,O)" in out and "(^,^)" not in out  # calm owl: something is missing
+    assert RESPONSE_URL in out
+
+
+def test_review_then_approve_saves_exactly_the_shown_version(slack: Slack) -> None:
+    slack.command("review ATLAS 2026-12-05")
+
+    buttons = slack.buttons()
+    out = slack.text()
+    assert "Proposed change (nothing saved yet)" in out and REVIEW_PATH in out and "Fix login" in out
+    assert REVIEW_PATH not in slack.stack.storage.files
+
+    slack.click(buttons["approve"])
+
+    out = slack.text()
+    assert "Saved, and checked by reading it back" in out and "by u_laya" in out
+    assert '"replace_original": true' in out
+    assert REVIEW_PATH in slack.stack.storage.files
+
+
+def test_reject_saves_nothing(slack: Slack) -> None:
+    slack.command("review ATLAS 2026-12-05")
+    buttons = slack.buttons()
+    slack.text()
+
+    slack.click(buttons["reject"])
+
+    assert "rejected" in slack.text()
+    assert REVIEW_PATH not in slack.stack.storage.files
+
+
+def test_a_tampered_button_is_refused_by_the_api(slack: Slack) -> None:
+    slack.command("review ATLAS 2026-12-05")
+    approve = slack.buttons()["approve"]
+    slack.text()
+    choice = json.loads(approve["value"])
+    choice["h"] = "0" * 64
+
+    slack.click({**approve, "value": json.dumps(choice)})
+
+    assert "[error]" in slack.text()
+    assert REVIEW_PATH not in slack.stack.storage.files
+
+
+def test_someone_else_cannot_approve_my_proposal(slack: Slack) -> None:
+    slack.command("review ATLAS 2026-12-05", user="U_LAYA")
+    approve = slack.buttons()["approve"]
+    slack.text()
+
+    slack.click(approve, user="U_BOB")
+
+    assert "[error]" in slack.text()
+    assert REVIEW_PATH not in slack.stack.storage.files
+
+
+def test_a_failed_step_is_named_and_nothing_is_proposed(tmp_path: Path) -> None:
+    down = ServiceError(IssueCode.PROVIDER_ERROR, "Trello is down", provider_involved=True)
+    for stack in make_stack(tmp_path, issue_failures={"list_issues": down}):
+        slack = Slack(stack)
+        slack.command("review ATLAS 2026-12-05")
+
+        out = slack.text()
+        assert "[blocked]" in out and "Read open issues (Trello)" in out
+        assert "Nothing was proposed or saved" in out and "What to do:" in out
+        assert "approve" not in json.dumps(slack.buttons())
+
+
+def test_server_text_cannot_mention_or_link(slack: Slack) -> None:
+    slack.stack.issues.create_issue("[ATLAS] <!channel> <https://evil.example|click>")
+    slack.command("review ATLAS 2026-12-05")
+    out = slack.text()
+    assert "<!channel>" not in out and "&lt;!channel&gt;" in out
+
+
+def test_ask_the_agent_and_approve_its_proposal(stack: Any) -> None:
+    slack = Slack(stack, [[ModelTurn(tool_calls=[ToolCall("c1", "prepare_project_review",
+                                                          {"project_key": "ATLAS", "review_date": "2026-12-05"})]),
+                           ModelTurn(text="I prepared the ATLAS review.")]])
+    slack.command("ask prepare my Friday review for ATLAS")
+
+    buttons = slack.buttons()
+    out = slack.text()
+    assert "Prepare the review document" in out and "I prepared the ATLAS review." in out
+    slack.click(buttons["approve"])
+    assert REVIEW_PATH in stack.storage.files
+
+
+def test_agent_question_and_answer(stack: Any) -> None:
+    slack = Slack(stack, [
+        [ModelTurn(tool_calls=[ToolCall("c1", "ask_user", {"question": "ATLAS or BOREALIS?"})])],
+        [ModelTurn(text="BOREALIS has 1 note.")],
+    ])
+    slack.command("ask is my review ready?")
+    out = slack.text()
+    assert "ATLAS or BOREALIS?" in out and "/docagent answer run_" in out
+    run_id = out.split("/docagent answer ")[1].split(" ")[0]
+
+    slack.command(f"answer {run_id} BOREALIS")
+    assert "BOREALIS has 1 note." in slack.text()
+
+
+def test_bad_trello_list_id(slack: Slack) -> None:
+    slack.command("review ATLAS 2026-12-05 --list nope")
+    assert "24 characters" in slack.text()
+
+
+def test_without_dev_sign_in_the_api_decides_who_the_user_is(stack: Any) -> None:
+    """Real mode: the bot forwards Slack's signed request; an unlinked user gets a sign-in link."""
+    seen: list[httpx.Request] = []
+
+    def api(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(403, json={"error": {"code": "slack_not_linked", "message": "Sign in",
+                                                   "sign_in_url": "https://reviews.example/v1/auth/slack/start"}})
+
+    posted: list[dict[str, Any]] = []
+    config = BotConfig("https://reviews.example", "https://reviews.example/agent", SIGNING, "s" * 40)
+    bot = Bot(config, transport=httpx.MockTransport(api), post=lambda url, body: posted.append(body))
+    client = TestClient(create_app(config, bot))
+    from conftest import sign
+
+    body = b"command=%2Fdocagent&text=readiness+ATLAS&team_id=T1&user_id=U_NEW&response_url=x"
+    ts = str(int(time.time()))
+    client.post("/slack/commands", content=body, headers={
+        "Content-Type": "application/x-www-form-urlencoded", "X-Slack-Request-Timestamp": ts,
+        "X-Slack-Signature": sign(body, ts)})
+
+    exchange = seen[0]
+    assert exchange.url.path == "/v1/auth/slack/bot-token"
+    assert exchange.content == body  # forwarded unchanged, so the API can verify the same bytes
+    assert exchange.headers["X-Slack-Signature"] == sign(body, ts)
+    assert exchange.headers["X-Bot-Secret"] == "s" * 40
+    assert "Sign in first" in json.dumps(posted)
+
+
+def test_posts_only_go_to_slack() -> None:
+    sent: list[str] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(200)
+
+    bot = Bot(BotConfig("http://127.0.0.1:8000", "http://127.0.0.1:8001", SIGNING, "x" * 40),
+              transport=httpx.MockTransport(record))
+    bot.post("https://evil.example/steal", {"text": "x"})
+    bot.post("https://hooks.slack.com/commands/1/2/3", {"text": "x"})
+    assert sent == ["https://hooks.slack.com/commands/1/2/3"]

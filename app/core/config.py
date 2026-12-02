@@ -53,6 +53,10 @@ class Settings:
     slack_redirect_uri: str | None = os.getenv("SLACK_REDIRECT_URI")
     slack_session_secret: str | None = os.getenv("SLACK_SESSION_SECRET")
     slack_allowed_workspace_ids: str = os.getenv("SLACK_ALLOWED_WORKSPACE_IDS", "")
+    # The Slack bot (clients/slack): Slack's signing secret, and the bot's own
+    # secret for POST /v1/auth/slack/bot-token. The route exists only when both are set.
+    slack_signing_secret: str | None = os.getenv("SLACK_SIGNING_SECRET")
+    slack_bot_api_secret: str | None = os.getenv("SLACK_BOT_API_SECRET")
 
     # Durable workflow, proposal and approval state (HW3-05). PostgreSQL in
     # deployment (postgresql+psycopg://user:pass@host/db); the SQLite default
