@@ -28,6 +28,36 @@ require_db_env() {
   [ -f .env ] || die ".env is missing (cp .env.example .env); compose needs it even for database jobs"
   [ -f "$DB_ENV_FILE" ] || die "$DB_ENV_FILE is missing (copy db.env.example and set the passwords)"
   if grep -q 'change-me' "$DB_ENV_FILE"; then die "$DB_ENV_FILE still has placeholder passwords"; fi
+  require_same_compose_files
+}
+
+# The Compose file the running database was started from, as Docker recorded it
+# on the container ("" when there is no such container yet, e.g. a first start).
+running_compose_file() {
+  files=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' \
+    "$(db_container)" 2>/dev/null || true)
+  [ -n "$files" ] && basename "${files%%,*}"
+  return 0
+}
+
+# Refuse to run against a different Compose project than the live database's.
+# On a release host the database runs from compose.data.yaml; without
+# COMPOSE_FILE these scripts would address compose.yaml, miss the running
+# containers, and (for a switch-over) fail on their names. Found in the
+# independent recovery exercise on Dec 2.
+require_same_compose_files() {
+  running=$(running_compose_file)
+  # A release host (the release tool keeps .release-state/ here) always runs the
+  # database from compose.data.yaml, even when its container does not exist now.
+  if [ -z "$running" ] && [ -d .release-state ]; then running=compose.data.yaml; fi
+  [ -n "$running" ] || return 0
+  ours=$(basename "${COMPOSE_FILE:-compose.yaml}")
+  ours=${ours%%:*}
+  [ "$running" = "$ours" ] \
+    || die "the database runs from $running, but these commands would use $ours. Set COMPOSE_FILE=$running and run again (docs/runbooks/DATABASE-RECOVERY.md, 'Before you start')"
+  if [ "$running" = compose.data.yaml ] && [ -z "${DOCSTORE_IMAGE:-}" ]; then
+    die "on a release host, set DOCSTORE_IMAGE to the running release (image_reference in .release-state/known-good.json), so checks use that image instead of building one (docs/runbooks/DATABASE-RECOVERY.md, 'Before you start')"
+  fi
 }
 
 # Read one value from db.env without printing it or putting it on a command line.
@@ -47,3 +77,26 @@ wait_healthy() {
 }
 
 db_container() { printf '%s' "${DB_CONTAINER_NAME:-document-storage-db}"; }
+
+# The volume a container has mounted as PostgreSQL's data ("" if none or no container).
+mounted_volume() {
+  docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' \
+    "$1" 2>/dev/null || true
+}
+
+# The volume Compose would use: DB_VOLUME_NAME from the shell, else from .env, else the default.
+configured_volume() {
+  configured=${DB_VOLUME_NAME:-$(sed -n 's/^DB_VOLUME_NAME=//p' "${PROMOTE_ENV_FILE:-.env}" 2>/dev/null | tail -n1)}
+  printf '%s' "${configured:-docstore-pgdata}"
+}
+
+# Refuse when the configuration names another volume than the existing database
+# container uses: `compose up` would silently switch the live data to it. Only a
+# switch-over (promote_restore.sh) changes the volume, and it records the change.
+require_configured_volume() {
+  active=$(mounted_volume "$(db_container)")
+  [ -n "$active" ] || return 0  # no database container yet: a first start
+  configured=$(configured_volume)
+  [ "$configured" = "$active" ] \
+    || die "DB_VOLUME_NAME is $configured (shell or .env) but $(db_container) runs on $active; make them agree first (unset it in your shell, or fix .env). Nothing was changed"
+}
