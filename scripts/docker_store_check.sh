@@ -7,6 +7,14 @@
 #   scripts/docker_store_check.sh record <record.json>                       runtime configuration of the application container
 #   scripts/docker_store_check.sh save <directory> [image]                   docker save + verify every blob + checksum
 #   scripts/docker_store_check.sh verify <record.json> <config digest>       the post-migration checks; exit 1 on any failure
+#   scripts/docker_store_check.sh guard running|none                         exit 1 unless no container is running (running) or exists
+#                                                                            (none) AND nothing listens on the application port
+#   scripts/docker_store_check.sh wait-docker [seconds]                      wait for the Docker daemon, at most this long (default 120)
+#   scripts/docker_store_check.sh wait-health [seconds]                      wait for the application's /health, at most this long (default 300)
+#   scripts/docker_store_check.sh same <file> <file>                         exit 1 unless the two files are byte-identical (and both exist)
+#
+# The last four are for chaining with && in the procedure, so a failed guard or a timeout stops the commands after it:
+# nothing waits for ever, and a guard that cannot be evaluated (Docker not answering) FAILS rather than passing.
 #
 # APP_CONTAINER (default document-storage-api), APP_IMAGE (default sandbox-api:latest) and APP_URL
 # (default http://127.0.0.1:8000/health) can be set for another host.
@@ -17,6 +25,8 @@ IDENT="$HERE/docker_store_identity.py"
 APP_CONTAINER=${APP_CONTAINER:-document-storage-api}
 APP_IMAGE=${APP_IMAGE:-sandbox-api:latest}
 APP_URL=${APP_URL:-http://127.0.0.1:8000/health}
+APP_PORT=${APP_PORT:-8000}
+SAVE_TIMEOUT=${SAVE_TIMEOUT:-900}
 if [ "$(id -u)" = 0 ]; then DOCKER=(docker); else DOCKER=(sudo docker); fi
 
 fail=0
@@ -46,7 +56,7 @@ case "${1:-}" in
     dir=${2:?directory}; image=${3:-$APP_IMAGE}
     case "$(readlink -f "$dir")" in /var/lib/docker* | /var/lib/containerd*) echo "REFUSED: not inside Docker's own storage" >&2; exit 2 ;; esac
     umask 077; mkdir -p "$dir"; name=$(echo "$image" | tr '/:@' '___')
-    "${DOCKER[@]}" save "$image" -o "$dir/$name.tar" || { echo "docker save failed" >&2; exit 1; }
+    timeout "$SAVE_TIMEOUT" "${DOCKER[@]}" save "$image" -o "$dir/$name.tar" || { echo "docker save failed or took longer than ${SAVE_TIMEOUT}s" >&2; exit 1; }
     python3 "$IDENT" archive "$dir/$name.tar" | tee "$dir/$name.report.json"; rc=${PIPESTATUS[0]}
     (cd "$dir" && sha256sum "$name.tar" | tee "$name.tar.sha256")
     [ "$rc" = 0 ] && echo "archive verified: every blob hashes to its own name" || { echo "ARCHIVE NOT VERIFIED" >&2; exit 1; }
@@ -67,5 +77,27 @@ case "${1:-}" in
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "CHECKS FAILED: do not continue; follow the rollback"
     exit "$fail"
     ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+  guard)
+    mode=${2:?running or none}; flag=-q; [ "$mode" = none ] && flag=-aq
+    case "$mode" in running | none) ;; *) echo "guard needs running or none" >&2; exit 2 ;; esac
+    containers=$("${DOCKER[@]}" ps $flag 2> /dev/null) || { echo "FAIL  Docker does not answer, so the guard cannot be evaluated"; exit 1; }
+    count=$(printf '%s' "$containers" | grep -c .); listeners=$(ss -ltnH "sport = :$APP_PORT" 2> /dev/null | grep -c .)
+    if [ "$count" = 0 ] && [ "$listeners" = 0 ]; then echo "PASS  guard $mode: no container ($mode) and nothing listening on $APP_PORT"; exit 0; fi
+    echo "FAIL  guard $mode: containers=$count listeners_on_$APP_PORT=$listeners. Do not start anything."; exit 1
+    ;;
+  wait-docker)
+    secs=${2:-120}
+    for _ in $(seq 1 "$secs"); do "${DOCKER[@]}" info > /dev/null 2>&1 && { echo "PASS  Docker answers"; exit 0; }; sleep 1; done
+    echo "FAIL  Docker did not answer within ${secs}s" >&2; exit 1
+    ;;
+  wait-health)
+    secs=${2:-300}
+    for _ in $(seq 1 "$secs"); do [ "$(curl -s -m 3 "$APP_URL")" = '{"status":"ok"}' ] && { echo "PASS  health ok"; exit 0; }; sleep 1; done
+    echo "FAIL  health did not become ok within ${secs}s" >&2; exit 1
+    ;;
+  same)
+    [ -f "${2:-}" ] && [ -f "${3:-}" ] && cmp -s "$2" "$3" && { echo "PASS  $2 and $3 are identical"; exit 0; }
+    echo "FAIL  $2 and $3 differ or one is missing" >&2; exit 1
+    ;;
+  *) sed -n '2,21p' "$0"; exit 2 ;;
 esac

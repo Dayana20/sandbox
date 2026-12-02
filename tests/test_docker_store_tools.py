@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -135,3 +136,93 @@ def test_the_external_checks_only_read_and_never_send_a_body_or_a_login():
     for forbidden in ("--data", " -d ", " -F ", " -T ", "-X PUT", "-X DELETE", "-X PATCH", " -u ", "--user", "-k ", "--insecure", "Authorization"):
         assert forbidden not in code
     assert code.count("-X POST") == 2 and "Content-Length: 158334977" in code   # one unauthenticated POST and one announced-size POST, no body sent
+
+
+# --- the procedure's safety properties: bounded, halting, fail-closed ---------------------------------------------------
+
+DOCS = SCRIPTS.parent / "docs"
+PROCEDURE_DOCS = {name: (DOCS / name).read_text(encoding="utf-8") for name in ("HW3-M2-PRODUCTION-DOCKER-MIGRATION.md", "HW3-M2-DOCKER-MIGRATION-CHECKLIST.md")}
+
+
+@pytest.mark.parametrize("name", sorted(PROCEDURE_DOCS))
+def test_the_procedure_never_waits_for_ever_or_prints_a_stop_that_does_not_stop(name: str):
+    text = PROCEDURE_DOCS[name]
+    assert re.search(r"(until|while) [^\n]*; do", text) is None     # no polling loop in any command
+    assert "while true" not in text
+    for non_halting in ('|| echo "STOP', '|| { echo "STOP', "|| false"):
+        assert non_halting not in text
+
+
+@pytest.mark.parametrize("name", sorted(PROCEDURE_DOCS))
+def test_the_slow_commands_run_under_a_timeout_and_the_rollback_never_overwrites_an_unknown_daemon_json(name: str):
+    text = PROCEDURE_DOCS[name]
+    assert "sudo timeout 180 systemctl restart docker" in text and "systemctl restart docker && until" not in text
+    assert "sudo timeout 300 docker compose up -d --no-build --pull never" in text
+    assert "$CK wait-docker 120" in text and "$CK wait-health 300" in text
+    assert "$CK same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json && sudo cp ~/docker-migration/rollback-daemon.json" in text
+    assert "--build " not in text.replace("Never `--build`", "").replace("never `--build`", "")
+
+
+def test_the_plan_bounds_the_image_load_and_checks_both_guards_before_every_start():
+    plan = PROCEDURE_DOCS["HW3-M2-PRODUCTION-DOCKER-MIGRATION.md"]
+    assert "sudo timeout 600 docker load -i" in plan
+    assert plan.count("$CK guard none") >= 2 and plan.count("$CK guard running") >= 3
+
+
+def shim(directory: Path, name: str, body: str) -> None:
+    path = directory / name
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8", newline="\n")
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def fake_host(tmp_path: Path) -> dict[str, str]:
+    """A directory of stand-ins for docker, sudo, ss and curl, controlled by environment variables."""
+    shim(tmp_path, "sudo", 'exec "$@"\n')
+    shim(tmp_path, "docker", '[ "$FAKE_DOCKER" = down ] && exit 1\ncase "$1" in\n  info) exit 0 ;;\n  ps) case "$2" in -aq) printf "%s" "$FAKE_ALL" ;; *) printf "%s" "$FAKE_RUNNING" ;; esac ;;\nesac\n')
+    shim(tmp_path, "ss", 'printf "%s" "$FAKE_LISTEN"\n')
+    shim(tmp_path, "curl", '[ "$FAKE_HEALTH" = down ] && exit 7\nprintf \'{"status":"ok"}\'\n')
+    import os
+    return {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "FAKE_DOCKER": "up", "FAKE_RUNNING": "", "FAKE_ALL": "", "FAKE_LISTEN": "", "FAKE_HEALTH": "up"}
+
+
+def run_check(env: dict[str, str], *args: str, **changes: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["bash", str(SCRIPTS / "docker_store_check.sh"), *args], env={**env, **changes}, capture_output=True, text=True, timeout=60, check=False)
+
+
+needs_posix = pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="runs the script with POSIX stand-ins")
+
+
+@needs_posix
+def test_the_guards_pass_only_when_nothing_runs_and_nothing_listens_and_fail_closed(fake_host: dict[str, str]):
+    assert run_check(fake_host, "guard", "running").returncode == 0 and run_check(fake_host, "guard", "none").returncode == 0
+    assert run_check(fake_host, "guard", "running", FAKE_RUNNING="abc\n").returncode == 1
+    assert run_check(fake_host, "guard", "running", FAKE_LISTEN="LISTEN 0 4096 127.0.0.1:8000\n").returncode == 1
+    stopped = {"FAKE_ALL": "abc\n"}                                                     # a stopped container exists
+    assert run_check(fake_host, "guard", "running", **stopped).returncode == 0
+    assert run_check(fake_host, "guard", "none", **stopped).returncode == 1
+    down = run_check(fake_host, "guard", "running", FAKE_DOCKER="down")                 # cannot be evaluated: must NOT pass
+    assert down.returncode == 1 and "cannot be evaluated" in down.stdout
+    assert run_check(fake_host, "guard", "sometimes").returncode == 2
+
+
+@needs_posix
+def test_the_waits_succeed_at_once_and_give_up_on_time(fake_host: dict[str, str]):
+    import time
+    assert run_check(fake_host, "wait-docker", "3").returncode == 0 and run_check(fake_host, "wait-health", "3").returncode == 0
+    for mode, change in (("wait-docker", {"FAKE_DOCKER": "down"}), ("wait-health", {"FAKE_HEALTH": "down"})):
+        started = time.monotonic()
+        result = run_check(fake_host, mode, "2", **change)
+        assert result.returncode == 1 and "within 2s" in result.stderr
+        assert time.monotonic() - started < 15
+
+
+@needs_posix
+def test_a_failed_guard_stops_a_chain_and_same_refuses_a_different_or_missing_file(fake_host: dict[str, str], tmp_path: Path):
+    chain = subprocess.run(["bash", "-c", f'bash {SCRIPTS / "docker_store_check.sh"} guard running && echo SHOULD-NOT-PRINT'],
+                           env={**fake_host, "FAKE_RUNNING": "abc\n"}, capture_output=True, text=True, timeout=60, check=False)
+    assert "SHOULD-NOT-PRINT" not in chain.stdout and chain.returncode == 1
+    (tmp_path / "a").write_text("x"), (tmp_path / "b").write_text("x"), (tmp_path / "c").write_text("y")
+    assert run_check(fake_host, "same", str(tmp_path / "a"), str(tmp_path / "b")).returncode == 0
+    assert run_check(fake_host, "same", str(tmp_path / "a"), str(tmp_path / "c")).returncode == 1
+    assert run_check(fake_host, "same", str(tmp_path / "a"), str(tmp_path / "missing")).returncode == 1

@@ -20,6 +20,7 @@ Machine-readable: [preparation.json](evidence/docker-migration/preparation.json)
 | Fresh encrypted host configuration backup | 128 members: `.env`, `secrets/`, `compose.yaml`, all of `/etc/nginx` (both gateway files, the login file), all of `/etc/letsencrypt` (both certificates, their keys, renewal settings and the deploy hook), the renewal cron file, `/etc/docker` (empty), `/etc/containerd`, the SSH daemon settings, the authorized keys and the runtime record. Decrypts to the checksum taken while streaming; SSH host private keys deliberately excluded. Plus an encrypted text capture of the runtime state (603 lines: versions, store, container configuration without values, firewall, listeners, effective Nginx configuration, certificates, cron, file modes, effective SSH settings) with no secret value in it |
 | Original containerd store untouched | `/var/lib/containerd` **2,483,288 KiB before and after**; the same single image and container in it; `docker diff` unchanged; nothing pruned |
 | Application healthy after the preparation | Same container, same start time, 0 restarts; `/health` ok; **20 of 20 external checks pass again**; Nginx valid and active |
+| OCI boot-volume backup | **Created by the operator, reported:** `document-storage-api-pre-docker-store-migration-20261202`, `FULL`, `AVAILABLE`, 9 GB unique, Free-tier retained, 2026-12-02 02:53:43 UTC ([section 2](#2-fresh-oci-boot-volume-backup-created-by-the-operator)). Not seen by me |
 | Certificates (no change made) | Address certificate valid 2026-12-02 00:25:23 to **2026-12-08 16:25:22 UTC** (renewed by the scheduled job); domain certificate valid 2026-12-01 18:41:43 to **2027-03-01 18:41:42 UTC**; two cron lines present; the expired staging certificate untouched |
 | Commands checked against the host | `dockerd --validate` on the host accepts both exact configuration texts (forward and rollback, files in `~/docker-migration`; `/etc/docker` untouched) and refuses a broken one; `docker compose up -d --no-build --pull never --dry-run` reports only `Running`; `docker compose config -q` succeeds; `daemon.json` still absent; the flags the procedure uses exist on the host |
 | The verify tool on the real host | Run against the current containerd state it fails exactly the three identity checks it should (store, image ID, container image) and passes platform, single container, **runtime configuration unchanged** and health. That is the expected result before the migration |
@@ -31,31 +32,37 @@ or committed. A passphrase next to its backups protects against a copied file, n
 your password manager and, if you prefer, re-encrypt with a passphrase you choose:
 `gpg -d <file>.gpg | gpg --symmetric --cipher-algo AES256 -o <new>.gpg`.
 
-## 2. Operator action still open: fresh OCI boot-volume backup
+## 2. Fresh OCI boot-volume backup: created by the operator
 
-**Not created.** It is a billable-class resource and needs your authorization. Cost, from the project's own earlier analysis
-([adoption runbook](HW3-M2-ADOPTION-RUNBOOK.md#1-boot-volume-backup)): Oracle's Always Free allowance is **five volume
-backups in total**; one existed at the last inventory (`docstore-pre-terraform-adoption-20261130`, a full backup of the 50 GB
-volume, 8 GB stored, `AVAILABLE`). A second is within the allowance and **expected to cost nothing**. If the count is already 5
-or more, or the allowance does not apply, the earlier audit's Object Storage price (0.0255 USD per GB-month, **not confirmed for
-volume backups**) gives about **0.2 USD a month for 8 GB and at most about 1.3 USD for the full 50 GB** while it is kept. It
-does not stop or slow the instance (a crash-consistent copy). The current count and billing state were **not** re-verified, because
-that needs your OCI key passphrase.
+**Operator-reported, 2026-12-02. I did not see OCI** (that needs the operator's key passphrase), so this is recorded as reported,
+not independently verified.
 
-In your own PowerShell window (the CLI asks for the passphrase; do not paste output into chat):
+| Field | Reported value |
+| --- | --- |
+| Name | `document-storage-api-pre-docker-store-migration-20261202` |
+| Lifecycle state | `AVAILABLE` |
+| Type and source | `FULL`, `MANUAL` |
+| Volume size / unique backup size | 50 GB / **9 GB** |
+| Free-tier retained | **true** |
+| Created | **2026-12-02 02:53:43 UTC**, after the image archive (02:23) and the host configuration backup (02:2x), and with no change to the host since |
+
+**Cost.** Oracle reports the backup as retained within the Free Tier, which is what the allowance of five volume backups
+predicted ([adoption runbook](HW3-M2-ADOPTION-RUNBOOK.md#1-boot-volume-backup)). One existed at the last inventory
+(`docstore-pre-terraform-adoption-20261130`, 8 GB stored), so this is the second. The expected cost is none. If it were ever
+charged, the project's earlier unconfirmed Object Storage price (0.0255 USD per GB-month) gives about **0.23 USD a month** for
+the 9 GB stored. The operator still checks Cost Analysis the next day. The backup is crash-consistent and did not stop or slow the
+instance; the application was healthy afterwards (section 6).
+
+**Retention.** Keep it until the migration is accepted and the M2 release has run on the migrated host, then decide whether to
+delete it. Do not delete the earlier pre-adoption backup in the meantime.
+
+To re-check it yourself before the window (read-only; the CLI asks for the passphrase; do not paste output into chat):
 ```powershell
-# 1. Count what exists (read-only). Continue only if boot + block is 4 or fewer.
-$tfvars = Get-Content .\infra\terraform\envs\production\terraform.tfvars -Raw
+$tfvars = Get-Content .\infra	erraform\envs\production	erraform.tfvars -Raw
 $t = [regex]::Match($tfvars, 'ocid1\.tenancy\.[a-z0-9.\-]+').Value
-"boot backups:  $(@((oci bv boot-volume-backup list --compartment-id $t --all | ConvertFrom-Json).data | Where-Object { $_ }).Count)"
-"block backups: $(@((oci bv backup list --compartment-id $t --all | ConvertFrom-Json).data | Where-Object { $_ }).Count)"
-# 2. On the VM first: sudo sync   (do not stop or reboot it). Then create the backup:
-$boot = (Get-Content "$env:USERPROFILE\.docstore\inventory\boot-volume.json" -Raw | ConvertFrom-Json).data.id
-oci bv boot-volume-backup create --boot-volume-id $boot --type FULL --display-name "document-storage-api-pre-docker-store-migration-20261202" --wait-for-state AVAILABLE
+(oci bv boot-volume-backup list --compartment-id $t --all | ConvertFrom-Json).data | Where-Object { $_.'display-name' -like 'document-storage-api-pre-docker-store-migration*' } |
+  Select-Object 'display-name','lifecycle-state',type,'unique-size-in-gbs','time-created'
 ```
-Note the name, time and state in the evidence; check Cost Analysis the next day; keep it until the migration is accepted and the
-M2 release has run, then decide on deleting it. (Console equivalent: Storage, Boot Volumes, `document-storage-api`, Backups,
-Create Boot Volume Backup, type **Full**, no policy.)
 
 ## 3. Maintenance-window checklist
 
@@ -65,7 +72,8 @@ the stop: the rollback). Commands marked *host* run over SSH on production; *lap
 ### T minus one day
 
 - [ ] Written approval from the owner for the plan and this window; operator and observer named; both have read plan sections 7 and 8.
-- [ ] The boot-volume backup above is `AVAILABLE` (time: ______). The backup passphrase is in the password manager.
+- [x] The boot-volume backup is `AVAILABLE` (reported: `document-storage-api-pre-docker-store-migration-20261202`, created 2026-12-02 02:53:43 UTC, 9 GB, Free-tier retained). Re-check it with the command in section 2 if you want it first-hand.
+- [ ] The backup passphrase is in the password manager.
 - [ ] The observer has re-run the laptop archive verification: `gpg -d m1-image-<stamp>.tar.gpg | sha256sum` prints `1a1b0c61…745d`.
 - [ ] A quiet window is chosen and **announced to the team at least one hour before** (the team's rule for planned maintenance).
 
@@ -86,7 +94,7 @@ the stop: the rollback). Commands marked *host* run over SSH on production; *lap
 
 **Prober** (*laptop*; run in its own window; one request a second):
 ```sh
-while true; do printf '%s %s\n' "$(date +%s.%N)" "$(curl -s -m 3 -o /dev/null -w '%{http_code}' https://syncflow.duckdns.org/health)"; sleep 1; done > prober.txt
+for _ in $(seq 1 3600); do printf '%s %s\n' "$(date +%s.%N)" "$(curl -s -m 3 -o /dev/null -w '%{http_code}' https://syncflow.duckdns.org/health)"; sleep 1; done > prober.txt   # stops by itself after an hour
 # afterwards: seconds of outage = lines whose second column is not 200
 awk '$2 != 200 {n++} END {print n+0, "failed probes"}' prober.txt
 ```
@@ -115,19 +123,22 @@ the hard limit: if the application is not healthy and verified, roll back.**
 be recreated, `verify` fails or the runtime configuration differs; `/health` is not ok 5 minutes after the recreate; any gateway
 check fails on either name; the inputs' hashes changed; or T+15 passes.
 
-**Rollback** (same as plan section 8; stop the new container by hand first, and never just delete the file):
+**Rollback** (same as plan section 8). Every line is a `&&` chain: it stops at its first failure, **and a FAIL or a timeout means
+you do not run the next line.** Nothing waits for ever, and the guards fail closed. Stop the new container by hand first; never
+just delete the file:
 ```sh
-sudo docker stop -t 30 document-storage-api
-[ "$(sudo docker ps -q | wc -l)" = 0 ] && [ "$(sudo ss -ltnH 'sport = :8000' | wc -l)" = 0 ] || echo "STOP: something is running"
-sudo cp ~/docker-migration/rollback-daemon.json /etc/docker/daemon.json
-sudo dockerd --validate --config-file /etc/docker/daemon.json && sudo systemctl restart docker
-until sudo docker info > /dev/null 2>&1; do sleep 1; done; sudo docker info -f '{{.Driver}} {{.DriverStatus}}'   # containerd again
-sudo docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'                                                # the ORIGINAL, image sha256:8a6aa002949eb2f5...
-sudo docker start document-storage-api
-until [ "$(curl -s -m 3 http://127.0.0.1:8000/health)" = '{"status":"ok"}' ]; do sleep 1; done
+CK="bash $HOME/docker-migration/docker_store_check.sh"
+sudo docker stop -t 30 document-storage-api; $CK guard running                       # PASS: nothing running, nothing on 8000 (skip if Docker does not answer)
+$CK same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json && sudo cp ~/docker-migration/rollback-daemon.json /etc/docker/daemon.json \
+  && sudo dockerd --validate --config-file /etc/docker/daemon.json && sudo timeout 180 systemctl restart docker && $CK wait-docker 120 \
+  && sudo docker info -f '{{.Driver}} {{.DriverStatus}}'                             # containerd again: overlayfs [[driver-type io.containerd.snapshotter.v1]]
+sudo docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'                      # the ORIGINAL, image sha256:8a6aa002949eb2f5...
+$CK guard running && sudo docker start document-storage-api && $CK wait-health 300
 ```
-Then the same outside checks. If the original container will not start: `cd ~/sandbox && sudo docker compose up -d --no-build --pull never`.
-Last resort, the owner's decision: restore the boot-volume backup.
+If `same` fails because `daemon.json` does not exist, the store was never switched: skip the second line. If it exists but differs,
+stop and review it by hand (do not overwrite it). Then the same outside checks. If the original container will not start:
+`$CK guard running && cd ~/sandbox && sudo timeout 300 docker compose up -d --no-build --pull never && $CK wait-health 300`.
+Last resort, the owner's decision: restore the boot-volume backup (now available, section 2).
 
 ### After the window
 
@@ -157,7 +168,30 @@ curl -i -u <your login> https://syncflow.duckdns.org/health/provider            
 | Owner | Action |
 | --- | --- |
 | Owner | Written approval of the plan and the window (plan section 11) |
-| Operator (OCI key passphrase) | The boot-volume backup in section 2, with the count and cost check |
-| Operator | Move the backup passphrase into the password manager; optionally re-encrypt |
-| Operator and observer | The window, with this checklist |
+| Operator | Move the backup passphrase into the password manager; optionally re-encrypt. Check Cost Analysis the day after the backup |
+| Operator and observer | Copy the **updated** `docker_store_check.sh` to the host if it is older than this PR's (the window uses its `guard`, `wait-docker`, `wait-health` and `same` modes); run the window with this checklist |
 | Team | Review of the pull request carrying these documents and tools (it changes no production setting) |
+
+## 6. Are the technical pre-maintenance requirements satisfied?
+
+**Yes. Nothing technical stands between this and the window; what remains is authorization.** Checked against the plan and the
+checklist on 2026-12-02:
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Host identity, M1 release, store, configuration, capacity, external health | **Satisfied** (re-confirmed after the OCI backup) | section 1; same container, same image, 0 restarts, 20 of 20 external checks |
+| No drift from the plan | **Satisfied** | 34 facts identical |
+| Reviewed tools on the host, in a dedicated directory | **Satisfied** (updated tool copied; see below) | hashes equal the commit |
+| Exact image archive, configuration digest equal to the required value | **Satisfied** | 17 of 17 blobs; `sha256:40a35438…` |
+| Encrypted laptop copy independently verified | **Satisfied** | decrypts to the expected checksum; wrong passphrase fails |
+| Fresh encrypted host configuration backup | **Satisfied** | 128 members, decrypts to its checksum |
+| Fresh OCI boot-volume backup | **Satisfied, operator-reported** | section 2; not seen by me |
+| Original containerd store untouched | **Satisfied** | 2,483,288 KiB before and after |
+| Certificates recorded, TLS unchanged | **Satisfied** | address to 2026-12-08 16:25 UTC, domain to 2027-03-01 |
+| Commands reviewed against the host | **Satisfied** | `dockerd --validate`, compose dry run, the verify tool in its expected state |
+| Rollback safety: halting chains, fail-closed guards, daemon.json never overwritten, bounded waits and timeouts | **Satisfied** (corrected in this change) | the plan, section 8, and the checklist's rollback block; the new check modes ran on the host |
+| Two containers never at once | **Satisfied** | five guards, each a command in the procedure |
+| Merge conflicts | **None** | PR #99 reports mergeable and clean; it adds files only |
+
+**Not technical, still open:** the owner's written approval, the named operator and observer, the announced window, and the
+password-manager step. **Not measured:** the interruption on production (inferred 1.5 to 4 minutes) and a reboot.

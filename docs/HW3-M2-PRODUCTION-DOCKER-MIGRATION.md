@@ -225,45 +225,49 @@ go to [section 8](#8-rollback) if the application is down.
 
 ### 7.2 During the window
 
+**How the commands below stop.** Every command line is a `&&` chain: it halts at its first failure, so a failed guard or a
+timeout means **the next command does not run and you do not start the next step**. Nothing waits for ever (every wait has a
+limit, and `docker save`, `docker load`, `compose up` and `systemctl restart` run under `timeout`), and the guards fail
+closed (if Docker does not answer, a guard fails; it does not pass). Set the helper once in the shell you use for the window:
+```sh
+CK="bash $HOME/docker-migration/docker_store_check.sh"
+```
+
 1. **Go/no-go checkpoint.** Both endpoints answer `/health` 200 from outside; `sudo docker ps` shows one container; the archive
    checksum still verifies: `(cd "$(cat ~/docker-migration/backup-dir)" && sudo sha256sum -c sandbox-api_latest.tar.sha256)`;
    no upload in flight: `sudo ss -tn state established '( sport = :8000 )' | tail -n +2 | wc -l` is 0 (an interrupted upload
    is retried by its client; a retry of one that did complete returns 409, as the service never overwrites).
 2. **Stop the application by hand** (this is also what stops it restarting):
    ```sh
-   sudo docker stop -t 30 document-storage-api
-   sudo docker inspect document-storage-api --format '{{.State.Status}} {{.State.ExitCode}}'     # exited 0
+   sudo docker stop -t 30 document-storage-api && sudo docker inspect document-storage-api --format '{{.State.Status}} {{.State.ExitCode}}' && $CK guard running
+   # exited 0, then: PASS  guard running: no container (running) and nothing listening on 8000
    ```
+   The service is now down; Nginx answers 502. Note the time. **Do not continue unless the guard prints PASS.** (If the
+   stop itself fails, do not go on: see the rollback triggers.)
+3. **Write the one setting, validate it, never overwrite an existing file.** The text is the prepared, already validated file
+   `~/docker-migration/forward-daemon.json`:
    ```sh
-   sudo docker ps -q | wc -l                         # 0: no container is running
-   sudo ss -ltnH 'sport = :8000' | wc -l             # 0: nothing listens on 8000
-   ```
-   The service is now down; Nginx answers 502. Note the time. **Do not continue unless both numbers are 0.**
-3. **Write the one setting, validate it, never overwrite an existing file:**
-   ```sh
-   sudo test ! -e /etc/docker/daemon.json || { echo "STOP: daemon.json exists now; review it and merge by hand"; false; }
-   printf '{\n  "features": {\n    "containerd-snapshotter": false\n  }\n}\n' | sudo tee /etc/docker/daemon.json > /dev/null
-   sudo dockerd --validate --config-file /etc/docker/daemon.json          # must say: configuration OK
+   sudo test ! -e /etc/docker/daemon.json && sudo cp ~/docker-migration/forward-daemon.json /etc/docker/daemon.json \
+     && sudo dockerd --validate --config-file /etc/docker/daemon.json && $CK same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json
+   # configuration OK, then: PASS  ... are identical.   If daemon.json already exists the chain stops: review it by hand and merge, never overwrite.
    ```
 4. **Restart Docker and confirm the classic store:**
    ```sh
-   sudo systemctl restart docker && until sudo docker info > /dev/null 2>&1; do sleep 1; done
-   sudo docker info -f '{{.Driver}} {{.DriverStatus}}'        # overlay2 [[Backing Filesystem extfs] ...]: no io.containerd.snapshotter
-   sudo docker ps -a -q | wc -l; sudo docker image ls -q | wc -l       # 0 and 0: the old store is invisible, not deleted
-   sudo ss -ltnH 'sport = :8000' | wc -l                               # still 0
+   sudo timeout 180 systemctl restart docker && $CK wait-docker 120 && sudo docker info -f '{{.Driver}} {{.DriverStatus}}' && $CK guard none
+   # PASS Docker answers; overlay2 [[Backing Filesystem extfs] ...] (no io.containerd.snapshotter); PASS guard none
+   sudo docker image ls -q | wc -l                                     # 0: the old store is invisible, not deleted
    ```
 5. **Load the verified archive and check its identity:**
    ```sh
-   sudo docker load -i "$(cat ~/docker-migration/backup-dir)/sandbox-api_latest.tar"
-   sudo docker image inspect sandbox-api:latest --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}}'
+   sudo timeout 600 docker load -i "$(cat ~/docker-migration/backup-dir)/sandbox-api_latest.tar" \
+     && sudo docker image inspect sandbox-api:latest --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}}'
    # sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77 linux/amd64 appuser
    ```
 6. **Recreate without building or pulling** (from the existing Compose project; the network `sandbox_default` is kept). The
-   guard comes first: it refuses to start anything while any container exists or anything listens on 8000:
+   guard comes first: it refuses to start anything while any container exists or anything listens on 8000, and the wait for
+   health gives up after 5 minutes (the rollback trigger):
    ```sh
-   [ "$(sudo docker ps -aq | wc -l)" = 0 ] && [ "$(sudo ss -ltnH 'sport = :8000' | wc -l)" = 0 ] || { echo "STOP: not clean"; false; }
-   cd ~/sandbox && sudo docker compose up -d --no-build --pull never
-   until [ "$(curl -s -m 3 http://127.0.0.1:8000/health)" = '{"status":"ok"}' ]; do sleep 1; done
+   $CK guard none && cd ~/sandbox && sudo timeout 300 docker compose up -d --no-build --pull never && $CK wait-health 300
    ```
    **Never `--build`, never a bare `docker compose up` that could build.** Note the time: that is the interruption.
 7. **Verify** with the check script, which fails closed:
@@ -303,29 +307,31 @@ from the record (`verify` fails); `/health` is not ok within 5 minutes of the re
 the input files' hashes changed; or the window's agreed limit (propose **15 minutes from the stop**) passes. Whoever is
 operating decides; nobody needs permission to roll back.
 
-1. **Stop the new container by hand**, if it exists, so it cannot restart on its own and no two instances can ever run:
-   `sudo docker stop -t 30 document-storage-api` (if Docker is not answering, skip to step 2). Then
-   `sudo docker ps -q | wc -l` must be 0 and `sudo ss -ltnH 'sport = :8000' | wc -l` must be 0.
-2. **Write the rollback setting. Do not just delete the file** (the engine would stay on overlay2):
+1. **Stop the new container by hand**, if it exists, so it cannot restart on its own and no two instances can ever run
+   (`CK` is the helper set at the start of 7.2). If Docker is not answering, skip to step 2:
    ```sh
-   printf '{\n  "features": {\n    "containerd-snapshotter": true\n  }\n}\n' | sudo tee /etc/docker/daemon.json > /dev/null
-   sudo dockerd --validate --config-file /etc/docker/daemon.json
-   sudo systemctl restart docker && until sudo docker info > /dev/null 2>&1; do sleep 1; done
-   sudo docker info -f '{{.Driver}} {{.DriverStatus}}'      # overlayfs [[driver-type io.containerd.snapshotter.v1]]
+   sudo docker stop -t 30 document-storage-api; $CK guard running        # PASS: nothing running, nothing on 8000
    ```
+2. **Write the rollback setting. Do not just delete the file** (the engine would stay on overlay2). The chain first checks that
+   `daemon.json` is still exactly the file this procedure wrote, so an unrelated setting is never overwritten:
+   ```sh
+   $CK same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json && sudo cp ~/docker-migration/rollback-daemon.json /etc/docker/daemon.json \
+     && sudo dockerd --validate --config-file /etc/docker/daemon.json && sudo timeout 180 systemctl restart docker && $CK wait-docker 120 \
+     && sudo docker info -f '{{.Driver}} {{.DriverStatus}}'      # overlayfs [[driver-type io.containerd.snapshotter.v1]]
+   ```
+   If `same` fails because `daemon.json` **does not exist**, the store was never switched: go to step 3. If it exists but
+   **differs**, stop and review it by hand; do not overwrite it.
 3. **Check the original is back**, then start **the original container** (not a rebuild, not a pull), only if nothing is
    running and nothing listens on 8000:
    ```sh
    sudo docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'   # document-storage-api Exited (0) ... sha256:8a6aa002949eb2f5...
-   [ "$(sudo docker ps -q | wc -l)" = 0 ] && [ "$(sudo ss -ltnH 'sport = :8000' | wc -l)" = 0 ] || { echo "STOP: something is running"; false; }
-   sudo docker start document-storage-api
-   until [ "$(curl -s -m 3 http://127.0.0.1:8000/health)" = '{"status":"ok"}' ]; do sleep 1; done
+   $CK guard running && sudo docker start document-storage-api && $CK wait-health 300
    ```
 4. **Verify**: the container's image is `sha256:8a6aa002949eb2f51166af1089f092399469461a54e0357e7835093d8e9c2972` (the original
    index digest), `docker_store_check.sh inventory` reports the containerd store and the same image, the outside checks of
    step 7.2.8 pass, and `sudo docker ps -q | wc -l` is 1.
 5. **If the original container will not start**, recreate it from the original image, which is still in the containerd store:
-   `cd ~/sandbox && sudo docker compose up -d --no-build --pull never`. If the Docker service itself cannot start with either
+   `$CK guard running && cd ~/sandbox && sudo timeout 300 docker compose up -d --no-build --pull never && $CK wait-health 300`. If the Docker service itself cannot start with either
    setting, read `sudo journalctl -u docker -n 80`; the last resort is restoring the boot volume backup taken in step 7.1.6,
    which is the owner's decision (it replaces the disk).
 6. **Afterwards** leave `daemon.json` with the explicit `true` (a stable, valid state), keep the archive and every record, and
