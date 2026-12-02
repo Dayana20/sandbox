@@ -3,7 +3,7 @@
 This document has two parts. **Part A** is the Milestone 2 design: what the Project Review Agent does today on `hw3-milestone2`, what changed from the Nov 24 plan, and what is still planned. **Part B** is the Milestone 1 design for composing the three services, kept as it was reviewed.
 
 - **Authors:** Shini Agarwal (Part A, execution API, database). Agent service and observability by Annie Jain; sign-in by Dayana Alejandro; deployment by Yashwanth Kasanneni; CLI by Laya Mangalagiri.
-- **Status:** In review for Milestone 2 (due Dec 2, 2026). Last updated Dec 1, 2026.
+- **Status:** In review for Milestone 2 (due Dec 2, 2026). Last updated Dec 2, 2026. Becomes final with the team's launch decision (A8).
 - **Internal reviewer:** Laya Mangalagiri, reviewed Dec 1. Comments and answers are in section A10.
 - **Plan this replaces:** the team's Nov 24 design proposal (v4). Section A7 lists every difference and why.
 - **Detail documents:** the workflow endpoints are in [docs/WORKFLOW_API.md](docs/WORKFLOW_API.md), the agent in [docs/AGENT.md](docs/AGENT.md), operations and SLOs in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md), partner contract capabilities in [docs/CONTRACT_INVENTORY.md](docs/CONTRACT_INVENTORY.md), the database and recovery in [docs/HW3-M2-DATABASE.md](docs/HW3-M2-DATABASE.md), releases and rollback in [docs/HW3-M2-RELEASE-ENGINEERING.md](docs/HW3-M2-RELEASE-ENGINEERING.md), and what clients send in [docs/HW3-M2-API-CONTRACTS.md](docs/HW3-M2-API-CONTRACTS.md).
@@ -91,7 +91,11 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 - Agent tests and evaluations: `tests/agent/` with a scripted model, and real-model evaluations with an improvement round in [docs/evals/README.md](docs/evals/README.md) (gpt-6-luna, 35 of 35 in the final round, about $0.0006 per task).
 - CLI sessions against the real API and agent with fake providers, including a forced Trello failure: `clients/cli/tests/test_shell.py`, run in CI. To run it by hand: `clients/cli/dev/local_stack.py --fail issues`.
 - Launch criteria, capacity and dependency-failure tests: [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
-- SLOs and load test results: [docs/SLO-RESULTS.md](docs/SLO-RESULTS.md).
+- SLOs and load test results: [docs/SLO-RESULTS.md](docs/SLO-RESULTS.md); capacity and overload on the disposable VM: [docs/HW3-M2-CAPACITY.md](docs/HW3-M2-CAPACITY.md).
+- Release recovery on the disposable VM (automatic rollback, interrupted deployment, crashes, database outage): [docs/HW3-M2-RECOVERY.md](docs/HW3-M2-RECOVERY.md), run by its author. The same rollback repeated independently by Shini, who did not write the runbook: detection 111 s, rollback 52 s, outage seen outside 139 s, data identical afterwards (#113, `docs/evidence/recovery/independent-shini-2026-12-02.md`).
+- The readiness assessment for the whole release: [docs/HW3-M2-OPERATIONAL-READINESS.md](docs/HW3-M2-OPERATIONAL-READINESS.md).
+- Database roles checked as the real roles on PostgreSQL in CI: [tests/test_db_role_privileges.py](tests/test_db_role_privileges.py) (the API may delete only pending OAuth transactions; the agent reaches only `agent_runs`).
+- A cold run of the CLI by Annie, who did not write it, with the fixes for where she got stuck (#112).
 
 ## A7. What changed from the Nov 24 plan
 
@@ -99,11 +103,11 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 
 **Issues.** The plan said "issues for the project". Team 4's `Issue` has only an id and a title, so we match the project key in the title. (Mismatch 3.)
 
-**Trello credentials.** The plan had per-user Trello connections. Team 4's package reads credentials only from environment variables, so every user shares one test Trello account. This is a launch restriction. (Mismatch 2.)
+**Per-user Trello reads bypass Team 4's implementation.** The plan had per-user Trello connections through Team 4's package, but it reads credentials only from environment variables (mismatch 2), so it can serve one shared account only. With production sign-in, issues are read from the Trello API directly with the user's own OAuth connection (`app/integrations/user_trello.py`) and returned as Team 4's `Issue` type; Team 4's implementation is used only with the shared test account in development. This departs from "another team's implementation for each other vertical" for the issue tracker. *Revisit when* Team 4's package accepts credentials per call, and then switch back.
 
-**Sessions and provider connections.** The plan had `sessions`, `provider_connections` and `oauth_transactions` tables. They were built in Dayana's #69 (migrations 0005 and 0006) as planned, with tokens stored only as hashes or encrypted. Production sign-in is still open; see A8.
+**Sessions and provider connections.** The plan had `sessions`, `provider_connections` and `oauth_transactions` tables. They were built in Dayana's #69 (migrations 0005 and 0006) as planned, with tokens stored only as hashes or encrypted. Production sign-in followed in #87, #88 and #98 (Slack sign-in, disconnect, and a PKCE browser sign-in for the CLI), and workflows then use each user's own Dropbox, Calendar and Trello connection.
 
-**Database roles.** The plan had one role for the services. We use three, owner, API and agent, so a bug in the agent cannot reach other users' workflows (migration 0004).
+**Database roles.** The plan had one role for the services. We use three, owner, API and agent, so a bug in the agent cannot reach other users' workflows (migration 0004). The API role can read, insert and update but not delete, except pending OAuth transactions, which disconnecting a provider clears (migration 0010, #106; found by Yashwanth's integration audit).
 
 **Approval by the agent.** The plan did not say whether the agent could approve after the user confirms in chat. It cannot; see A4.
 
@@ -117,23 +121,24 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 
 **Overload is refused, not queued** (Nov 30). On a 1 GB VM a queue would hide overload behind growing memory and waiting; an immediate `429` makes it visible.
 
+**Interrupted runs are settled** (Dec 2). The recovery tests found that an agent run interrupted by a crash or a database outage stayed `running` for ever; such runs are now closed as `interrupted` (#92).
+
 **`find_projects` and cancel** (Dec 1). The agent must ask when two projects match, and users must be able to cancel a running task.
 
 **Endpoint names.** The plan proposed names. The built ones are `/v1/workflows`, `/v1/workflows/{id}/cancel`, `/v1/proposals/{id}`, `/v1/proposals/{id}/decision`, `/v1/whoami` and the agent's `/v1/agent/runs` (#61, #62).
 
 ## A8. Still planned
 
-Done since the Nov 24 plan: the agent runs as its own service with its own database role, sign-in data is stored in the database, and the real-model evaluations have run. Each remaining item has an owner and is tracked on the [project board](https://github.com/users/Dayana20/projects/3) under the milestone "HW3 M2: Build and Ship".
+Done since the Nov 24 plan: the agent runs as its own service with its own database role; sign-in, provider connections and disconnect are stored in the database (#69, #87, #88); the CLI signs in through the browser with PKCE (#98, #104); the gateway forwards a signed-in user's credential to the API and the agent (#103, #111); the image publication and deployment workflows are registered (#101); the production host's image store was migrated (#108); capacity, release-recovery and failure exercises ran on the disposable VM (#75, #89), and the rollback was repeated independently (#113); the real-model evaluations have run (#72). Each remaining item has an owner and is tracked on the [project board](https://github.com/users/Dayana20/projects/3) under the milestone "HW3 M2: Build and Ship".
 
-1. Production sign-in (Slack sign-in is on `hw3-production-auth`, not merged) and which credential clients send to the agent ([options](docs/HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway-undecided-and-blocking)). Owner: Dayana, with Annie, Laya and Yashwanth. Needed before any user can use the deployed product.
-2. Make the gateway forward that credential to the agent. The `/agent/` route exists, but `Authorization` is still removed. Owner: Yashwanth.
-3. Image publication, protected environments and workflow registration. Owners: Dayana and Yashwanth.
-4. Check the production host's [image store](docs/HW3-M2-RELEASE-ENGINEERING.md#the-hosts-image-store) before the first release by digest. Owner: Yashwanth.
-5. Rollback, recovery, load and failure exercises on the disposable VM, which is destroyed by Dec 8. Owner: Yashwanth.
-6. Rehearse the database recovery runbook on that VM by someone who did not write it (asked: Yashwanth), recording the recovery time and data loss. Shini writes up the evidence.
-7. Make the deployed agent accept the product's sign-in session (needs the session cookie name from Dayana), and run the live checks on the disposable VM. Owner: Annie.
-8. The Slack client (extra credit), and a cold run of the CLI by a teammate who did not write it (Shini), recording where they get stuck. Owner: Laya.
-9. Write the product brief and security self-review and make the launch decision. Owner: the whole team; Annie's draft is section 5 of [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md).
+1. Deploy the Milestone 2 release to production, so users sign in at the public address. Production still runs the Milestone 1 application behind the gateway's Basic login. Plan: `docs/HW3-M2-FINAL-EXECUTION-RUNBOOK.md` (#109, in review). Owners: Yashwanth, with Dayana. Needed before any user can use the product.
+2. Publish a GitHub Release for the submitted commit. Owner: Yashwanth.
+3. Restore a database backup into a disposable database, by someone who did not write the runbook, recording recovery time and data loss. Shini wrote the runbook and writes up the evidence. Owner: Yashwanth (or Laya, Annie or Dayana).
+4. Repeat the altered and replayed approval attacks (A9, item 5) as a non-author. Owner: Laya or Annie.
+5. Finish the product brief: the real story, the team's own words on how reviews are prepared today, and whether this is only our problem. Owner: Laya, with every member.
+6. A getting-started page for the deployed product: sign in, connect the three providers, run a scenario. Owner: Laya.
+7. The Slack client (extra credit, #105): its migration becomes 0011 with its own grant, and long documents must not be approved unseen. Owner: Laya.
+8. Make the launch decision and record it in section 5 of [docs/LAUNCH-READINESS.md](docs/LAUNCH-READINESS.md); this document becomes final then. Owner: the whole team.
 
 ## A9. Sign-in and threat model
 
@@ -152,7 +157,7 @@ Done since the Nov 24 plan: the agent runs as its own service with its own datab
 9. **Cross-site requests from a browser.** Another site makes the user's browser start an agent run. *Rule:* a cookie session must also send its CSRF token. *Enforced by:* the agent service. *Test:* `test_a_browser_post_without_the_csrf_token_is_refused_before_any_work`.
 10. **Secrets in logs or model context.** *Rule:* provider tokens are encrypted at rest and never logged; logs carry no file paths, tokens or file contents; the model sees notes and issue titles, never credentials. *Enforced by:* the API's logging and `app/auth/crypto.py`. *Tests:* `test_failure_log_has_no_secrets_or_messages`, `test_no_secrets_in_repr_or_errors`.
 
-**Known gaps.** The shared Dropbox account is replaced by each user's own connection only when Dayana's production sign-in is merged; until then every user's workflows read and write the one test account, so launch stays limited to test accounts. A stolen CLI token works until it expires or the user logs out (up to 7 days); there is no list of a user's active sessions yet.
+**Known gaps.** With production sign-in on, every workflow uses the signed-in user's own Dropbox, Calendar and Trello connection and never falls back to a shared account; but production still runs the Milestone 1 application until the Milestone 2 release is deployed (A8, item 1). A stolen CLI token works until it expires or the user logs out (up to 7 days); there is no list of a user's active sessions yet.
 
 ## A10. Review log
 
@@ -162,6 +167,7 @@ Done since the Nov 24 plan: the agent runs as its own service with its own datab
 | Dec 1 | Annie | Draft sections on the agent, operations and the change record | Merged into A2, A3, A5 and A7 as prose; every claim checked against the code |
 | Dec 1 | Laya | A2 and A8 still said the CLI was not built; add the CLI's function names to the trace and its tests to the evidence | Done. The CI job for `clients/cli` already exists (#74), so it is not listed as open |
 | Dec 1 | Shini, security self-review as a non-author | Level 4 asks for a threat model in the design and attacks run by people who did not write the code | A9 added; seven attacks with controls in `tests/security/test_self_review.py`, all contained. The altered-approval attack still needs a non-author |
+| Dec 2 | Shini, after the integration merges | A6 and A8 out of date; the per-user Trello path was not recorded as a change | A6 adds capacity, recovery, readiness, role-privilege and cold-run evidence; A7 records the Trello bypass with its reason and revisit condition, the 0010 grant and the interrupted-run fix; A8 lists only what is left, with owners |
 
 ---
 
