@@ -1,0 +1,71 @@
+#!/bin/bash
+# Checks for the Docker image-store migration (docs/HW3-M2-PRODUCTION-DOCKER-MIGRATION.md), run ON the Docker host.
+# Every mode only READS, except `save`, which writes one archive under the directory you give it. Nothing here stops,
+# restarts, recreates, prunes or removes anything, and no secret value is printed or stored (see docker_store_identity.py).
+#
+#   scripts/docker_store_check.sh inventory
+#   scripts/docker_store_check.sh record <record.json>                       runtime configuration of the application container
+#   scripts/docker_store_check.sh save <directory> [image]                   docker save + verify every blob + checksum
+#   scripts/docker_store_check.sh verify <record.json> <config digest>       the post-migration checks; exit 1 on any failure
+#
+# APP_CONTAINER (default document-storage-api), APP_IMAGE (default sandbox-api:latest) and APP_URL
+# (default http://127.0.0.1:8000/health) can be set for another host.
+set -uo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+IDENT="$HERE/docker_store_identity.py"
+APP_CONTAINER=${APP_CONTAINER:-document-storage-api}
+APP_IMAGE=${APP_IMAGE:-sandbox-api:latest}
+APP_URL=${APP_URL:-http://127.0.0.1:8000/health}
+if [ "$(id -u)" = 0 ]; then DOCKER=(docker); else DOCKER=(sudo docker); fi
+
+fail=0
+ok() { echo "PASS  $*"; }
+bad() { echo "FAIL  $*"; fail=1; }
+kind() { python3 "$IDENT" kind "$("${DOCKER[@]}" info --format '{{.DriverStatus}}')"; }
+image_id() { "${DOCKER[@]}" image inspect "$APP_IMAGE" --format '{{.Id}}' 2>/dev/null; }
+
+case "${1:-}" in
+  inventory)
+    echo "host: $(hostname)   $(. /etc/os-release; echo "$ID $VERSION_ID")   $(uname -r)"
+    echo "docker: $("${DOCKER[@]}" version --format '{{.Server.Version}}')   compose: $("${DOCKER[@]}" compose version --short)"
+    echo "image store: $(kind)   $("${DOCKER[@]}" info --format 'driver={{.Driver}} root={{.DockerRootDir}}')"
+    echo "daemon.json: $([ -e /etc/docker/daemon.json ] && echo present || echo absent)   service overrides: $(ls /etc/systemd/system/docker.service.d 2>/dev/null | wc -l)"
+    echo "containers: $("${DOCKER[@]}" ps -a --format '{{.Names}} ({{.Status}})' | tr '\n' ' ')"
+    echo "images: $("${DOCKER[@]}" image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | tr '\n' ';')"
+    echo "application image: $(image_id)"
+    "${DOCKER[@]}" image inspect "$APP_IMAGE" --format 'top-level object: {{with .Descriptor}}{{.mediaType}} {{.digest}}{{else}}(classic store: none){{end}}   platform: {{.Os}}/{{.Architecture}}'
+    echo "writable-layer changes of $APP_CONTAINER: $("${DOCKER[@]}" diff "$APP_CONTAINER" | tr '\n' ' ')"
+    echo "free on /: $(df -h --output=avail / | tail -n1 | tr -d ' ')"
+    ;;
+  record)
+    out=${2:?output file}; umask 077
+    "${DOCKER[@]}" inspect "$APP_CONTAINER" | python3 "$IDENT" summary > "$out" && echo "runtime record written to $out (mode 600, no secret values, keep it out of Git)"
+    ;;
+  save)
+    dir=${2:?directory}; image=${3:-$APP_IMAGE}
+    case "$(readlink -f "$dir")" in /var/lib/docker* | /var/lib/containerd*) echo "REFUSED: not inside Docker's own storage" >&2; exit 2 ;; esac
+    umask 077; mkdir -p "$dir"; name=$(echo "$image" | tr '/:@' '___')
+    "${DOCKER[@]}" save "$image" -o "$dir/$name.tar" || { echo "docker save failed" >&2; exit 1; }
+    python3 "$IDENT" archive "$dir/$name.tar" | tee "$dir/$name.report.json"; rc=${PIPESTATUS[0]}
+    (cd "$dir" && sha256sum "$name.tar" | tee "$name.tar.sha256")
+    [ "$rc" = 0 ] && echo "archive verified: every blob hashes to its own name" || { echo "ARCHIVE NOT VERIFIED" >&2; exit 1; }
+    ;;
+  verify)
+    record=${2:?record file}; want=${3:?expected image configuration digest}
+    [ "$(kind)" = classic ] && ok "classic image store is active" || bad "the containerd image store is still active"
+    got=$(image_id); [ "$got" = "$want" ] && ok "image ID equals the verified configuration digest" || bad "image ID is '$got', expected $want"
+    "${DOCKER[@]}" image inspect "$APP_IMAGE" --format '{{.Os}}/{{.Architecture}}' 2>/dev/null | grep -qx linux/amd64 && ok "platform linux/amd64" || bad "platform is not linux/amd64"
+    state=$("${DOCKER[@]}" inspect "$APP_CONTAINER" --format '{{.State.Status}} {{.Image}}' 2>/dev/null)
+    [ "$state" = "running $want" ] && ok "the application container is running that image" || bad "container state/image: '$state'"
+    [ "$("${DOCKER[@]}" ps -q | wc -l)" = 1 ] && ok "exactly one container is running" || bad "the number of running containers is not 1"
+    salt=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["salt"])' "$record")
+    after=$(mktemp); trap 'rm -f "$after"' EXIT
+    "${DOCKER[@]}" inspect "$APP_CONTAINER" | python3 "$IDENT" summary --salt "$salt" > "$after"
+    if python3 "$IDENT" compare "$record" "$after" > /dev/null; then ok "runtime configuration is unchanged"; else bad "runtime configuration differs from the record"; python3 "$IDENT" compare "$record" "$after"; fi
+    [ "$(curl -s -m 5 "$APP_URL")" = '{"status":"ok"}' ] && ok "health answers ok" || bad "health does not answer ok"
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "CHECKS FAILED: do not continue; follow the rollback"
+    exit "$fail"
+    ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
+esac
