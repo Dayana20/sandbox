@@ -28,7 +28,7 @@ What the agent changes is not the interface but the order of work: the lead asks
 - *What we observed.* The project's state was spread over the WhatsApp group, Slack and the GitHub board. On Dec 1 Annie asked the group for someone to track "whats remaining and whats done", and two members compiled checklists by hand. Reviews and approvals often waited because we were online at different times.
 - *What we are assuming.* That other student teams prepare reviews in the same way, from several tools, by hand.
 
-**Outside conversations.** 
+**Outside conversations.** We talked with the two partner teams whose services we use (Team 4, issue tracker; Team 5, calendar) on Slack and in meetings, but about integration issues: their contracts cannot list calendar events or tell which project an issue belongs to, which is why the agent reads only meetings it scheduled and issues whose title names the project. 
 
 **Is this only our team's problem?** We do not know yet. The problem is confirmed for our team and *assumed* for other student teams. Launch week (section 6) is how we will find out.
 
