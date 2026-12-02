@@ -428,18 +428,23 @@ class Shell:
         if not project:
             return 2
         friday = next_friday(date.today()).isoformat()
-        day = self.prompt(f"Review date, YYYY-MM-DD (Enter for Friday {friday}): ") or friday
+        # Each answer is checked as soon as it's typed (cold run: a bad date used to be
+        # noticed only after the calendar questions, so the user had to start over).
+        day = self.ask_until_valid(f"Review date, YYYY-MM-DD (Enter for Friday {friday}): ", friday,
+                                   valid_date, "That isn't a date like 2026-12-05.")
+        if day is None:
+            return 2
         args = [project, day]
         trello = self.pick_trello_list()
         if self.prompt("Also put the review meeting on your calendar? \\[y/N]: ").lower() in {"y", "yes"}:
-            start_at = self.prompt("Start time, HH:MM (Enter for 10:00): ") or "10:00"
-            minutes = self.prompt("How many minutes? (Enter for 60): ") or "60"
-            try:
-                start = datetime.fromisoformat(f"{day}T{start_at}").astimezone()
-                end = start + timedelta(minutes=int(minutes))
-            except ValueError:
-                self.ui.print("[yellow]That date or time didn't look right; try again.[/]")
+            start_at = self.ask_until_valid("Start time, HH:MM (Enter for 10:00): ", "10:00",
+                                            valid_time, "That isn't a time like 14:30.")
+            minutes = self.ask_until_valid("How many minutes? (Enter for 60): ", "60",
+                                           valid_minutes, "Use a whole number of minutes from 5 to 480.")
+            if start_at is None or minutes is None:
                 return 2
+            start = datetime.fromisoformat(f"{day}T{start_at}").astimezone()
+            end = start + timedelta(minutes=int(minutes))
             args += [start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")]
         return self.cmd_review(args + (["--list", trello] if trello else []))
 
@@ -892,6 +897,17 @@ class Shell:
         self.ui.print("[yellow]You're not signed in.[/] Run /login <name> first.")
         return False
 
+    def ask_until_valid(self, text: str, default: str, check: Callable[[str], bool], problem: str,
+                        attempts: int = 3) -> str | None:
+        """Ask again (up to `attempts` times) until the answer passes `check`. Enter takes the default."""
+        for _ in range(attempts):
+            answer = self.prompt(text) or default
+            if check(answer):
+                return answer
+            self.ui.print(Text(f"{problem} Try again.", style="yellow"))
+        self.ui.print("[yellow]Stopped; nothing was started. Pick the option again when you're ready.[/]")
+        return None
+
     def prompt(self, text: str) -> str:
         try:
             return self.ui.ask(text).strip()
@@ -939,3 +955,24 @@ def take_list_option(args: list[str]) -> tuple[list[str], str | None | bool]:
     value = args[at + 1].lower() if at + 1 < len(args) else ""
     rest = args[:at] + args[at + 2:]
     return (rest, value) if TRELLO_LIST_ID.fullmatch(value) else (rest, False)
+
+
+def valid_date(text: str) -> bool:
+    if not DATE.fullmatch(text):
+        return False
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def valid_time(text: str) -> bool:
+    if not re.fullmatch(r"\d{1,2}:\d{2}", text):
+        return False
+    hours, minutes = (int(part) for part in text.split(":"))
+    return hours < 24 and minutes < 60
+
+
+def valid_minutes(text: str) -> bool:
+    return text.isdigit() and 5 <= int(text) <= 480

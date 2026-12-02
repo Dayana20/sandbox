@@ -441,3 +441,45 @@ def test_owl_is_calm_when_something_is_missing_or_rejected(cli: Cli) -> None:
     assert "(O,O)" in out and "(^,^)" not in out
     _, out = cli.run("/review ATLAS 2026-12-05", answers=["r"])
     assert "(O,O)" in out and "Nothing was saved" in out
+
+
+# --- cold run fixes: answers are checked as they're typed ------------------------------
+
+
+def test_a_bad_review_date_is_caught_immediately_and_asked_again(cli: Cli) -> None:
+    cli.login()
+    # project ATLAS, date "1" (Annie's cold run), then a real date, no meeting, approve
+    code, out = cli.run("2", answers=["ATLAS", "1", "2026-12-05", "n", "a"])
+
+    assert code == 0
+    assert "That isn't a date like 2026-12-05. Try again." in out
+    assert out.index("That isn't a date") < out.index("Proposed change")
+    assert not any("calendar" in p for p in cli.terminal.prompts[:3])  # asked before any calendar question
+    assert REVIEW_PATH in cli.stack.storage.files
+
+
+def test_bad_meeting_time_and_length_are_asked_again(cli: Cli) -> None:
+    cli.login()
+    code, out = cli.run("2", answers=["ATLAS", "2026-12-05", "y", "25:99", "10:00", "0", "30", "a"])
+
+    assert code == 0
+    assert "That isn't a time like 14:30." in out
+    assert "whole number of minutes" in out
+    assert "[done] Schedule the meeting" in out
+
+
+def test_giving_up_after_three_bad_dates_starts_nothing(cli: Cli) -> None:
+    cli.login()
+    code, out = cli.run("2", answers=["ATLAS", "x", "y", "z"])
+
+    assert code == 2
+    assert "nothing was started" in out
+    assert not any(p.startswith("/projects/ATLAS/reviews") for p in cli.stack.storage.files)
+
+
+def test_date_and_time_checks() -> None:
+    from documentagent.shell import valid_date, valid_minutes, valid_time
+
+    assert valid_date("2026-12-05") and not valid_date("2026-02-30") and not valid_date("1")
+    assert valid_time("9:05") and valid_time("23:59") and not valid_time("24:00") and not valid_time("10")
+    assert valid_minutes("60") and not valid_minutes("0") and not valid_minutes("abc") and not valid_minutes("500")
