@@ -178,6 +178,9 @@ def test_a_rollback_past_its_budget_still_runs_each_step_under_that_steps_own_li
     assert staged.returncode == 0 and "OVER BUDGET" in staged.stderr
 
 
+# The wait loops count whole seconds of host uptime (documented), so a wait of N seconds measures N-1 to N: lower bounds below allow that.
+
+
 def uptime() -> int:
     return int(Path("/proc/uptime").read_text().split()[0].split(".")[0])
 
@@ -225,21 +228,21 @@ def test_wait_docker_ends_on_the_wall_clock_even_when_every_try_hangs(host):
     # The defect: `for _ in $(seq 1 120)` counted tries, and one `docker info` that hung stalled the loop for ever.
     done, took = run(CHECK, host, "wait-docker", "3", FAKE_HANG="60", DOCKER_TIMEOUT="2")
 
-    assert done.returncode == 1 and 3 <= took < 12
+    assert done.returncode == 1 and 2 <= took < 12
     assert "within 3s (wall clock)" in done.stderr
 
 
 def test_wait_docker_ends_on_the_wall_clock_when_every_try_fails_at_once(host):
     done, took = run(CHECK, host, "wait-docker", "3", FAKE_DOCKER="down")
 
-    assert done.returncode == 1 and 3 <= took < 8                 # three seconds, not three tries of a loop that costs more
+    assert done.returncode == 1 and 2 <= took < 8                 # three seconds, not three tries of a loop that costs more
 
 
 def test_wait_health_ends_on_the_wall_clock_when_the_answers_are_slow(host):
     # Each try used to cost up to 4 s (curl -m 3 plus sleep 1) against a count of `secs` tries: 300 tries could take 20 minutes.
     done, took = run(CHECK, host, "wait-health", "5", FAKE_CURL_DELAY="30")
 
-    assert done.returncode == 1 and 5 <= took < 10
+    assert done.returncode == 1 and 4 <= took < 10
     assert "within 5s (wall clock)" in done.stderr
 
 
