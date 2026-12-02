@@ -102,6 +102,13 @@ jobs:
           python scripts/verify_partner_provenance.py
           --requirements requirements-runtime.txt
 
+      # As in ci.yml: the terminal client (clients/cli) has its own dependencies
+      # (rich, keyring), which the tests and mypy below import. Installed after the
+      # provenance check so it cannot change what that check verified. The release
+      # image does not contain the client.
+      - name: Install the CLI client
+        run: python -m pip install -e "clients/cli[test]"
+
       - name: Install gateway test prerequisites
         run: |
           sudo apt-get update
@@ -155,6 +162,30 @@ jobs:
             exit 1
           fi
           [ "$(git rev-parse HEAD)" = "$RELEASE_SHA" ]
+
+      # GitHub's runners use Docker's containerd image store, where `docker image inspect .Id` is the
+      # manifest digest. This workflow and scripts/deploy_release.py compare the image ID with the
+      # registry's configuration digest, which holds only in the classic store, the store the lab and
+      # production run (docs/HW3-M2-RELEASE-ENGINEERING.md, "The host's image store"). Publication run
+      # 46992994526 failed on exactly that. Switch before any image is built or loaded; refuse if it did not take.
+      - name: Use the classic Docker image store
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 - <<'PY'
+          import json, os
+          path = "/etc/docker/daemon.json"
+          config = json.load(open(path)) if os.path.exists(path) and os.path.getsize(path) else {}
+          config.setdefault("features", {})["containerd-snapshotter"] = False
+          with open(path, "w") as handle:
+              json.dump(config, handle, indent=2)
+          PY
+          sudo systemctl restart docker
+          if docker info --format '{{.DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            echo "::error::Docker still uses the containerd image store"
+            exit 1
+          fi
+          docker info --format 'storage driver: {{.Driver}}'
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -225,7 +256,7 @@ jobs:
           docker run --rm "$IMAGE" python -c \
             "import calendar_contract, cloud_storage_api, dropbox, issue_tracker_contract, redis, team5_calendar, team_4_issue_tracker_trello"
           docker run --rm "$IMAGE" python -c \
-            "import json; p=json.load(open('/usr/local/share/partner-provenance.json')); assert len(p)==5; assert p['calendar-contract']['reference_object']=='d98635f43ab726a3708bc487ef9e23f3e801c272'; assert p['issue-tracker-contract']['reference_object']=='83bb9f79b90e5684a33f53b915d00c2ca5f08ab0'; assert p['team-4-issue-tracker-trello']['reference_object']=='ce00648eeb6fccbbcd5bf85b90672db1c8b3c5af'"
+            "import json; p=json.load(open('/usr/local/share/partner-provenance.json')); assert len(p)==5; assert p['calendar-contract']['reference_object']=='d98635f43ab726a3708bc487ef9e23f3e801c272'; assert p['issue-tracker-contract']['reference_object']=='83bb9f79b90e5684a33f53b915d00c2ca5f08ab0'; assert p['team-4-issue-tracker-trello']['reference_object']=='c3bab4aecb0c68de5b4c672b5982c295f9d0acb1'"
 
           name="release-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           container="$(docker run --detach --rm --name "$name" \
@@ -369,6 +400,30 @@ jobs:
             echo "::error::Release request is stale; ${AUTHORIZED_BRANCH} changed during approval"
             exit 1
           fi
+
+      # GitHub's runners use Docker's containerd image store, where `docker image inspect .Id` is the
+      # manifest digest. This workflow and scripts/deploy_release.py compare the image ID with the
+      # registry's configuration digest, which holds only in the classic store, the store the lab and
+      # production run (docs/HW3-M2-RELEASE-ENGINEERING.md, "The host's image store"). Publication run
+      # 46992994526 failed on exactly that. Switch before any image is built or loaded; refuse if it did not take.
+      - name: Use the classic Docker image store
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 - <<'PY'
+          import json, os
+          path = "/etc/docker/daemon.json"
+          config = json.load(open(path)) if os.path.exists(path) and os.path.getsize(path) else {}
+          config.setdefault("features", {})["containerd-snapshotter"] = False
+          with open(path, "w") as handle:
+              json.dump(config, handle, indent=2)
+          PY
+          sudo systemctl restart docker
+          if docker info --format '{{.DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            echo "::error::Docker still uses the containerd image store"
+            exit 1
+          fi
+          docker info --format 'storage driver: {{.Driver}}'
 
       - name: Download tested image artifact
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6

@@ -72,19 +72,48 @@ Both switches are tested: locally, a run while paused got `503` and started 0 wo
 
 ## 5. Launch decision (rubric 10.7)
 
-**Draft for the team, not yet decided.** Proposed: **ready with restrictions**, once the agent is deployed with working sign-in and the real-model evaluation has run.
+**Decision: ready with restrictions.** Agreed by the whole team (Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni) on Dec 2, 2026.
 
-Restrictions proposed: at most 10 simultaneous users; test accounts only; the alert checker running on the VM; the agent paused if the model's spending limit is reached.
+**What the decision rests on.** The declared load passes every target locally and on the disposable OCI VM (controlled
+providers and the scripted model; [SLO-RESULTS.md](SLO-RESULTS.md), [HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)); the real model
+passed 35/35 evaluation attempts after the last prompt and tool change, with 0 unapproved writes, and 10/10 on the Trello list
+choice ([evals](evals/README.md#re-evaluation-after-pr-111-dec-2-2026)); dependency and model failures behave as predicted
+(section 3); both stop switches are tested (section 4); the alert drill fired, reached the team channel and cleared, confirmed
+by Shini ([drill record](runbooks/observability.md#drill-record-nov-30-2026)); a teammate who did not write the runbook rolled a
+failing release back on the lab ([independent recovery](evidence/recovery/independent-shini-2026-12-02.md)); and one production-mode
+request runs end to end through the agent, the API and the user's own provider connections, with the providers' network calls
+replaced (`tests/test_agent_production_workflow.py`).
 
-Capacity restrictions recommended by the OCI measurements (controlled providers; recommendations, **not enforced by the system today**): about 5 to 6 ordinary requests a second; files of 10 MiB or less, one larger upload at a time and nothing above 50 MiB while people are using it; keep the container limits and `AGENT_MAX_CONCURRENT_RUNS=4`; nothing else running on the VM. Details and the evidence: [HW3-M2-CAPACITY.md, section 12](HW3-M2-CAPACITY.md#12-recommended-limits-and-launch-restrictions).
+**The launch opens only when** stages 2 and 3 of section 4 pass on the release we submit: the integrated release is deployed
+(on Dec 2 it was not yet live on the production VM: the agent route answered with the gateway's login page), and the smoke test with test users completes a readiness question
+and a review preparation with the document verified in the user's own Dropbox. If either fails, the decision becomes
+**not ready** until it passes.
+
+**Restrictions:**
+
+- at most 10 simultaneous users, with dedicated test accounts only (Slack test workspace; test Dropbox, Trello and Google
+  accounts), following the getting-started page;
+- the alert checker running on the VM, and the stop switches in section 4 used at once if a measurement fails;
+- the agent paused if the model's spending limit is reached;
+- the capacity limits recommended by the OCI measurements (controlled providers; recommendations, **not enforced by the system
+  today**): about 5 to 6 ordinary requests a second; files of 10 MiB or less, one larger upload at a time and nothing above
+  50 MiB while people are using it; keep the container limits and `AGENT_MAX_CONCURRENT_RUNS=4`; nothing else running on the
+  VM. Details and the evidence: [HW3-M2-CAPACITY.md, section 12](HW3-M2-CAPACITY.md#12-recommended-limits-and-launch-restrictions).
 
 | Remaining risk | User impact | Owner | Follow-up date |
 | --- | --- | --- | --- |
-| Real-model latency above target: p95 20.6 s against 5 s (measured Dec 1); cost is low, about $0.0006 per task | Users wait up to about 20 s with no progress shown | Annie (progress or background run), Laya (show a "working" state in the client) | Dec 6 |
-| Agent sign-in in production mode: the gateway now forwards the caller's own credential ([GATEWAY-AUTH](HW3-M2-GATEWAY-AUTH.md)), but the agent's plain-HTTP call to the API is refused by the API's origin check, and its project list uses the shared Dropbox account | Users cannot use the agent on the deployed product | Annie | Dec 2 |
-| Workflows still use the shared Dropbox account, not the user's own connection (connections themselves are stored in the database since #69) | Every user's review documents are written to one team Dropbox account; per-user isolation of files depends on the API, not on the provider | Dayana | Dec 2 |
-| Capacity on the 1 GB VM, measured with PostgreSQL and the agent on the disposable VM ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)), **with controlled providers and the scripted model, not real providers or a real model**: the declared load passes with about 2 times of margin; the limits are CPU and large uploads, not memory. Admission refusals take 0.3 to 0.9 s (median) on the VM, not 8 ms; a retry of an accepted request could be refused with `429` when tested (fixed in `ad6ecb3`, not re-measured on the VM). Real providers and the real model are not measured on the VM | Slow answers if the launch restrictions are not kept (files over 10 MiB, more than about 6 req/s); no out-of-memory kill or restart occurred in the whole run | Yashwanth, Annie | Dec 1 (done for the scripted model); re-measure after the real model and providers are connected |
-| Backup restore not yet run by a non-author (Shini's re-test on Dec 1 at schema 0006 passed: about 11 s to recover, about 1 s of data lost) | Until someone other than the author restores it, the recovery steps are unproven for the team | Yashwanth (restore on the test VM), Shini (support) | Dec 2 |
-| Calendar contract cannot list events | Meetings created outside this service are not seen | Laya (document in the launch post) | Dec 2 |
+| The integrated release is not yet verified on the deployed product: the agent's production path (HTTPS origin from its fixed address, the user's own projects and Trello list; #111) is proven by tests, not yet live | If the deploy or its settings are wrong (`10.254.254.3` missing from `FORWARDED_ALLOW_IPS`, no gateway address in `agent.env`), agent requests fail and users must use the CLI's direct workflow commands | Yashwanth (deploy), Annie (smoke test, stage 3) | Dec 3 |
+| Real-model latency: p95 20.6 s on Dec 1, 4.1 s in the Dec 2 re-run (one run of 35, probably a different Dropbox account, so not a new baseline); target 5 s | Users may wait up to about 20 s with no progress shown | Annie (measure on the deployed product), Laya (show a "working" state in the client) | Dec 6 |
+| Capacity on the 1 GB VM, measured with PostgreSQL and the agent on the disposable VM ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)), **with controlled providers and the scripted model, not real providers or a real model**: the declared load passes with about 2 times of margin; the limits are CPU and large uploads, not memory. Admission refusals take 0.3 to 0.9 s (median) on the VM, not 8 ms; a retry of an accepted request could be refused with `429` when tested (fixed in `ad6ecb3`, not re-measured on the VM) | Slow answers if the launch restrictions are not kept (files over 10 MiB, more than about 6 req/s); no out-of-memory kill or restart occurred in the whole run | Yashwanth, Annie | Re-measure on the deployed release with real providers and the real model, Dec 4 |
+| Backup restore not yet run by a non-author (Shini's re-test on Dec 1 at schema 0006 passed: about 11 s to recover, about 1 s of data lost) | Until someone other than the author restores it, the recovery steps are unproven for the team | Yashwanth (restore on the test VM), Shini (support) | Dec 3 |
+| Calendar contract cannot list events | Meetings created outside this service are not seen | Laya (document in the launch post) | Dec 3 |
 
-Decision: ______ (ready / ready with restrictions / not ready), agreed by ______ on ______.
+**Closed since the draft:**
+
+- *Agent sign-in in production mode* (the API refused the agent's plain-HTTP call): fixed in #111, merged Dec 2. The agent
+  forwards the HTTPS origin only from its fixed internal address, and the API's check is unchanged
+  ([HW3-M2-GATEWAY-AUTH.md, section 4](HW3-M2-GATEWAY-AUTH.md#4-the-agent)). Live verification is the first open risk above.
+- *Workflows on the shared Dropbox account*: in production mode, workflows and approvals use the signed-in user's own
+  connection (`user_dropbox_storage` in `app/api/routes/v1_workflows.py`), `GET /v1/projects` lists only that user's
+  projects, and since #111 the agent uses it too. Tests: `tests/auth/test_production_slack.py`
+  (`test_projects_use_only_the_requesting_users_dropbox`) and `tests/test_agent_production_workflow.py`.

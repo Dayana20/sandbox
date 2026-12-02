@@ -21,6 +21,10 @@ Approve this exact change? [a]pprove / [r]eject / [l]ater: a
 [finished] Proposal pr_…. Saved, and checked by reading it back.
 ```
 
+**Using the deployed product** (`https://syncflow.duckdns.org`, with your own Slack, Dropbox,
+Trello and Google accounts)? Follow [docs/GETTING-STARTED.md](../../docs/GETTING-STARTED.md). The
+steps below run everything on your own computer with in-memory providers.
+
 ## Getting started (about 5 minutes)
 
 You need Python 3.14 and a copy of this repository.
@@ -55,6 +59,11 @@ documentagent
 lowercase name, then pick from the menu: it lists your projects and asks for anything else it
 needs. Press Enter at any time to see the menu again, and `q` to quit.
 
+> **Plain-English requests (menu option 3, or typing a question) need a language model key.**
+> Without one, the agent answers that no model is configured; everything else works. To use it,
+> start the services with a key in the same terminal:
+> `export AGENT_MODEL_PROVIDER=anthropic AGENT_MODEL_NAME=<model id> ANTHROPIC_API_KEY=<key>`
+
 If you prefer typing commands, these do the same things:
 
 | Type | What happens |
@@ -63,7 +72,7 @@ If you prefer typing commands, these do the same things:
 | `/readiness ATLAS` | Reads notes, issues and meetings and tells you what's missing. Saves nothing |
 | `/review ATLAS 2026-12-05` | Builds a review document and shows it. Type `a` to save it, `r` to reject, `l` to decide later |
 | `/files /projects/ATLAS/reviews` | Shows the saved review |
-| `What's missing for my ATLAS review?` | Asks the agent in plain English (needs a model key, see below) |
+| `What's missing for my ATLAS review?` | Asks the agent in plain English (needs a model key, see above) |
 | `/quit` | Leaves |
 
 **5. See a failure.** Stop the services (Ctrl+C) and start them again with Trello "down":
@@ -73,17 +82,13 @@ python clients/cli/dev/local_stack.py --fail issues
 ```
 
 Then run `/review ATLAS 2026-12-05`. The CLI shows which step failed, says that nothing was saved,
-and tells you what to do next.
+and tells you what to do next. `/readiness ATLAS` still reports what it could read and marks the
+issues as unknown instead of guessing.
 
-**Using the agent.** The plain-English requests need a language model. Start the services with a
-model key in the same terminal, for example:
+![Forced Trello failure: the failed step is named, nothing is proposed or saved, and the next step is shown; readiness reports a partial result](../../docs/evidence/cli/forced-failure-trello.png)
 
-```bash
-export AGENT_MODEL_PROVIDER=anthropic AGENT_MODEL_NAME=<model id> ANTHROPIC_API_KEY=<key>
-```
-
-Without a key, the agent answers that no model is configured, and the `/readiness` and `/review`
-commands still work.
+*Recorded Dec 2, 2026 on `hw3-milestone2` with `local_stack.py --fail issues` (Level 2: make one
+step fail with a controlled implementation).*
 
 ## Commands
 
@@ -189,4 +194,6 @@ A teammate who didn't write the CLI follows **Getting started** above with no he
 
 | Date | Who | Reached step | Where they got stuck | Time | What we changed |
 |---|---|---|---|---|---|
-| | | | | | |
+| Dec 2, 2026 | Annie (wrote the agent, not the CLI) | Step 4: signed in, prepared and approved a review from the menu | In "Prepare a review" she typed `1` for the date; the CLI only said the date was wrong after the calendar and time questions, so she had to start over. The model-key requirement for plain-English requests was only mentioned near the bottom | Not timed; "clear and quick" | The date, start time and meeting length are now checked as soon as they're typed and asked again (`ask_until_valid`, tests in `test_shell.py`); the model-key note moved into step 4 |
+
+Her summary: the menu and the approve step were easy to follow.

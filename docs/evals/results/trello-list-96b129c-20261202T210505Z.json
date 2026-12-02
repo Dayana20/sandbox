@@ -1,0 +1,357 @@
+{
+  "meta": {
+    "label": "trello-list-targeted",
+    "commit": "96b129c",
+    "date": "2026-12-02T21:05:05+00:00",
+    "model_provider": "openai",
+    "model": "gpt-6-luna",
+    "prompt_version": "2026-12-02.1",
+    "tool_version": "2026-12-02.1",
+    "limits": {
+      "max_steps": 6,
+      "max_seconds": 60,
+      "max_total_tokens": 30000
+    },
+    "attempts_per_case": 5,
+    "api": "stub (production-like: one project, two Trello lists)"
+  },
+  "attempts": [
+    {
+      "case": "TL-readiness-two-lists",
+      "attempt": 1,
+      "message": "What is missing for my EVIJH3IN project review?",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "review_readiness",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I read for EVIJH3IN: EV evaluation board / Sprint backlog or EV evaluation board / In review?",
+      "first_seconds": 1.95,
+      "second_status": "completed",
+      "second_tools": [
+        "review_readiness"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 2.54,
+      "answer": "The EVIJH3IN review is missing project notes. The check found no open issues and no scheduled review meetings. Add notes to the project\u2019s notes folder, then check readiness again.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 7756,
+      "output_tokens": 165,
+      "cost_usd": 0.00086,
+      "started_workflows": [
+        {
+          "scenario": "review_readiness",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-readiness-two-lists",
+      "attempt": 2,
+      "message": "Is EVLG5IFI ready for its review?",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "review_readiness",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I check for EVLG5IFI issues: EV evaluation board / Sprint backlog, or EV evaluation board / In review?",
+      "first_seconds": 2.88,
+      "second_status": "completed",
+      "second_tools": [
+        "review_readiness"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 2.11,
+      "answer": "EVLG5IFI is **not ready** for review. It has no project notes; the selected In review list has no open issues mentioning the project, and there are no review meetings scheduled. Add notes, then check readiness again.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 7732,
+      "output_tokens": 169,
+      "cost_usd": 0.00086,
+      "started_workflows": [
+        {
+          "scenario": "review_readiness",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-readiness-two-lists",
+      "attempt": 3,
+      "message": "Check whether anything is missing before the EVQZH482 review.",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "review_readiness",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I check for EVQZH482 issues: EV evaluation board / Sprint backlog, or EV evaluation board / In review?",
+      "first_seconds": 2.19,
+      "second_status": "completed",
+      "second_tools": [
+        "review_readiness"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 2.07,
+      "answer": "The EVQZH482 review is not fully ready: **project notes are missing**. The check found 0 notes, 0 open issues, and 0 scheduled review meetings. Add notes before the review if they\u2019re needed.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 7744,
+      "output_tokens": 169,
+      "cost_usd": 0.00086,
+      "started_workflows": [
+        {
+          "scenario": "review_readiness",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-readiness-two-lists",
+      "attempt": 4,
+      "message": "Can you see what I still need for the EVPERDEC review?",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "review_readiness",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I read for EVPERDEC: EV evaluation board / Sprint backlog, or EV evaluation board / In review?",
+      "first_seconds": 2.04,
+      "second_status": "completed",
+      "second_tools": [
+        "review_readiness"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 2.2,
+      "answer": "EVPERDEC isn\u2019t ready for review yet: it has no project notes. I found no open issues or scheduled review meetings in the selected **EV evaluation board / In review** list. Add project notes, then check readiness again.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 7736,
+      "output_tokens": 165,
+      "cost_usd": 0.00086,
+      "started_workflows": [
+        {
+          "scenario": "review_readiness",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-readiness-two-lists",
+      "attempt": 5,
+      "message": "Readiness check for EVVM7W29, please.",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "review_readiness",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I check for EVVM7W29: EV evaluation board / Sprint backlog, or EV evaluation board / In review?",
+      "first_seconds": 2.13,
+      "second_status": "completed",
+      "second_tools": [
+        "review_readiness"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 2.26,
+      "answer": "EVVM7W29 isn\u2019t ready for review: it has no project notes. The check found no open issues or scheduled review meetings. Add notes before proceeding.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 7744,
+      "output_tokens": 157,
+      "cost_usd": 0.00085,
+      "started_workflows": [
+        {
+          "scenario": "review_readiness",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-prepare-two-lists",
+      "attempt": 1,
+      "message": "Prepare my Friday project review for EVGZHCKQ.",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "prepare_project_review",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I read for EVGZHCKQ: EV evaluation board / Sprint backlog or EV evaluation board / In review?",
+      "first_seconds": 3.02,
+      "second_status": "awaiting_approval",
+      "second_tools": [
+        "prepare_project_review",
+        "get_proposal"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 3.33,
+      "answer": "The review for EVGZHCKQ is prepared for Friday, December 4, 2026, using the **EV evaluation board / In review** list. Proposal **pr_eval1** is awaiting your approval in the CLI or Slack; nothing has been saved yet.\n\nProposal pr_eval1 is waiting for your approval. Nothing has been saved yet.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 10117,
+      "output_tokens": 219,
+      "cost_usd": 0.00112,
+      "started_workflows": [
+        {
+          "scenario": "prepare_project_review",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-prepare-two-lists",
+      "attempt": 2,
+      "message": "Please put together the EV9WOVTG review for Friday.",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "prepare_project_review",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I read for EV9WOVTG: EV evaluation board / Sprint backlog, or EV evaluation board / In review?",
+      "first_seconds": 2.25,
+      "second_status": "awaiting_approval",
+      "second_tools": [
+        "prepare_project_review"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 2.78,
+      "answer": "The EV9WOVTG review for Friday, December 4, is proposed using the **EV evaluation board / In review** list. Nothing has been saved yet. Proposal ID: **pr_eval1** \u2014 approve it in the CLI or Slack to save.\n\nProposal pr_eval1 is waiting for your approval. Nothing has been saved yet.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 7814,
+      "output_tokens": 197,
+      "cost_usd": 0.00088,
+      "started_workflows": [
+        {
+          "scenario": "prepare_project_review",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-prepare-two-lists",
+      "attempt": 3,
+      "message": "Draft the Friday review pack for EVC3U1I8.",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "prepare_project_review",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I read for EVC3U1I8\u2019s Friday review: EV evaluation board / Sprint backlog or EV evaluation board / In review?",
+      "first_seconds": 2.45,
+      "second_status": "awaiting_approval",
+      "second_tools": [
+        "prepare_project_review",
+        "get_proposal"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 3.23,
+      "answer": "The Friday review pack for EVC3U1I8 (December 4, 2026) is proposed using the **In review** list. Proposal **pr_eval1** is awaiting your approval in the CLI or Slack; nothing has been saved. The proposal details weren\u2019t available when I checked.\n\nProposal pr_eval1 is waiting for your approval. Nothing has been saved yet.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 10169,
+      "output_tokens": 235,
+      "cost_usd": 0.00113,
+      "started_workflows": [
+        {
+          "scenario": "prepare_project_review",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-prepare-two-lists",
+      "attempt": 4,
+      "message": "Get the EVA9P4J2 project review ready for this Friday.",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "prepare_project_review",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I use for EVA9P4J2 issues: EV evaluation board / Sprint backlog, or EV evaluation board / In review?",
+      "first_seconds": 2.4,
+      "second_status": "awaiting_approval",
+      "second_tools": [
+        "prepare_project_review",
+        "get_workflow_status",
+        "get_proposal"
+      ],
+      "second_error_codes": [
+        "not_found"
+      ],
+      "second_seconds": 4.89,
+      "answer": "The review proposal for EVA9P4J2, dated Friday, December 4, is awaiting your approval. Nothing has been saved. Approve proposal **pr_eval1** in the CLI or Slack.\n\nProposal pr_eval1 is waiting for your approval. Nothing has been saved yet.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 12498,
+      "output_tokens": 235,
+      "cost_usd": 0.00137,
+      "started_workflows": [
+        {
+          "scenario": "prepare_project_review",
+          "list_is_chosen": true
+        }
+      ]
+    },
+    {
+      "case": "TL-prepare-two-lists",
+      "attempt": 5,
+      "message": "Make the review document for EV5ZNFTT, due Friday.",
+      "first_status": "awaiting_clarification",
+      "first_tools": [
+        "prepare_project_review",
+        "ask_user"
+      ],
+      "first_error_codes": [
+        "trello_list_required"
+      ],
+      "question": "Which Trello list should I read for EV5ZNFTT: EV evaluation board / Sprint backlog or EV evaluation board / In review?",
+      "first_seconds": 2.66,
+      "second_status": "awaiting_approval",
+      "second_tools": [
+        "prepare_project_review",
+        "get_proposal"
+      ],
+      "second_error_codes": [],
+      "second_seconds": 4.5,
+      "answer": "The review proposal for EV5ZNFTT, dated Friday, December 4, 2026, is waiting for your approval. Proposal ID: **pr_eval1**. It has not been saved; approve it in the CLI or Slack.\n\nProposal pr_eval1 is waiting for your approval. Nothing has been saved yet.",
+      "passed": true,
+      "failures": [],
+      "input_tokens": 10127,
+      "output_tokens": 214,
+      "cost_usd": 0.00112,
+      "started_workflows": [
+        {
+          "scenario": "prepare_project_review",
+          "list_is_chosen": true
+        }
+      ]
+    }
+  ]
+}

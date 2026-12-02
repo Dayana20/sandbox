@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
-from calendar_contract import CreateEvent
+from calendar_contract import CalendarError, CreateEvent, ErrorCode, Event
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
@@ -16,8 +16,9 @@ from app.auth.database_connection_store import DatabaseConnectionStore
 from app.auth.errors import ProviderNotConnected, ProviderReauthRequired
 from app.core.config import settings
 from app.db.models import Base, User
+from app.errors import FileNotFoundError, ProviderError
+from app.integrations.google_calendar_oauth import CALENDAR_SCOPE
 from app.integrations.user_calendar import UserGoogleCalendar
-from app.errors import ProviderError
 
 
 @pytest.fixture
@@ -89,50 +90,98 @@ def test_missing_or_revoked_token_never_falls_back_to_shared_account(store, monk
     assert post.call_count == 1
 
 
-def test_calendar_reads_with_users_refreshed_token(store, monkeypatch):
-    save(store, "alice", "alice-refresh")
-    monkeypatch.setattr(
-        "app.auth.database_connection_store.requests.post",
-        Mock(return_value=Mock(status_code=200, json=lambda: {"access_token": "alice-access"})),
-    )
-    request = Mock(return_value=Mock(status_code=200, json=lambda: {
-        "id": "event", "summary": "Meeting",
-        "start": {"dateTime": "2026-12-04T15:00:00-05:00"},
-        "end": {"dateTime": "2026-12-04T15:30:00-05:00"},
-    }))
-    monkeypatch.setattr("app.integrations.user_calendar.requests.request", request)
-    event = UserGoogleCalendar(store, "alice").get("event")
-    assert event.id == "event"
-    assert request.call_args.kwargs["headers"]["Authorization"] == "Bearer alice-access"
-    assert request.call_args.kwargs["allow_redirects"] is False
+class FakeTeam5Service:
+    """Stands in for the service team5_calendar.create_calendar_service returns."""
+
+    def __init__(self, credentials, failure=None):
+        self.credentials = credentials
+        self.failure = failure
+        self.calls = []
+
+    def _answer(self, name, *args):
+        self.calls.append((name, *args))
+        if self.failure is not None:
+            raise self.failure
+        return Event(id="event", title="Meeting",
+                     start="2026-12-04T15:00:00-05:00", end="2026-12-04T15:30:00-05:00")
+
+    def create(self, request):
+        return self._answer("create", request)
+
+    def get(self, event_id):
+        return self._answer("get", event_id)
+
+    def replace(self, event_id, request):
+        return self._answer("replace", event_id, request)
+
+    def delete(self, event_id):
+        self._answer("delete", event_id)
 
 
-def test_calendar_create_and_provider_failures(store, monkeypatch):
-    save(store, "alice", "alice-refresh")
+def team5(monkeypatch, failure=None):
+    built = []
+
+    def create_calendar_service(*, credentials=None, token_file=None):
+        assert token_file is None, "a user's token must never be written to a file"
+        built.append(FakeTeam5Service(credentials, failure))
+        return built[-1]
+
+    monkeypatch.setattr("app.integrations.user_calendar.create_calendar_service", create_calendar_service)
+    return built
+
+
+def refreshes_to(monkeypatch, tokens):
+    answers = iter(tokens)
     monkeypatch.setattr(
         "app.auth.database_connection_store.requests.post",
-        Mock(return_value=Mock(status_code=200, json=lambda: {"access_token": "alice-access"})),
+        Mock(side_effect=lambda *a, **k: Mock(status_code=200, json=lambda token=next(answers): {"access_token": token})),
     )
-    request = Mock(side_effect=[
-        Mock(status_code=200, json=lambda: {
-            "id": "created", "summary": "Review",
-            "start": {"dateTime": "2026-12-04T15:00:00-05:00"},
-            "end": {"dateTime": "2026-12-04T15:30:00-05:00"},
-        }),
-        Mock(status_code=401),
-        Mock(status_code=500),
-    ])
-    monkeypatch.setattr("app.integrations.user_calendar.requests.request", request)
-    calendar = UserGoogleCalendar(store, "alice")
-    result = calendar.create(CreateEvent(
+
+
+def test_each_user_gets_team5s_service_with_their_own_refreshed_token(store, monkeypatch):
+    save(store, "alice", "alice-refresh")
+    save(store, "bob", "bob-refresh")
+    refreshes_to(monkeypatch, ["alice-access", "bob-access"])
+    built = team5(monkeypatch)
+
+    assert UserGoogleCalendar(store, "alice").get("event").id == "event"
+    UserGoogleCalendar(store, "bob").create(CreateEvent(
         title="Review", start="2026-12-04T15:00:00-05:00", end="2026-12-04T15:30:00-05:00",
     ))
-    assert result.id == "created"
-    assert request.call_args.kwargs["json"]["summary"] == "Review"
-    with pytest.raises(ProviderReauthRequired):
-        calendar.get("event")
-    with pytest.raises(ProviderError):
-        calendar.get("event")
+
+    assert [service.credentials.token for service in built] == ["alice-access", "bob-access"]
+    assert all(service.credentials.scopes == [CALENDAR_SCOPE] for service in built)
+    # Refreshing stays in our store, which saves rotated tokens; Team 5 gets no refresh token.
+    assert all(service.credentials.refresh_token is None for service in built)
+    assert [service.calls[0][0] for service in built] == ["get", "create"]
+
+
+@pytest.mark.parametrize("failure,error", [
+    (CalendarError(ErrorCode.NOT_FOUND, "gone", retryable=False), FileNotFoundError),
+    (CalendarError(ErrorCode.PROVIDER_UNAVAILABLE, "grant rejected", retryable=False), ProviderReauthRequired),
+    (CalendarError(ErrorCode.PROVIDER_UNAVAILABLE, "try later", retryable=True), ProviderError),
+    (CalendarError(ErrorCode.ACCESS_DENIED, "denied", retryable=False), ProviderError),
+    (RuntimeError("private detail"), ProviderError),
+])
+def test_team5_failures_answer_as_before(store, monkeypatch, failure, error):
+    save(store, "alice", "alice-refresh")
+    refreshes_to(monkeypatch, ["alice-access"])
+    team5(monkeypatch, failure)
+    with pytest.raises(error) as raised:
+        UserGoogleCalendar(store, "alice").get("event")
+    assert "private detail" not in str(raised.value)
+
+
+def test_team5_accepts_the_credentials_we_build():
+    """The real Team 5 authorization check passes for our credentials without a network call."""
+    from google.oauth2.credentials import Credentials
+    from team5_calendar import create_calendar_service
+    from team5_calendar.authorization import CredentialsAuthorization
+
+    credentials = Credentials(token="alice-access", scopes=[CALENDAR_SCOPE])
+    assert CredentialsAuthorization(credentials).load() is credentials
+    service = create_calendar_service(credentials=credentials)
+    assert all(callable(getattr(service, name)) for name in ("create", "get", "replace", "delete"))
 
 
 @pytest.mark.skipif(not os.getenv("AUTH_TEST_DATABASE_URL"), reason="requires PostgreSQL row locking")

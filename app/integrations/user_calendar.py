@@ -1,73 +1,60 @@
-"""Calendar operations using a single user's database-backed connection."""
+"""Calendar operations for one signed-in user, through Team 5's implementation.
 
-from typing import Any
-from urllib.parse import quote
+team5-calendar 0.2.0 accepts Google credentials held in memory, so each user's
+own connection goes through the partner implementation: no token file, no
+shared account, nothing written to disk. Our connection store refreshes the
+user's access token (and saves a rotated refresh token) before the service is
+built; Team 5 only uses that access token for this request.
 
-import requests
-from calendar_contract import CreateEvent, Event, ReplaceEvent
-from pydantic import ValidationError
+Errors are translated exactly as before, so the workflow API answers the same:
+an expired or revoked grant asks the user to reconnect, a missing event is
+not found, anything else is a provider error.
+"""
+
+from collections.abc import Callable
+from typing import TypeVar
+
+from calendar_contract import CalendarError, CreateEvent, ErrorCode, Event, ReplaceEvent
+from google.oauth2.credentials import Credentials
+from team5_calendar import create_calendar_service
 
 from app.auth.database_connection_store import DatabaseConnectionStore
 from app.auth.errors import ProviderReauthRequired
 from app.errors import FileNotFoundError, ProviderError
+from app.integrations.google_calendar_oauth import CALENDAR_SCOPE
+
+T = TypeVar("T")
 
 
 class UserGoogleCalendar:
     def __init__(self, store: DatabaseConnectionStore, user_id: str) -> None:
-        self._access_token = store.refresh_calendar_access(user_id)
+        access_token = store.refresh_calendar_access(user_id)
+        # Only the access token: refreshing stays in our store, which saves rotated tokens.
+        credentials = Credentials(token=access_token, scopes=[CALENDAR_SCOPE])
+        self._service = create_calendar_service(credentials=credentials)
 
-    def _request(
-        self, method: str, event_id: str | None = None, body: dict[str, Any] | None = None
-    ) -> Any:
-        url = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
-        if event_id is not None:
-            url += "/" + quote(event_id, safe="")
+    @staticmethod
+    def _call(operation: Callable[[], T]) -> T:
         try:
-            response = requests.request(
-                method, url, headers={"Authorization": f"Bearer {self._access_token}"},
-                json=body, timeout=15, allow_redirects=False,
-            )
-        except requests.RequestException:
+            return operation()
+        except CalendarError as error:
+            if error.code is ErrorCode.NOT_FOUND:
+                raise FileNotFoundError("Calendar event not found.") from None
+            # Team 5 reports a rejected or expired grant as a non-retryable "unavailable".
+            if error.code is ErrorCode.PROVIDER_UNAVAILABLE and not error.retryable:
+                raise ProviderReauthRequired() from None
             raise ProviderError("Calendar request failed.") from None
-        if response.status_code == 401:
-            raise ProviderReauthRequired()
-        if response.status_code in (404, 410):
-            raise FileNotFoundError("Calendar event not found.")
-        if not 200 <= response.status_code < 300:
-            raise ProviderError("Calendar request failed.")
-        if method == "DELETE":
-            return None
-        try:
-            return response.json()
-        except ValueError:
-            raise ProviderError("Calendar returned an invalid response.") from None
-
-    @staticmethod
-    def _event(data: Any) -> Event:
-        try:
-            return Event(
-                id=data["id"], title=data["summary"],
-                start=data["start"]["dateTime"], end=data["end"]["dateTime"],
-            )
-        except (KeyError, TypeError, ValidationError):
-            raise ProviderError("Calendar returned an invalid event.") from None
-
-    @staticmethod
-    def _body(request: CreateEvent | ReplaceEvent) -> dict[str, Any]:
-        return {
-            "summary": request.title,
-            "start": {"dateTime": request.start},
-            "end": {"dateTime": request.end},
-        }
+        except Exception:
+            raise ProviderError("Calendar request failed.") from None
 
     def create(self, request: CreateEvent) -> Event:
-        return self._event(self._request("POST", body=self._body(request)))
+        return self._call(lambda: self._service.create(request))
 
     def get(self, event_id: str) -> Event:
-        return self._event(self._request("GET", event_id))
+        return self._call(lambda: self._service.get(event_id))
 
     def replace(self, event_id: str, request: ReplaceEvent) -> Event:
-        return self._event(self._request("PUT", event_id, self._body(request)))
+        return self._call(lambda: self._service.replace(event_id, request))
 
     def delete(self, event_id: str) -> None:
-        self._request("DELETE", event_id)
+        self._call(lambda: self._service.delete(event_id))
