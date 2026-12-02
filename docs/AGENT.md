@@ -75,7 +75,7 @@ A run looks like this:
 }
 ```
 
-Statuses: `running` (working; can be cancelled), `completed`, `awaiting_approval` (a proposal exists; the API, not the model, decides this), `awaiting_clarification`, `failed` (model unreachable or sign-in expired), `stopped` (a limit was reached), `cancelled` (the user cancelled; the answer lists the steps that had already run).
+Statuses: `running` (working; can be cancelled), `interrupted` (the agent restarted or its database was unavailable while the run worked; see Recovery), `completed`, `awaiting_approval` (a proposal exists; the API, not the model, decides this), `awaiting_clarification`, `failed` (model unreachable or sign-in expired), `stopped` (a limit was reached), `cancelled` (the user cancelled; the answer lists the steps that had already run).
 
 ## Tools (contract C3)
 
@@ -99,6 +99,16 @@ Every tool's input is a Pydantic model with `extra="forbid"`: an argument the to
 For the CLI and Slack (Laya): send a `client_request_id` with every run; on Ctrl+C or a Cancel button, call `POST /v1/agent/runs/cancel` with it, then show the run's `answer`.
 
 A run whose process crashed while working stays `running` (there is no background worker); a new request starts a new run.
+
+## Recovery after a crash or a database outage
+
+A run is saved as `running` before any work, and while it works it sends a **heartbeat** (updates `updated_at`) before every model call and every tool call. The time limit is also checked before every tool call, so a turn that asks for many tools stops at the limit. If the agent process dies or the database becomes unavailable while a run works, its row would otherwise stay `running` for ever. A run with **no heartbeat for 3 × `AGENT_REQUEST_TIMEOUT_SECONDS` + 60 s** (150 s by default; the longest silence of a live run is one step, and a tool makes at most three API calls) is settled as **`interrupted`**, or **`cancelled`** if the user had asked to cancel.
+
+**When it is settled:** there is no background timer. It happens at the next agent start, or when the run is next read, retried or cancelled, whichever comes first, once the 150 s have passed. Until then it still shows `running`. Settling is a conditional update: it only applies to a row that is still running and has not had a heartbeat since it was read, so a run that is in fact working is not overwritten. A cancel request does not count as a heartbeat. In the other direction, a live process that finishes after its run was settled cannot overwrite the settled record (its save is refused and the user sees the settled run).
+
+**It is never run again.** A step it started may already have created a workflow or a proposal in the execution API, and repeating it could repeat that. The answer says so and tells the user to check their waiting proposals before asking again; a retry with the same `client_request_id` returns the interrupted run, and a new request starts fresh.
+
+A database error in the agent is answered as `503 database_unavailable`, the same shape as the API's, never a bare 500. Unexpected errors are `500 internal_error` with a fixed message that tells the user some steps may already have run; only the exception type is logged. Tests: `tests/agent/test_recovery.py`, `tests/agent/test_recovery_sql.py`, `tests/agent/test_app_controls.py`.
 
 ## The loop and its limits
 

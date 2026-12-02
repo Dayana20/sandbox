@@ -261,3 +261,44 @@ def test_a_retry_of_an_accepted_run_is_not_refused_when_the_agent_is_saturated(t
     assert results["first"].status_code == 201
     done = http.post("/v1/agent/runs", json={"message": "one", "client_request_id": "job-1"}, headers=ALICE)
     assert done.status_code == 200 and done.json()["status"] == "completed"
+
+
+def test_a_database_outage_is_a_structured_503_not_a_500():
+    from services.agent.store import StoreUnavailable
+
+    class DownStore(InMemoryRunStore):
+        def get(self, run_id, user_id):
+            raise StoreUnavailable()
+
+        def save(self, run):
+            raise StoreUnavailable()
+
+    http = TestClient(create_app(settings(), store=DownStore(),
+                                 api_factory=lambda authorization: FakeApi(user="alice"), model_factory=script))
+
+    for response in (http.post("/v1/agent/runs", json={"message": "Atlas?", "client_request_id": "r1"}, headers=ALICE),
+                     http.post("/v1/agent/runs", json={"message": "Atlas?"}, headers=ALICE),
+                     http.get("/v1/agent/runs/run_x", headers=ALICE)):
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "database_unavailable"
+
+
+def test_startup_settles_a_run_left_running_by_a_crash():
+    from datetime import datetime, timedelta, timezone
+
+    from services.agent.service import run_id_for
+    from services.agent.store import StoredRun
+
+    store = InMemoryRunStore()
+    run = StoredRun(id=run_id_for("alice", "job-1"), user_id="alice", status="running", stop_reason="", messages=[],
+                    trace=[], proposal_id=None, workflow_ids=[], tool_calls=0, model="fake", prompt_version="",
+                    tool_version="", input_tokens=0, output_tokens=0)
+    store.save(run)
+    store.runs[run.id].updated_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+
+    http = TestClient(create_app(settings(), store=store,
+                                 api_factory=lambda authorization: FakeApi(user="alice"), model_factory=script))
+
+    assert store.runs[run.id].status == "interrupted"
+    retry = http.post("/v1/agent/runs", json={"message": "again", "client_request_id": "job-1"}, headers=ALICE)
+    assert retry.status_code == 200 and retry.json()["status"] == "interrupted"
