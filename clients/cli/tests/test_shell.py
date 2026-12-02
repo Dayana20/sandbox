@@ -441,3 +441,87 @@ def test_owl_is_calm_when_something_is_missing_or_rejected(cli: Cli) -> None:
     assert "(O,O)" in out and "(^,^)" not in out
     _, out = cli.run("/review ATLAS 2026-12-05", answers=["r"])
     assert "(O,O)" in out and "Nothing was saved" in out
+
+
+# --- cold run fixes: answers are checked as they're typed ------------------------------
+
+
+def test_a_bad_review_date_is_caught_immediately_and_asked_again(cli: Cli) -> None:
+    cli.login()
+    # project ATLAS, date "1" (Annie's cold run), then a real date, no meeting, approve
+    code, out = cli.run("2", answers=["ATLAS", "1", "2026-12-05", "n", "a"])
+
+    assert code == 0
+    assert "That isn't a date like 2026-12-05. Try again." in out
+    assert out.index("That isn't a date") < out.index("Proposed change")
+    assert not any("calendar" in p for p in cli.terminal.prompts[:3])  # asked before any calendar question
+    assert REVIEW_PATH in cli.stack.storage.files
+
+
+def test_bad_meeting_time_and_length_are_asked_again(cli: Cli) -> None:
+    cli.login()
+    code, out = cli.run("2", answers=["ATLAS", "2026-12-05", "y", "25:99", "10:00", "0", "30", "a"])
+
+    assert code == 0
+    assert "That isn't a time like 14:30." in out
+    assert "whole number of minutes" in out
+    assert "[done] Schedule the meeting" in out
+
+
+def test_giving_up_after_three_bad_dates_starts_nothing(cli: Cli) -> None:
+    cli.login()
+    code, out = cli.run("2", answers=["ATLAS", "x", "y", "z"])
+
+    assert code == 2
+    assert "nothing was started" in out
+    assert not any(p.startswith("/projects/ATLAS/reviews") for p in cli.stack.storage.files)
+
+
+def test_date_and_time_checks() -> None:
+    from documentagent.shell import valid_date, valid_minutes, valid_time
+
+    assert valid_date("2026-12-05") and not valid_date("2026-02-30") and not valid_date("1")
+    assert valid_time("9:05") and valid_time("23:59") and not valid_time("24:00") and not valid_time("10")
+    assert not valid_time("９:05")  # full-width digit
+    assert valid_minutes("60") and not valid_minutes("0") and not valid_minutes("abc") and not valid_minutes("500")
+    assert not valid_minutes("²") and not valid_minutes("٦٠")  # isdigit() is True for these; int() can't use "²"
+    assert not valid_date("２０２６-12-05")
+
+
+def test_normal_time_pads_the_hour() -> None:
+    from documentagent.shell import normal_time
+
+    assert normal_time("9:05") == "09:05" and normal_time("14:30") == "14:30"
+
+
+
+# --- regression tests through the guided review (Yashwanth's review of #112) -----------
+
+
+def test_guided_review_accepts_a_one_digit_hour(cli: Cli) -> None:
+    cli.login()
+    code, out = cli.run("2", answers=["ATLAS", "2026-12-05", "y", "9:05", "30", "a"])
+
+    assert code == 0
+    assert "That isn't a time" not in out
+    assert "2026-12-05T09:05:00" in out  # the meeting really starts at 09:05
+    assert "[done] Schedule the meeting" in out
+
+
+def test_guided_review_reasks_minutes_that_int_cannot_read(cli: Cli) -> None:
+    cli.login()
+    code, out = cli.run("2", answers=["ATLAS", "2026-12-05", "y", "10:00", "²", "30", "a"])
+
+    assert code == 0
+    assert "whole number of minutes" in out
+    assert "2026-12-05T10:30:00" in out  # 10:00 + 30 minutes, after the re-ask
+    assert "[done] Schedule the meeting" in out
+
+
+def test_guided_review_reasks_a_date_with_non_ascii_digits(cli: Cli) -> None:
+    cli.login()
+    code, out = cli.run("2", answers=["ATLAS", "２０２６-12-05", "2026-12-05", "n", "a"])
+
+    assert code == 0
+    assert "That isn't a date like 2026-12-05." in out
+    assert REVIEW_PATH in cli.stack.storage.files
