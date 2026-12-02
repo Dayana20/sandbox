@@ -54,7 +54,8 @@ and the release is refused before anything is replaced. Found on the disposable
 VM on 2026-12-01. **Check a host before its first digest release**, production
 included: `sudo docker info -f '{{.Driver}} {{.DriverStatus}}'` must not mention
 `io.containerd.snapshotter`. Supporting that store would mean reading the
-configuration digest another way; that is not done.
+configuration digest another way; that is not done. **Production was migrated to the classic store on 2026-12-02**
+([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)); the release tool has not yet run on it.
 
 ### Gates
 
