@@ -25,7 +25,14 @@ from app.observability.http import metrics_text
 from app.observability.metrics import CONTENT_TYPE
 from services.agent.admission import Admission, Overloaded
 from services.agent.api_client import ApiError, ExecutionApi, HttpExecutionApi
-from services.agent.auth import Credential, CsrfFailed, check_csrf, credential_from
+from services.agent.auth import (
+    Credential,
+    CsrfFailed,
+    check_csrf,
+    credential_from,
+    current_origin,
+    origin_from,
+)
 from services.agent.config import AgentSettings, load_settings
 from services.agent.loop import RunLimits
 from services.agent.model import Model, build_model
@@ -96,12 +103,14 @@ def create_app(
 
     if api_factory is None:
         def api_factory(authorization: str) -> ExecutionApi:
-            return HttpExecutionApi(settings.execution_api_url, authorization, settings.request_timeout_seconds)
+            return HttpExecutionApi(settings.execution_api_url, authorization, settings.request_timeout_seconds,
+                                    shared_storage=settings.shared_storage)
 
     if session_api_factory is None:
         # A browser session: the cookie and its CSRF token (services/agent/auth.py).
         def session_api_factory(credential: Credential) -> ExecutionApi:
-            return HttpExecutionApi(settings.execution_api_url, credential, settings.request_timeout_seconds)
+            return HttpExecutionApi(settings.execution_api_url, credential, settings.request_timeout_seconds,
+                                    shared_storage=settings.shared_storage)
 
     if model_factory is None:
         def model_factory() -> Model:
@@ -140,6 +149,9 @@ def create_app(
         # looks like an id. The id is forwarded to the API on every call.
         request_id = events.request_id_from(request.headers.get("X-Request-ID"))
         token = events.current_request_id.set(request_id)
+        # The API is told which HTTPS request its calls are for (services/agent/auth.py).
+        origin_token = current_origin.set(origin_from(request.url.scheme, request.headers.get("host"),
+                                                      request.client.host if request.client else None))
         watch = events.Stopwatch()
         status = 500
         try:
@@ -153,6 +165,7 @@ def create_app(
                         route=getattr(route, "path", None) or "unmatched", status=status,
                         duration_ms=watch.ms())
             events.current_request_id.reset(token)
+            current_origin.reset(origin_token)
 
     def caller_api(
         request: Request,

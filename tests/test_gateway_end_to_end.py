@@ -393,19 +393,15 @@ def test_the_agents_own_pages_keep_the_gateway_login(stack):
 
 
 def test_the_api_refuses_the_agents_plain_http_call_to_the_container_address(stack):
-    # The agent calls the API at http://api:8000 on the Docker network: plain HTTP, and `api:8000` as the Host. The API's
-    # production origin check refuses both, and it must keep doing so; that is the check working. How the agent's call is
-    # to pass it, without weakening the check, is the open item for Annie (docs/HW3-M2-GATEWAY-AUTH.md, "Agent to API").
+    # The agent calls the API over plain HTTP on the Docker network. Without saying which HTTPS request it acts for, the
+    # API's production origin check refuses it, and it must keep doing so; the agent passes only by saying so from a
+    # trusted address (services/agent/auth.py, ForwardedOrigin).
     internal = {"Host": f"127.0.0.1:{stack.api.port}", "Authorization": "Bearer sfcli_" + "A" * 43}
     status, _, body = stack.api.direct("GET", "/v1/whoami", headers=internal)
 
     assert status == 403 and b"Production HTTPS origin required" in body
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Open for Annie: the agent's call to the API is plain HTTP to `api:8000`, which the API's production origin check refuses "
-    "(403), so no signed-in agent run can start. Remove this mark when the agent's calls pass that check without weakening it."
-))
 def test_an_agent_run_succeeds_with_a_cli_token_through_the_gateway(stack, token):
     status, data, _ = stack.send(DOMAIN, "POST", "/agent/v1/agent/runs", body=b'{"message": "hi"}',
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
@@ -413,7 +409,6 @@ def test_an_agent_run_succeeds_with_a_cli_token_through_the_gateway(stack, token
     assert status == 201 and data["status"] == "completed", (status, data)
 
 
-@pytest.mark.xfail(strict=True, reason="Open for Annie, same cause as above: the agent cannot reach the API's session routes.")
 def test_an_agent_run_succeeds_with_a_browser_session_through_the_gateway(stack):
     status, data, _ = stack.send(DOMAIN, "POST", "/agent/v1/agent/runs", body=b'{"message": "hi"}',
                                  headers={**stack.cookie_headers(csrf=True), "Content-Type": "application/json"})

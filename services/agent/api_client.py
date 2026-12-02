@@ -3,7 +3,7 @@ from typing import Any, Protocol
 import requests
 
 from app.observability.events import current_request_id
-from services.agent.auth import SESSION_COOKIE, Credential
+from services.agent.auth import SESSION_COOKIE, Credential, current_origin
 
 
 class ApiError(Exception):
@@ -51,9 +51,13 @@ class HttpExecutionApi:
         decides who the user is.
     """
 
-    def __init__(self, base_url: str, credential: "str | Credential", timeout: int = 30):
+    def __init__(self, base_url: str, credential: "str | Credential", timeout: int = 30,
+                 shared_storage: bool = False):
         self.base_url = base_url
         self.timeout = timeout
+        # Only for local and evaluation stacks, whose API reads the shared
+        # Dropbox account. Production lists the signed-in user's own projects.
+        self.shared_storage = shared_storage
         self.session = requests.Session()
         if isinstance(credential, str):
             credential = Credential(authorization=credential)
@@ -82,14 +86,24 @@ class HttpExecutionApi:
         return self._call("GET", f"/v1/proposals/{proposal_id}")
 
     def list_projects(self) -> list[str]:
-        """The project keys: the folders under /projects in storage."""
-        try:
-            entries = self._call("GET", "/files", params={"path": "/projects"})
-        except ApiError as exc:
-            if exc.status == 404:
-                return []
-            raise
-        return sorted(str(e["name"]) for e in entries if isinstance(e, dict) and e.get("type") == "folder")
+        """
+            The project keys: the folders under /projects in the signed-in
+            user's own Dropbox (GET /v1/projects). A user who has not connected
+            Dropbox gets the API's error, never the shared account's projects.
+        """
+        if self.shared_storage:
+            try:
+                entries = self._call("GET", "/files", params={"path": "/projects"})
+            except ApiError as exc:
+                if exc.status == 404:
+                    return []
+                raise
+            return sorted(str(e["name"]) for e in entries if isinstance(e, dict) and e.get("type") == "folder")
+        body = self._call("GET", "/v1/projects")
+        projects = body.get("projects") if isinstance(body, dict) else None
+        if not isinstance(projects, list):
+            raise ApiError(None, "bad_response", "Execution API returned an unexpected project list")
+        return sorted(str(p) for p in projects)
 
     def cancel_workflow(self, workflow_id: str) -> dict[str, Any]:
         return self._call("POST", f"/v1/workflows/{workflow_id}/cancel")
@@ -106,6 +120,13 @@ class HttpExecutionApi:
         # call carries the same id as the agent's events for the run.
         request_id = current_request_id.get()
         headers = {"X-Request-ID": request_id} if request_id else {}
+        origin = current_origin.get()
+        if origin is not None:
+            # The request this call is made for (services/agent/auth.py).
+            headers["Host"] = origin.host
+            headers["X-Forwarded-Proto"] = "https"
+            if origin.client:
+                headers["X-Forwarded-For"] = origin.client
         try:
             response = self.session.request(method, self.base_url + path, timeout=self.timeout,
                                             headers=headers, **kwargs)

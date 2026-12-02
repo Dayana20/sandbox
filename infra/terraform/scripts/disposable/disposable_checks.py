@@ -754,7 +754,7 @@ def judge_deployed(report: Report, host: dict[str, str], release: dict[str, str]
           api.get("ENV") == "production" and api.get("AUTH_MODE") == "session" and api.get("RELEASE") == release["commit"])
     check("the agent runs ENV=production, AUTH_MODE=session, the same release, and reaches the API on the internal network",
           agent.get("ENV") == "production" and agent.get("AUTH_MODE") == "session" and agent.get("RELEASE") == release["commit"]
-          and agent.get("EXECUTION_API_URL") == "http://api:8000")
+          and agent.get("EXECUTION_API_URL") == "http://execution-api:8000")
     check("every local-only sign-in switch is off", all(api.get(flag) == "0" for flag in LOCAL_ONLY_FLAGS))
     check("the calendar, the issue tracker and the model are the controlled implementations (disposable host: no real providers)",
           api.get("CALENDAR_IMPL") == "fake" and api.get("TRACKER_IMPL") == "fake" and agent.get("AGENT_MODEL_PROVIDER") == "fake")

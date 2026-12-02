@@ -492,7 +492,7 @@ def deployed_values(**changes: str) -> dict[str, str]:
              "state": "deployed", "docker_driver": "overlay2", "backend_network_internal": "true",
              "containers_running_names": "document-storage-agent document-storage-api document-storage-db ",
              "ctr_api_revision": RELEASE["commit"], "ctr_api_env": APP_ENV,
-             "ctr_agent_env": f"AUTH_MODE=session ENV=production EXECUTION_API_URL=http://api:8000 AGENT_MODEL_PROVIDER=fake "
+             "ctr_agent_env": f"AUTH_MODE=session ENV=production EXECUTION_API_URL=http://execution-api:8000 AGENT_MODEL_PROVIDER=fake "
                               f"RELEASE={RELEASE['commit']} ",
              "release_record": "readable", "release_deployment": "rehearsal-1", "release_status": "succeeded",
              "release_kind": "registry_release", "release_rehearsal": "True", "release_commit": RELEASE["commit"],
@@ -575,8 +575,8 @@ DEPLOYED_DEFECTS = [
     ("ctr_api_env", APP_ENV.replace("LOCAL_SLACK_SIGN_IN=0", "LOCAL_SLACK_SIGN_IN=1"), "local-only sign-in"),
     ("ctr_api_env", APP_ENV.replace("CALENDAR_IMPL=fake", "CALENDAR_IMPL=real"), "controlled implementations"),
     ("ctr_api_env", APP_ENV.replace(RELEASE["commit"], "0" * 40), "ENV=production"),
-    ("ctr_agent_env", "AUTH_MODE=dev ENV=production EXECUTION_API_URL=http://api:8000 AGENT_MODEL_PROVIDER=fake ", "the agent runs"),
-    ("ctr_agent_env", f"AUTH_MODE=session ENV=production EXECUTION_API_URL=http://api:8000 AGENT_MODEL_PROVIDER=anthropic RELEASE={RELEASE['commit']} ",
+    ("ctr_agent_env", "AUTH_MODE=dev ENV=production EXECUTION_API_URL=http://execution-api:8000 AGENT_MODEL_PROVIDER=fake ", "the agent runs"),
+    ("ctr_agent_env", f"AUTH_MODE=session ENV=production EXECUTION_API_URL=http://execution-api:8000 AGENT_MODEL_PROVIDER=anthropic RELEASE={RELEASE['commit']} ",
      "controlled implementations"),
     # secrets and the gateway login: modes only
     ("file_env", "ubuntu:644", "runtime environment file"), ("file_agent_env", "root:600", "agent environment file"),
