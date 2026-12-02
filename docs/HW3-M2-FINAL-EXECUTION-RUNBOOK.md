@@ -6,8 +6,9 @@ recovery evidence merged; CI green on that commit). Revision 1 (`721326a`) is in
 **This document executes nothing.** Neither VM was accessed while writing it, no credential was read, no cloud resource was
 changed, no workflow was dispatched. Every command is **written, not run**, unless a result is quoted with its source.
 
-Companions: [validation matrix](HW3-M2-FINAL-VALIDATION-MATRIX.md) (row IDs `AUTH-*`, `PROV-*`, `ISO-*`, `AGT-*`,
-`OBS-*`) and [release checklist](HW3-M2-FINAL-RELEASE-CHECKLIST.md). Authoritative procedures are linked, not copied.
+Companions: [critical-path command sheet](HW3-M2-CRITICAL-PATH.md),
+[validation matrix](HW3-M2-FINAL-VALIDATION-MATRIX.md) (row IDs `AUTH-*`, `PROV-*`, `ISO-*`, `AGT-*`, `OBS-*`) and
+[release checklist](HW3-M2-FINAL-RELEASE-CHECKLIST.md). Authoritative procedures are linked, not copied.
 
 ## Contents
 

@@ -1,6 +1,7 @@
 # HW3 Milestone 2: final release and submission checklist
 
-**Revision 2, 2026-12-02**, at `3708446`. Companion to the [execution runbook](HW3-M2-FINAL-EXECUTION-RUNBOOK.md) and the
+**Revision 2, 2026-12-02**, at `3708446`. Companion to the
+[critical-path command sheet](HW3-M2-CRITICAL-PATH.md), [execution runbook](HW3-M2-FINAL-EXECUTION-RUNBOOK.md) and the
 [validation matrix](HW3-M2-FINAL-VALIDATION-MATRIX.md).
 
 **Source of the requirements.** The assignment sheet is not in the repository. Rows use the identifiers the team's documents
