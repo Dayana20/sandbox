@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.auth.crypto import TokenCipher, hash_state
 from app.auth.slack import SESSION_SECONDS, TRANSACTION_SECONDS, SlackSession
 from app.db.models import (
-    AuditEvent, AuthSession, CliCredential, SlackIdentity, SlackOAuthTransaction, User, new_id,
+    AuditEvent, AuthSession, CliAuthorizationCode, CliConsent, CliCredential, CliFamilyAccessToken,
+    CliTokenFamily, SlackIdentity, SlackOAuthTransaction, User, new_id,
 )
 
 
@@ -171,6 +172,18 @@ class DatabaseSlackStore:
             db.execute(update(CliCredential).where(
                 CliCredential.user_id == user_id, CliCredential.revoked_at.is_(None),
             ).values(revoked_at=now))
+            db.execute(update(CliAuthorizationCode).where(
+                CliAuthorizationCode.user_id == user_id, CliAuthorizationCode.revoked_at.is_(None),
+            ).values(revoked_at=now))
+            db.execute(update(CliConsent).where(
+                CliConsent.session_hash.in_(
+                    select(AuthSession.token_hash).where(AuthSession.user_id == user_id)
+                ),
+                CliConsent.consumed_at.is_(None),
+            ).values(consumed_at=now))
+            db.execute(update(CliTokenFamily).where(
+                CliTokenFamily.user_id == user_id, CliTokenFamily.revoked_at.is_(None),
+            ).values(revoked_at=now))
             db.add(AuditEvent(
                 user_id=user_id, action="auth.revoke_other_credentials",
                 target=user_id, outcome="completed", request_id=request_id,
@@ -192,8 +205,27 @@ class DatabaseSlackStore:
             return (row.user_id, row.team_id) if row else None
 
     def revoke_cli_credential(self, token: str) -> None:
+        from app.auth.cli_oauth_store import CliOAuthStore
+        from app.auth.errors import Unauthenticated
+
+        digest = hash_state(token)
         with self._sessions.begin() as db:
+            user_id = db.scalar(select(CliCredential.user_id).where(
+                CliCredential.token_hash == digest
+            ))
+            if user_id is None:
+                return
+            try:
+                self._lock_active_user(db, user_id)
+            except Unauthenticated:
+                return
+            family = db.scalar(select(CliTokenFamily).join(
+                CliFamilyAccessToken, CliFamilyAccessToken.family_id == CliTokenFamily.id
+            ).where(CliFamilyAccessToken.token_hash == digest))
+            now = datetime.now(UTC)
+            if family is not None and family.revoked_at is None:
+                CliOAuthStore._revoke_family(db, family, now)
             db.execute(update(CliCredential).where(
-                CliCredential.token_hash == hash_state(token),
+                CliCredential.token_hash == digest,
                 CliCredential.revoked_at.is_(None),
-            ).values(revoked_at=datetime.now(UTC)))
+            ).values(revoked_at=now))

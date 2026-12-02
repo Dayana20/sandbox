@@ -152,7 +152,13 @@ async def finish_slack_sign_in(request: Request) -> Response:
         raise HTTPException(403, "Slack workspace is not allowed.")
     await run_in_threadpool(store.revoke_session, request.cookies.get(SESSION_COOKIE))
     session_token, _ = await run_in_threadpool(store.create_session, team_id, user_id)
-    response = RedirectResponse("/v1/me", status_code=303)
+    destination = (
+        "/v1/auth/cli/consent"
+        if "cli_authorization" in request.session
+        and getattr(request.app.state, "cli_oauth_store", None) is not None
+        else "/v1/me"
+    )
+    response = RedirectResponse(destination, status_code=303)
     response.set_cookie(
         SESSION_COOKIE, session_token, max_age=SESSION_SECONDS, httponly=True,
         samesite="lax", secure=request.app.state.slack_secure_cookie, path="/",
