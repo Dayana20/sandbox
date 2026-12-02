@@ -123,7 +123,7 @@ Steps 3 to 7 were run against the real server, PostgreSQL and Dropbox, with the 
 
 ## A8. Still planned
 
-Done since the Nov 24 plan: the agent runs as its own service with its own database role, sign-in data is stored in the database, and the real-model evaluations have run. Each remaining item has an owner and is tracked in the team's Milestone 2 task list.
+Done since the Nov 24 plan: the agent runs as its own service with its own database role, sign-in data is stored in the database, and the real-model evaluations have run. Each remaining item has an owner and is tracked on the [project board](https://github.com/users/Dayana20/projects/3) under the milestone "HW3 M2: Build and Ship".
 
 1. Production sign-in (Slack sign-in is on `hw3-production-auth`, not merged) and which credential clients send to the agent ([options](docs/HW3-M2-API-CONTRACTS.md#sign-in-through-the-gateway-undecided-and-blocking)). Owner: Dayana, with Annie, Laya and Yashwanth. Needed before any user can use the deployed product.
 2. Make the gateway forward that credential to the agent. The `/agent/` route exists, but `Authorization` is still removed. Owner: Yashwanth.
