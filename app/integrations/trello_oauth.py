@@ -4,16 +4,18 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import requests
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from oauthlib.oauth1.rfc5849.errors import OAuth1Error
 from requests_oauthlib import OAuth1Session
 
 from app.auth.connection_store import ConnectionStore, OAuthTransaction, ProviderConnection
 from app.auth.crypto import CryptoError, TokenCipher, hash_state
+from app.auth.deps import CurrentUser, get_api_user
+from app.auth.provider_disconnect import RevocationFailed, disconnect
 from app.auth.provider_oauth import require_csrf, save_provider_connection, session_hash
 from app.auth.slack import current_session
 
@@ -27,8 +29,11 @@ TIMEOUT = 15
 
 
 def suppress_sensitive_oauth_debug_logs() -> None:
-    # requests-oauthlib logs raw OAuth headers and token responses at DEBUG.
-    for name in ("requests_oauthlib.oauth1_auth", "requests_oauthlib.oauth1_session"):
+    # The Trello revocation URL contains the token; HTTP DEBUG logs include URLs.
+    for name in (
+        "requests_oauthlib.oauth1_auth", "requests_oauthlib.oauth1_session",
+        "urllib3.connectionpool",
+    ):
         logging.getLogger(name).setLevel(logging.INFO)
 
 
@@ -43,10 +48,43 @@ def client(request: Request, **kwargs: Any) -> OAuth1Session:
 router = APIRouter(prefix="/v1", tags=["local user Trello"])
 
 
+def revoke_trello(request: Request, connection: ProviderConnection) -> None:
+    try:
+        credentials = json.loads(TokenCipher().decrypt(
+            connection.refresh_token_encrypted, connection.user_id
+        ))
+        token, secret = credentials["token"], credentials["token_secret"]
+        if not isinstance(token, str) or not token or not isinstance(secret, str) or not secret:
+            raise ValueError("Invalid credentials.")
+    except (ValueError, KeyError, TypeError):
+        raise RevocationFailed() from None
+    oauth = client(request, resource_owner_key=token, resource_owner_secret=secret)
+    try:
+        result = oauth.delete(
+            f"https://api.trello.com/1/tokens/{quote(token, safe='')}/",
+            timeout=TIMEOUT, allow_redirects=False,
+        )
+        if result.status_code != 200:
+            raise RevocationFailed()
+    except (OAuth1Error, requests.RequestException):
+        raise RevocationFailed() from None
+    finally:
+        oauth.close()
+
+
+@router.post("/connections/trello/disconnect")
+def disconnect_trello(
+    request: Request, response: Response, user: CurrentUser = Depends(get_api_user)
+) -> dict[str, str]:
+    return disconnect(request, response, user, PROVIDER, lambda c: revoke_trello(request, c))
+
+
 @router.post("/connections/trello/start")
 def start_trello_connection(request: Request, response: Response) -> dict[str, str]:
     session = current_session(request)
     require_csrf(request, session.csrf_token)
+    store: ConnectionStore = request.app.state.user_connection_store
+    generation = store.lifecycle_generation(session.user_id, PROVIDER)
     try:
         TokenCipher().encrypt("configuration-check", session.user_id)
     except CryptoError:
@@ -71,12 +109,11 @@ def start_trello_connection(request: Request, response: Response) -> dict[str, s
         raise HTTPException(503, "Trello transaction could not be encrypted.") from None
     if current_session(request) != session:
         raise HTTPException(401, "Sign in required.")
-    store: ConnectionStore = request.app.state.user_connection_store
     store.create_transaction(OAuthTransaction(
         state_hash=hash_state(token), provider=PROVIDER, user_id=session.user_id,
         session_hash=session_hash(request), verifier_encrypted=encrypted,
         expires_at=datetime.now(UTC) + timedelta(minutes=5),
-    ))
+    ), generation)
     params = urlencode({
         "oauth_token": token, "name": "Document Storage Agent",
         "scope": ",".join(SCOPES), "expiration": "1day",
@@ -154,7 +191,7 @@ def finish_trello_connection(request: Request) -> Response:
         user_id=session.user_id, provider=PROVIDER, account_id=account_id,
         account_name=name, scopes=SCOPES, refresh_token_encrypted=encrypted,
         status="connected",
-    ))
+    ), transaction)
     response = RedirectResponse("/v1/connections/trello", status_code=303)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -167,6 +204,8 @@ def trello_connection_status(request: Request, response: Response) -> dict[str, 
     store: ConnectionStore = request.app.state.user_connection_store
     connection = store.get_connection(session.user_id, PROVIDER)
     response.headers["Cache-Control"] = "no-store"
+    if store.revocation_pending(session.user_id, PROVIDER):
+        return {"status": "revocation_pending"}
     if connection is None:
         return {"status": "not_connected"}
     try:

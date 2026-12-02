@@ -9,14 +9,17 @@ import requests
 from authlib.integrations.requests_client import OAuth2Session
 from authlib.oauth2.rfc6749 import OAuth2Error
 from dropbox.exceptions import DropboxException
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 
 from app.auth.connection_store import ConnectionStore, OAuthTransaction, ProviderConnection
 from app.auth.crypto import CryptoError, TokenCipher, hash_state
+from app.auth.deps import CurrentUser, get_api_user
+from app.auth.provider_disconnect import disconnect
 from app.auth.provider_oauth import require_csrf, save_provider_connection, session_hash
 from app.auth.slack import current_session
 from app.providers.dropbox.local_oauth import SCOPES
+from app.providers.dropbox.revocation import revoke_dropbox
 
 AUTHORIZATION_URL = "https://www.dropbox.com/oauth2/authorize"
 TOKEN_URL = "https://api.dropboxapi.com/oauth2/token"
@@ -36,10 +39,22 @@ def oauth_client(request: Request) -> OAuth2Session:
 router = APIRouter(prefix="/v1", tags=["local user Dropbox"])
 
 
+@router.post("/connections/dropbox/disconnect")
+def disconnect_dropbox(
+    request: Request, response: Response, user: CurrentUser = Depends(get_api_user)
+) -> dict[str, str]:
+    return disconnect(
+        request, response, user, PROVIDER,
+        lambda connection: revoke_dropbox(connection, request.app.state.dropbox_user_app_key),
+    )
+
+
 @router.post("/connections/dropbox/start")
 def start_dropbox_connection(request: Request, response: Response) -> dict[str, str]:
     session = current_session(request)
     require_csrf(request, session.csrf_token)
+    store: ConnectionStore = request.app.state.user_connection_store
+    generation = store.lifecycle_generation(session.user_id, PROVIDER)
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
     cipher = TokenCipher()
     try:
@@ -54,12 +69,11 @@ def start_dropbox_connection(request: Request, response: Response) -> dict[str, 
         )
     finally:
         client.close()
-    store: ConnectionStore = request.app.state.user_connection_store
     store.create_transaction(OAuthTransaction(
         state_hash=hash_state(state), provider=PROVIDER, user_id=session.user_id,
         session_hash=session_hash(request), verifier_encrypted=encrypted,
         expires_at=datetime.now(UTC) + timedelta(minutes=5),
-    ))
+    ), generation)
     response.headers["Cache-Control"] = "no-store"
     return {"authorization_url": url}
 
@@ -120,7 +134,7 @@ def finish_dropbox_connection(request: Request) -> Response:
         user_id=session.user_id, provider=PROVIDER, account_id=account_id,
         account_name=name, scopes=tuple(scope.split()),
         refresh_token_encrypted=encrypted_refresh, status="connected",
-    ))
+    ), transaction)
     response = RedirectResponse("/v1/connections/dropbox", status_code=303)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -133,6 +147,8 @@ def dropbox_connection_status(request: Request, response: Response) -> dict[str,
     store: ConnectionStore = request.app.state.user_connection_store
     connection = store.get_connection(session.user_id, PROVIDER)
     response.headers["Cache-Control"] = "no-store"
+    if store.revocation_pending(session.user_id, PROVIDER):
+        return {"status": "revocation_pending"}
     if connection is None:
         return {"status": "not_connected"}
     return {"status": connection.status, "account_name": connection.account_name}
