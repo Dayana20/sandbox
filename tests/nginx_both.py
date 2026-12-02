@@ -48,6 +48,7 @@ class Both:
     user: str
     password: str
     certs: dict[str, Path]
+    bot: gw.Upstream | None = None       # the Slack bot's port (8002 in production), when optional files are installed
 
     def login(self) -> dict[str, str]:
         return {"Authorization": "Basic " + base64.b64encode(f"{self.user}:{self.password}".encode()).decode()}
@@ -55,6 +56,8 @@ class Both:
     def forget(self) -> None:
         self.upstream.requests.clear()
         self.agent.requests.clear()
+        if self.bot is not None:
+            self.bot.requests.clear()
 
     def send(self, name: str, method: str, target: str, *, headers: Headers | None = None, body: bytes | None = None,
              plain: bool = False, trust: str | None = None) -> gw.Response:
@@ -106,18 +109,26 @@ def make_domain_certificate(directory: Path, domain: str = DOMAIN) -> tuple[Path
 def start_both(work: Path, *, main_text: str | None = None, domain_text: str | None = None,
                api_port: int | None = None, agent_port: int | None = None, file_address: str = "129.80.227.209",
                ip_cert_name: str = "docstore-ip", domain: str = DOMAIN, domain_cert_name: str = "docstore-domain",
-               address_server: bool = True) -> tuple[Both, subprocess.Popen]:
+               address_server: bool = True, optional: Mapping[str, str] | None = None) -> tuple[Both, subprocess.Popen]:
     """Start Nginx with both files.
 
     `api_port` and `agent_port` point the two upstreams at a real server instead of a stub (the end-to-end tests).
     The rest says what the files being started name, for files rendered for another host
     (scripts/render_gateway_config.py): its address and certificate names, its domain, and `address_server=False` for the
     domain-only rendering, which has no server for the address.
+
+    `optional` is {file name: text} for the directory both servers include (infra/nginx/optional/*); the bot's port 8002 in them
+    becomes the bot stub's.
     """
     assert gw.NGINX is not None
-    upstream, agent = gw.Upstream(), gw.Upstream()
+    upstream, agent, bot = gw.Upstream(), gw.Upstream(), gw.Upstream()
     upstream.start()
     agent.start()
+    bot.start()
+    optional_dir = work / "optional"
+    optional_dir.mkdir()
+    for file_name, text in (optional or {}).items():
+        (optional_dir / file_name).write_text(text.replace("http://127.0.0.1:8002", f"http://127.0.0.1:{bot.port}"))
     ip_cert, ip_key = gw.make_certificate(work)
     domain_cert, domain_key = make_domain_certificate(work, domain)
     acme = work / "acme"
@@ -132,6 +143,7 @@ def start_both(work: Path, *, main_text: str | None = None, domain_text: str | N
         ("/etc/nginx/.htpasswd", htpasswd.as_posix()),
         ("http://127.0.0.1:8000", f"http://127.0.0.1:{api_port or upstream.port}"),
         ("http://127.0.0.1:8001", f"http://127.0.0.1:{agent_port or agent.port}"),
+        ("include /etc/nginx/docstore-optional/*.conf;", f"include {optional_dir.as_posix()}/*.conf;"),
         ("/var/log/nginx/access.log", (work / "access.log").as_posix()),
         ("/var/log/nginx/error.log", (work / "error.log").as_posix()),
     ]
@@ -186,7 +198,7 @@ http {{
     else:
         process.kill()
         raise AssertionError("nginx did not start with the two files together")
-    server = Both(https_port, http_port, upstream, agent, user, password, {ADDRESS: ip_cert, domain: domain_cert})
+    server = Both(https_port, http_port, upstream, agent, user, password, {ADDRESS: ip_cert, domain: domain_cert}, bot)
     return server, process
 
 
@@ -198,3 +210,5 @@ def stop_both(both: Both, process: subprocess.Popen) -> None:
         process.kill()
     both.upstream.stop()
     both.agent.stop()
+    if both.bot is not None:
+        both.bot.stop()

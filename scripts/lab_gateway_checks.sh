@@ -9,6 +9,7 @@
 # gateway's login box; a 401 with a JSON body and no such header is the application refusing a caller who has no usable
 # credential. Exit 0 only if every check passes. Certificate verification is on; to test a throwaway certificate, set
 # CACERT=<file>. Set HTTPS_PORT, HTTP_PORT and RESOLVE_TO (an address) only to test against a copy on this machine.
+# CHECK_SLACK_BOT=1 adds the optional Slack bot's routes (infra/nginx/optional/slack-bot.conf); without it nothing about the bot is checked.
 set -uo pipefail
 
 HOST=${1:?usage: lab_gateway_checks.sh <domain>}
@@ -39,6 +40,7 @@ check() {
     api|agent)
       [ -z "$header" ] || { miss "$label" "the gateway asked for its login: the route is not exempt"; return; }
       printf '%s' "$body" | grep -q '"code": *"unauthenticated"' || { miss "$label" "the $who did not answer with unauthenticated"; return; } ;;
+    bot) [ -z "$header" ] || { miss "$label" "the gateway asked for its login: the bot's route is not installed"; return; } ;;
   esac
   pass "$label ($status, $who)"
 }
@@ -64,6 +66,19 @@ check "a client's X-Forwarded-Proto: http changes nothing (the API still sees ht
 check "plain HTTP is redirected to HTTPS" 301 none "$PLAIN/v1/whoami"
 check "an announced body of 151 MiB + 1 is refused by the gateway" 413 none --http1.1 -X POST \
   -H 'Content-Type: multipart/form-data; boundary=x' -H 'Content-Length: 158334977' --max-time 8 "$BASE/files/upload"
+
+# The optional Slack bot: no secret is needed to see that its two routes exist, accept only POST and that the bot itself (not the
+# gateway) refuses a request Slack did not sign. A valid signature needs Slack: use `/docagent help` in Slack for that.
+if [ "${CHECK_SLACK_BOT:-}" = 1 ]; then
+  for route in commands interactions; do
+    check "POST /slack/$route unsigned is refused by the bot, not by the login box" 401 bot -X POST -d 'x=1' "$BASE/slack/$route"
+    check "GET /slack/$route is not a route (405)" 405 none "$BASE/slack/$route"
+    check "/slack/$route with a query string is not the route (404)" 404 none -X POST -d 'x=1' "$BASE/slack/$route?x=1"
+  done
+  check "//slack/commands is not the route (404)" 404 none --path-as-is -X POST -d 'x=1' "$BASE//slack/commands"
+  check "/slack/commands/ is not the route (login box)" 401 gateway --path-as-is -X POST -d 'x=1' "$BASE/slack/commands/"
+  check "the bot's token endpoint keeps the login box" 401 gateway -X POST -d 'x=1' -H 'X-Bot-Secret: not-a-secret' "$BASE/v1/auth/slack/bot-token"
+fi
 
 # Port 8000 is not reachable from outside (no answer at all).
 if curl -s -m 6 -o /dev/null "http://$HOST:8000/health" 2> /dev/null; then miss "port 8000 is closed from outside" "it answered"; else pass "port 8000 is closed from outside"; fi
