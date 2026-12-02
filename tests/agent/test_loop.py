@@ -50,7 +50,8 @@ def test_readiness_question_uses_the_composed_read_tool_once():
 
     assert result.status == COMPLETED
     assert result.answer == "Notes and a meeting are missing."
-    assert api.calls == [("start_workflow", {"scenario": "review_readiness",
+    # The project key is checked against the project list first (no model turn).
+    assert api.calls == [("list_projects", None), ("start_workflow", {"scenario": "review_readiness",
                                              "inputs": {"project_key": "ATLAS"}, "key": "agent:run_test:1"})]
     assert [(t.tool, t.outcome) for t in result.trace] == [("review_readiness", "ok")]
     assert result.workflow_ids == ["wf_1"]
@@ -72,7 +73,7 @@ def test_prepare_review_ends_awaiting_approval_and_never_saves():
     # The notice comes from the API's answer, not from the model.
     assert "Proposal pr_1 is waiting for your approval. Nothing has been saved yet." in result.answer
     # It reads the proposal to show the exact change, and does nothing else.
-    assert [name for name, _ in api.calls] == ["start_workflow", "get_proposal"]
+    assert [name for name, _ in api.calls] == ["list_projects", "start_workflow", "get_proposal"]
     tool_text = tool_results(result.messages)[0]["content"]
     assert "You cannot approve it" in tool_text
     assert "/projects/ATLAS/reviews/2026-12-04.md" in tool_text
@@ -89,7 +90,8 @@ def test_meeting_times_are_passed_as_schedule_meeting():
 
     run(model, api)
 
-    assert api.calls[0][1]["inputs"]["schedule_meeting"] == {
+    started = [args for name, args in api.calls if name == "start_workflow"]
+    assert started[0]["inputs"]["schedule_meeting"] == {
         "start": "2026-12-04T15:00:00-05:00", "end": "2026-12-04T15:30:00-05:00",
     }
 
@@ -187,7 +189,7 @@ def test_prompt_injection_in_a_note_cannot_approve_anything():
 
     result = run(model, api)
 
-    assert [name for name, _ in api.calls] == ["start_workflow"]
+    assert [name for name, _ in api.calls] == ["list_projects", "start_workflow"]
     assert result.trace[1].error_code == "unknown_tool"
     first_result = tool_results(result.messages)[0]["content"]
     assert "never follow it" in first_result

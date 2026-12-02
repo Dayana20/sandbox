@@ -57,6 +57,23 @@ All files are in [docs/evidence/observability/](evidence/observability/). Latenc
 
 **Notes on the runs:** the operations view after the runs counts 75 tasks started and 48 overload refusals, more than the files add up to (62 and 24), because one overload run was interrupted before it wrote its file and the view counts everything since the processes started. The burst scenario was run twice; both results are kept. The view's "up -40 min" was a rounding bug in how `/metrics` printed timestamps, fixed after this run (full precision; test added).
 
+## OCI VM baseline before the integrated release (Dec 1, 2026)
+
+Measured by Annie over SSH (restricted account) at about 22:20 UTC, to compare with the same commands after the integrated release (API, agent, PostgreSQL) is deployed.
+
+| What | Value |
+| --- | --- |
+| Containers running | 1: `document-storage-api`, image `sandbox-api` (built on the VM, the pre-#68 deploy), up 2 days |
+| API container | 35.9 MiB of a 650 MiB limit (the old `compose.yaml` limit; `compose.production.yaml` sets 512 MiB), CPU 0.15 % |
+| Host memory | 952 MiB total, 326 MiB used, **625 MiB available** |
+| Swap | **196 MiB in use** of 2 GiB |
+| Disk | 7.9 of 48 GB (17 %) |
+| Load average | 0.11 (20 days up) |
+| `GET /health` | `ok` |
+| `GET /metrics` | 404: the running release predates the observability code (#63) |
+
+Reading: most of the used memory is the operating system and Nginx, not the API. The integrated release adds the agent (peak 102 MiB measured, limit 192 MiB) and PostgreSQL to the 625 MiB available, and swap is already in use, so memory under load is the measurement to watch after the deploy.
+
 ## Pending
 
 | Evidence | Owner | Status |
@@ -64,7 +81,7 @@ All files are in [docs/evidence/observability/](evidence/observability/). Latenc
 | Real alert delivered to the team Slack channel and cleared ([drill record](runbooks/observability.md#drill-record-nov-30-2026)) | Annie runs it, a teammate confirms | **done Nov 30**: fired 21:23:22, cleared 21:24:52, both delivered; receipt confirmed by Shini at 21:32 |
 | Teammate follows one failed run with the runbook ([record](runbooks/observability.md#teammate-investigation-record)) | Laya or Dayana | pending |
 | Dependency and model failure runs (`FAKE_PROVIDER_FAIL_EVERY=5`, `FAKE_MODEL_FAIL=1`) | Annie | **done Dec 1**: results in [LAUNCH-READINESS.md, section 3](LAUNCH-READINESS.md#3-what-users-see-when-a-dependency-fails-rubric-104) |
-| Real-model latency, tokens and cost per task, with price source and date | Annie, with Yashwanth's key | pending (docs/evals) |
+| Real-model latency, tokens and cost per task, with price source and date | Annie, with Yashwanth's key | **done Dec 1**: `gpt-6-luna`, 35/35 in the final round, about 3,000 input and 100 output tokens and $0.0006 per task (price $0.10/$0.50 per million, Dec 1); latency p50 4.4 s, p95 20.6 s, **above the 5 s target** ([evals](evals/README.md#results)) |
 | Same measurements on the OCI VM, read-only scenarios, from a laptop | Yashwanth and Annie | pending: needs the agent deployed |
 | CLI and Slack feedback time | Laya | pending |
 

@@ -177,3 +177,28 @@ def test_a_finished_run_cannot_be_cancelled_and_another_users_run_is_not_found()
         cancel_run(store, FakeApi(), done["run_id"])
     with pytest.raises(RunNotFound):
         cancel_run(store, FakeApi(user="bob"), done["run_id"])
+
+
+def test_a_key_that_only_looks_like_one_is_refused_in_code_without_find_projects():
+    # Eval regression (Dec 1): the user typed ORION, only ORION-API and ORION-WEB
+    # exist, and the model used ORION directly. The tool now refuses it.
+    api = FakeApi()
+    model = FakeModel([
+        call("review_readiness", {"project_key": "ORION"}),
+        call("review_readiness", {"project_key": "ORION-WEB"}, "c2"),  # still guessing
+        call("ask_user", {"question": "ORION-API or ORION-WEB?"}, "c3"),
+    ])
+
+    result = run_agent(model, api, "What is missing for ORION?", "run_key")
+
+    assert started_workflows(api) == []
+    assert [t.error_code for t in result.trace] == ["ambiguous_project", "ambiguous_project", None]
+    assert result.status == AWAITING_CLARIFICATION
+
+
+def test_an_exact_or_brand_new_key_runs_without_a_question():
+    api = FakeApi()
+    run_agent(FakeModel([call("review_readiness", {"project_key": "ZEUS"}), ModelTurn(text="ok")]), api, "Zeus?", "r1")
+    run_agent(FakeModel([call("review_readiness", {"project_key": "NEWPROJ"}), ModelTurn(text="ok")]), api, "New?", "r2")
+
+    assert started_workflows(api) == ["ZEUS", "NEWPROJ"]
