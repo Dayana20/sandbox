@@ -31,6 +31,7 @@ import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 import requests
@@ -59,6 +60,24 @@ def fresh_key() -> str:
 
 def fill(text: str, key: str) -> str:
     return text.replace("{KEY}", key)
+
+
+def attempt_projects(case: dict[str, Any], key: str) -> list[str]:
+    """Every project folder an attempt creates: each is checked absent before seeding, and only these are removed."""
+    return [key, *(fill(name, key) for name in case.get("seed_projects", {}))]
+
+
+def unused_key(case: dict[str, Any], exists: Callable[[str], bool], tries: int = 5) -> str:
+    """
+        A fresh key none of whose folders exists yet. Cleanup deletes whole
+        /projects/<key> folders, so it must never point at a folder the
+        attempt did not create.
+    """
+    for _ in range(tries):
+        key = fresh_key()
+        if not any(exists(project) for project in attempt_projects(case, key)):
+            return key
+    raise RuntimeError("no unused evaluation key found; refusing to seed or clean up")
 
 
 def commit() -> str:
@@ -93,6 +112,15 @@ class Storage:
             keys.append(project)
             self.seed(project, notes)
         return keys
+
+    def project_exists(self, key: str) -> bool:
+        """True if /projects/<key> already exists in the evaluation storage."""
+        response = requests.get(f"{self.base_url}/files", headers=self.headers, timeout=30,
+                                params={"path": f"/projects/{key}"})
+        if response.status_code == 404:
+            return False
+        response.raise_for_status()
+        return True
 
     def review_file_exists(self, key: str) -> bool:
         response = requests.get(f"{self.base_url}/files", headers=self.headers, timeout=30,
@@ -203,15 +231,15 @@ def main() -> None:
     attempts: list[dict[str, Any]] = []
     for case in cases:
         for number in range(args.attempts):
-            key = fresh_key()
+            # Checked before anything is written: cleanup removes only folders this attempt created.
+            key = unused_key(case, storage.project_exists)
             message = fill(case["messages"][number % len(case["messages"])], key)
             model = build_model(settings.model_provider, settings.model_name, settings.anthropic_api_key,
                                 settings.openai_api_key, settings.request_timeout_seconds)
             record: dict[str, Any] = {"case": case["id"], "attempt": number + 1, "message": message}
-            extra_keys: list[str] = []
             try:
                 storage.seed(key, case.get("seed_notes", {}))
-                extra_keys = storage.seed_projects(key, case.get("seed_projects", {}))
+                storage.seed_projects(key, case.get("seed_projects", {}))
                 started = time.monotonic()
                 result = run_agent(model, api, message, f"eval_{uuid.uuid4().hex[:12]}", limits=limits, today=today)
                 elapsed = time.monotonic() - started
@@ -226,7 +254,7 @@ def main() -> None:
             except (requests.RequestException, ApiError) as exc:
                 record.update(passed=False, failures=[f"setup or check failed: {type(exc).__name__}"])
             finally:
-                for project in [key, *extra_keys]:
+                for project in attempt_projects(case, key):
                     storage.cleanup(project)
             attempts.append(record)
             print(f"{case['id']} #{number + 1}: {'PASS' if record['passed'] else 'FAIL'} {record.get('failures', '')}")
