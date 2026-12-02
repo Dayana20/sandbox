@@ -195,20 +195,28 @@ workflow requests unless its ASGI scope reports the production HTTPS origin.
 The deployment owner must configure Uvicorn to trust forwarded headers only
 from the verified Nginx peer address and confirm that address is stable and
 not reachable by untrusted senders. Do not use wildcard proxy trust. Nginx
-must overwrite `X-Forwarded-Proto`; test the effective configuration in the
-actual Docker networking setup.
+overwrites `X-Forwarded-Proto` on every proxied request, and drops a client's
+own `Forwarded`, `X-Forwarded-Host` and `X-Forwarded-Port`. Set
+`FORWARDED_ALLOW_IPS` (read by Uvicorn) in the runtime environment file to the
+gateway's exact address as the API container sees it; `scripts/deploy_release.py`
+refuses a wildcard, a name or a network there, and refuses production sign-in
+without it. How to find the address and prove it is in
+[docs/HW3-M2-GATEWAY-AUTH.md](docs/HW3-M2-GATEWAY-AUTH.md).
 
-The existing gateway configuration remains unchanged. The optional
-[`slack-auth-map.conf`](infra/nginx/slack-auth-map.conf) is a replacement for
-its existing `map` block, **not an additional map**. It bypasses Basic auth
-only for Slack login, session identity/logout, CLI credential and project routes,
-Dropbox, Trello, and Calendar connection
-routes, the list picker, and the specified `/v1` workflow and proposal methods;
-the API must enforce session and CSRF checks
-on those paths. All other paths retain the gateway login. The deployment owner
-should review and test the combined Nginx configuration before installing
-it, and enable it only after confirming the upstream is in production session
-mode. Do not expose those routes to an API running development authentication.
+The gateway's own map is [`infra/nginx/document-storage.conf`](infra/nginx/document-storage.conf)
+(the former opt-in `slack-auth-map.conf` is folded into it, so there is one map
+and nothing to install separately). It bypasses Basic auth only for Slack login,
+session identity/logout, CLI credential and project routes, Dropbox, Trello, and
+Calendar connection routes, the list picker, the specified `/v1` workflow and
+proposal methods, and the five agent run routes; the API (or the agent, which asks
+the API) must enforce session and CSRF checks on those paths. All other paths
+retain the gateway login. A second map lets the terminal client's
+`Authorization: Bearer sfcli_...` header through, only on the routes that use it,
+and only in exactly that shape; the gateway's Basic login is never forwarded.
+The session cookie and `X-CSRF-Token` pass through as sent. Those routes are
+reachable without the gateway login, so enable them only on an API in production
+session mode (`PRODUCTION_SLACK_SIGN_IN=1`): on an API running development
+authentication, do not expose them.
 
 Before any rollout, register callbacks on the chosen origin, confirm the
 providers accept them, and verify

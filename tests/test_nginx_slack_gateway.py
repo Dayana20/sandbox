@@ -1,7 +1,9 @@
-"""Verify the opt-in Slack gateway map against a real Nginx when available."""
+"""The authentication map in infra/nginx/document-storage.conf, against a real Nginx when available.
 
-import re
-from pathlib import Path
+The map used to be an opt-in file (infra/nginx/slack-auth-map.conf) that replaced the one in the config. It is the config's
+map now, with the five agent run routes added, so there is nothing to install separately and no second map to keep in step.
+These are the same open and closed lists the opt-in test used, run against the committed config.
+"""
 
 import pytest
 
@@ -14,20 +16,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_opt_in_slack_map_only_exempts_selected_raw_routes(tmp_path, monkeypatch):
-    root = Path(__file__).parent.parent
-    site = (root / "infra/nginx/document-storage.conf").read_text()
-    slack_map = (root / "infra/nginx/slack-auth-map.conf").read_text()
-    site, replacements = re.subn(
-        r'map "\$request_method:\$request_uri" \$docstore_auth_realm \{.*?^\}',
-        lambda _: slack_map,
-        site,
-        flags=re.DOTALL | re.MULTILINE,
-    )
-    assert replacements == 1
-    config = tmp_path / "source.conf"
-    config.write_text(site)
-    monkeypatch.setattr(gateway_tests, "CONFIG", config)
+def test_the_map_only_exempts_selected_raw_routes(tmp_path):
     gateway, process = gateway_tests.start_gateway(tmp_path)
     try:
         for method, path in (

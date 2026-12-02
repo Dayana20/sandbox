@@ -104,7 +104,7 @@ def test_env_file_and_secrets_directory_are_ignored(name):
     "directive",
     [
         "proxy_pass http://127.0.0.1:8000;",
-        'proxy_set_header Authorization "";',
+        "proxy_set_header Authorization $docstore_forward_authorization;",
         "auth_basic_user_file /etc/nginx/.htpasswd;",
         "ssl_protocols TLSv1.2 TLSv1.3;",
         "ssl_certificate /etc/letsencrypt/live/docstore-ip/fullchain.pem;",
@@ -170,16 +170,54 @@ def test_the_main_file_stays_the_only_port_80_server():
     assert "default_server" not in code
 
 
+def realm_map(text: str) -> str:
+    return text[text.index("$docstore_auth_realm {") : text.index("$docstore_bearer_route {")]
+
+
 def test_the_default_is_a_login_and_only_listed_requests_skip_it():
-    default = re.search(r'default\s+"([^"]+)";', NGINX_CONF)
-    open_gets = re.findall(r'"~\^GET:(/[^(]*)\(\?:\\\?\.\*\)\?\$"\s+off;', NGINX_CONF)
-    open_heads = re.findall(r'"~\^HEAD:(/[^(]*)\(\?:\\\?\.\*\)\?\$"\s+off;', NGINX_CONF)
+    block = realm_map(NGINX_CONF)
+    default = re.search(r'default\s+"([^"]+)";', block)
+    public = block[: block.index("# Slack sign-in")]
+    open_gets = re.findall(r'"~\^GET:(/[^(]*)\(\?:\\\?\.\*\)\?\$"\s+off;', public)
+    open_heads = re.findall(r'"~\^HEAD:(/[^(]*)\(\?:\\\?\.\*\)\?\$"\s+off;', public)
 
     assert default and default.group(1) == "Document Storage API"
     assert open_gets == ["/", "/health", "/docs", "/openapi\\.json"]
     # HEAD only for the two liveness URLs. /health/provider is not one of them.
     assert open_heads == ["/", "/health"]
-    assert len(re.findall(r"\boff;", without_comments(NGINX_CONF))) == 6
+    assert len(re.findall(r"\boff;", without_comments(public))) == 6
+    # Every other exemption is a route the application signs in itself. A new one needs a line here, in
+    # tests/gateway_routes.py (so the route walk classifies it) and a reason in the PR.
+    assert len(re.findall(r"\boff;", without_comments(block))) == 25
+
+
+def test_every_exemption_is_anchored_to_the_raw_method_and_path():
+    block = realm_map(NGINX_CONF)
+    rules = re.findall(r'^\s*"(~[^"]+)"\s+off;', block, flags=re.MULTILINE)
+
+    assert len(rules) == 25
+    for rule in rules:
+        # Method and path from the start to the end of the request target, and the query string only as `?...`.
+        assert re.match(r"~\^(GET|HEAD|POST):/", rule), rule
+        assert rule.endswith("(?:\\?.*)?$"), rule
+    # Ids are limited to a safe alphabet, so no `.`, `%` or `/` can hide in one: the only free-form part of a rule
+    # is the query string at the very end.
+    for rule in rules:
+        assert ".*" not in rule.removesuffix("(?:\\?.*)?$"), rule
+        assert "(.*)" not in rule and "[^" not in rule, rule
+
+
+def test_the_forwarded_authorization_header_needs_a_bearer_route_and_the_exact_token_shape():
+    text = NGINX_CONF
+    forward = text[text.index("$docstore_forward_authorization {") :]
+    forward = forward[: forward.index("\n}") + 2]   # the `}` in `{43}` is not the end of the map
+
+    assert re.findall(r'^\s*"(~[^"]+)"\s+(\S+);', forward, flags=re.MULTILINE) == [
+        ("~^off:1:Bearer sfcli_[A-Za-z0-9_-]{43}$", "$http_authorization")
+    ]
+    assert re.search(r'default\s+"";', forward)
+    # The condition is on the realm too: a Bearer route that is not also login-free forwards nothing.
+    assert 'map "$docstore_auth_realm:$docstore_bearer_route:$http_authorization"' in text
 
 
 def test_the_config_holds_no_certificate_key_or_password_hash():

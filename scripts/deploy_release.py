@@ -14,6 +14,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -394,8 +395,39 @@ def require_database_role(values: Mapping[str, str], role: str, whose: str) -> N
         raise DeploymentError(f"{whose} DATABASE_URL must use the {role} role")
 
 
+def refuse_unsafe_proxy_trust(values: Mapping[str, str], whose: str) -> None:
+    """FORWARDED_ALLOW_IPS says whose X-Forwarded-Proto and X-Forwarded-For the service believes.
+
+    Uvicorn reads it from the environment. Anyone it trusts can claim "this arrived over HTTPS", which is what the API's
+    production origin check rests on, so it is a short list of exact addresses: never `*`, a name or a network, and
+    never absent when production sign-in is on (the default, 127.0.0.1, is not where Nginx is seen from, so every
+    sign-in request would be refused as not HTTPS). Values are not quoted in the messages.
+    """
+    raw = values.get("FORWARDED_ALLOW_IPS")
+    if raw is None:
+        if whose == "runtime" and values.get("PRODUCTION_SLACK_SIGN_IN") == "1":
+            raise DeploymentError(
+                "runtime environment turns on production sign-in without FORWARDED_ALLOW_IPS "
+                "(the gateway's address as the API sees it; docs/HW3-M2-GATEWAY-AUTH.md)"
+            )
+        return
+    entries = [item.strip() for item in raw.split(",")]
+    if not raw.strip() or any(not item for item in entries):
+        raise DeploymentError(f"{whose} FORWARDED_ALLOW_IPS is empty or has an empty entry")
+    for item in entries:
+        try:
+            address = ipaddress.ip_address(item)
+        except ValueError:
+            raise DeploymentError(
+                f"{whose} FORWARDED_ALLOW_IPS must list exact IP addresses: no wildcard, name or network"
+            ) from None
+        if address.is_unspecified or address.is_multicast:
+            raise DeploymentError(f"{whose} FORWARDED_ALLOW_IPS lists an address that can never be a gateway")
+
+
 def refuse_unsafe_settings(values: Mapping[str, str], whose: str) -> None:
     """Compose overrides these; a file that disagrees is still a mistake."""
+    refuse_unsafe_proxy_trust(values, whose)
     if values.get("ENV", "production") != "production":
         raise DeploymentError(f"{whose} environment sets ENV to something other than production")
     if values.get("AUTH_MODE", "session") != "session":
