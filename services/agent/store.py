@@ -110,9 +110,10 @@ class InMemoryRunStore:
 
     def heartbeat(self, run_id: str) -> bool:
         run = self.runs.get(run_id)
-        if run is not None and run.status == RUNNING:
-            run.updated_at = datetime.now(timezone.utc)
-        return bool(run and run.cancel_requested)
+        if run is None or run.status != RUNNING:
+            return True
+        run.updated_at = datetime.now(timezone.utc)
+        return run.cancel_requested
 
     def interrupt_if_stale(self, run_id: str, stale_before: datetime, answers: dict[str, str]) -> bool:
         run = self.runs.get(run_id)
@@ -247,8 +248,10 @@ class SqlRunStore:
         """
             Called by a working run before every model call and tool call: it
             proves the run is alive (updated_at = now) and returns whether the
-            user asked to cancel. A run is only settled after a whole step's
-            worth of time with no heartbeat.
+            run must stop. It must stop if the user asked to cancel, or if the
+            run is no longer running because another request settled it as
+            interrupted; its final save would be refused anyway. A run is only
+            settled after a whole step's worth of time with no heartbeat.
         """
         from sqlalchemy import select, update
 
@@ -258,7 +261,9 @@ class SqlRunStore:
             session.execute(update(AgentRun).where(AgentRun.id == run_id, AgentRun.status == RUNNING)
                             .values(updated_at=datetime.now(timezone.utc)))
             session.commit()
-            return bool(session.scalar(select(AgentRun.cancel_requested).where(AgentRun.id == run_id)))
+            row = session.execute(select(AgentRun.status, AgentRun.cancel_requested)
+                                  .where(AgentRun.id == run_id)).one_or_none()
+            return row is None or row.status != RUNNING or bool(row.cancel_requested)
 
     @_database
     def interrupt_if_stale(self, run_id: str, stale_before: datetime, answers: dict[str, str]) -> bool:

@@ -117,3 +117,15 @@ def test_a_late_save_does_not_overwrite_an_interrupted_row(tmp_path):
     run.status, run.stop_reason = "completed", "answered"
     assert store.save(run) is False
     assert store.get("run_1", "alice").status == "interrupted"
+
+
+def test_a_heartbeat_stops_a_run_that_was_settled_or_is_gone(tmp_path):
+    store, engine = store_for(tmp_path)
+    store.save(running())
+    age(engine, "run_1", 600)
+    store.interrupt_if_stale("run_1", datetime.now(timezone.utc) - timedelta(seconds=150), INTERRUPTED_ANSWERS)
+    settled_at = store.get("run_1", "alice").updated_at
+
+    assert store.heartbeat("run_1") is True  # no cancel was asked, but the run is no longer running
+    assert store.get("run_1", "alice").updated_at == settled_at
+    assert store.heartbeat("run_missing") is True

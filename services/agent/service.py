@@ -237,6 +237,9 @@ def start_run(
     events.emit("agent", "run_started", run_id=run.id, entrypoint="new", model=model.name)
     result = run_agent(model, api, message, run.id, limits=limits,
                        cancelled=lambda: store.heartbeat(run.id))
+    settled = _settled_meanwhile(store, run)
+    if settled is not None:
+        return view(settled), True
     _withdraw_if_cancelled(api, result)
     saved = _save(store, run, result, 0)
     if saved.status != result.status:
@@ -265,12 +268,28 @@ def continue_run(
     events.emit("agent", "run_started", run_id=run.id, entrypoint="follow_up", model=model.name)
     result = run_agent(model, api, message, run.id, history=run.messages, limits=limits,
                        first_call_number=run.tool_calls, cancelled=lambda: store.heartbeat(run.id))
+    settled = _settled_meanwhile(store, run)
+    if settled is not None:
+        return view(settled)
     _withdraw_if_cancelled(api, result)
     saved = _save(store, run, result, run.tool_calls)
     if saved.status != result.status:
         return view(saved)
     _record(run.id, "follow_up", result, started)
     return view(run, result.answer)
+
+
+def _settled_meanwhile(store: RunStore, run: StoredRun) -> StoredRun | None:
+    """
+        The stored run, if another request settled it as interrupted while this
+        process was working (the heartbeat then stopped the loop). That record
+        stands and was already counted; its proposal, if any, is left for the
+        user to decide, as the interrupted answer says.
+    """
+    current = store.get(run.id, run.user_id)
+    if current is not None and current.stop_reason == "interrupted":
+        return current
+    return None
 
 
 def _withdraw_if_cancelled(api: ExecutionApi, result: AgentResult) -> None:

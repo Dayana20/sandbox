@@ -164,6 +164,29 @@ def test_a_late_save_cannot_undo_a_settled_run():
     assert store.runs[view["run_id"]].status == "interrupted"
 
 
+def test_a_run_settled_while_working_makes_no_more_tool_calls():
+    store, api = InMemoryRunStore(), FakeApi()
+
+    def settle_meanwhile(messages):
+        # The proposal exists; then another request declares the run stuck and settles it.
+        run_id = next(iter(store.runs))
+        store.runs[run_id].updated_at = datetime.now(timezone.utc) - timedelta(seconds=600)
+        get_run(store, api, run_id, STALE)
+        return ModelTurn(tool_calls=[ToolCall("c2", "review_readiness", {"project_key": "ZEUS"})])
+
+    model = FakeModel([
+        ModelTurn(tool_calls=[ToolCall("c1", "prepare_project_review",
+                                       {"project_key": "ATLAS", "review_date": "2026-12-04"})]),
+        settle_meanwhile,
+    ])
+    view, _ = start_run(store, api, model, "Prepare ATLAS", LIMITS, "job-settled", STALE)
+
+    assert len(workflows(api)) == 1  # only the proposal made before the run was settled
+    assert not any(name == "cancel_workflow" for name, _ in api.calls)  # the proposal is left for the user
+    assert view["status"] == "interrupted"
+    assert store.runs[view["run_id"]].status == "interrupted"
+
+
 def test_the_time_limit_is_checked_before_every_tool_call():
     from services.agent.loop import run_agent
 
