@@ -490,3 +490,19 @@ def test_publication_installs_the_cli_client_exactly_as_ci_does():
     assert names.index("Verify partner dependency provenance") < names.index("Install the CLI client")
     assert names.index("Install the CLI client") < names.index("Run required tests")
     assert names.index("Install the CLI client") < names.index("Check types")
+
+
+def test_both_image_jobs_use_the_classic_store_before_touching_an_image():
+    # Run 46992994526: on the runner's containerd store the local image ID is the manifest digest, so the
+    # registry check (configuration digest == tested image ID) failed after a correct push.
+    for job, first_image_step in (("build_and_test", "Set up Docker Buildx"),
+                                  ("publish", "Verify and load tested image without rebuilding")):
+        names = step_names(job)
+        assert names.index("Use the classic Docker image store") < names.index(first_image_step)
+        run = named_steps(job)["Use the classic Docker image store"]["run"]
+        assert '["containerd-snapshotter"] = False' in run
+        assert "systemctl restart docker" in run
+        assert "io.containerd.snapshotter" in run and "exit 1" in run  # refuses if the switch did not take
+    # The identity check itself is unchanged.
+    push = named_steps("publish")["Push verified image and validate registry identity"]["run"]
+    assert '[ "$registry_config" != "$IMAGE_ID" ]' in push
