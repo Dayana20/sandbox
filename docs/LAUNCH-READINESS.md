@@ -28,20 +28,20 @@ Owner of this record: Annie. The launch decision (section 5) is the team's.
 | Step | Readiness question (S2) | Review preparation (S1) | Source |
 | --- | --- | --- | --- |
 | Model calls | 2 (pick the tool, answer); 3 with `find_projects`; +2 after a clarifying question | 2–3 | `services/agent/loop.py` |
-| Input / output tokens | **estimate** about 2,000 + 3,500 in, 200 out: system prompt and 6 tool schemas (~1,500) per call, plus a tool result of at most 6,000 characters (~1,500 tokens) on the second call | similar, the proposal payload is in the result | `services/agent/tools.py` (`MAX_RESULT_CHARS`). To be replaced by the provider-reported numbers from the evaluation |
+| Input / output tokens | **measured** (gpt-6-luna, Dec 1): about 2,970 in and 60 out per task over 2 model calls | about 3,140 in and 120 out | provider-reported usage in [docs/evals](evals/README.md#results); results cut at `MAX_RESULT_CHARS` in `services/agent/tools.py` |
 | Execution API calls | `GET /v1/whoami`, `POST /v1/workflows` | the same, plus `GET /v1/proposals/{id}` | `services/agent/service.py`, `tools.py` |
 | Storage (Dropbox) | 1 list + 1 download per note (at most 20 notes, 64 KiB each) | the same; on approval 1 upload + 1 metadata read to verify | `app/workflows/review.py` (`MAX_NOTES`, `MAX_NOTE_BYTES`), `engine.py` |
 | Issue tracker (Team 4 Trello) | 1 list (at most 100 issues) | the same | `review.py` (`MAX_ISSUES`) |
 | Calendar (Team 5 Google) | 1 read per meeting this service scheduled for the project (usually 0–1) | the same; on approval 1 create + 1 read to verify, when a meeting is requested | `review.py`, `engine.py` |
 | Database statements | about 15: one `agent_runs` insert and update plus a cancel check before each step; one workflow, three step rows each written twice, one audit row | about 20: plus the proposal; the approval adds approval, outcome and audit rows | `services/agent/store.py`, `app/workflows/engine.py` |
 
-**At the declared load** (2 tasks per minute): about 5 model calls and roughly 11,000 input tokens per minute, 2–6 Dropbox calls, 2 Trello calls, at most 2 calendar calls, and about 40 database statements per minute, plus 300 ordinary API requests per minute. None of these is near a provider's published rate limit or PostgreSQL's capacity.
+**At the declared load** (2 tasks per minute): about 4–5 model calls and roughly 6,000 input tokens per minute (about $0.04 per hour of model use), 2–6 Dropbox calls, 2 Trello calls, at most 2 calendar calls, and about 40 database statements per minute, plus 300 ordinary API requests per minute. None of these is near a provider's published rate limit or PostgreSQL's capacity.
 
-**The tightest constraint is the agent's concurrency against model latency, on a 1 GB VM.** At most `AGENT_MAX_CONCURRENT_RUNS` = 4 runs work at once (`services/agent/admission.py`), each for as long as the model takes. With the scripted model a task took 0.73 s; with a real model, if a task takes *T* seconds, the agent completes at most 4 × 60 / *T* tasks per minute: 24 per minute at *T* = 10 s, twelve times the declared load. Requests beyond the limit get `429` at once and are not queued, so a slow model shows up as refusals, never as runaway memory. The limit is 4, not more, because of memory: locally the API peaked at 120 MiB and the agent at 63 MiB, the VM has about 952 MiB for the API (container limit 650 MiB), the agent, PostgreSQL and Nginx, and each running task holds its conversation in memory.
+**The tightest constraint is the agent's concurrency against model latency, on a 1 GB VM.** At most `AGENT_MAX_CONCURRENT_RUNS` = 4 runs work at once (`services/agent/admission.py`), each for as long as the model takes. With the scripted model a task took 0.73 s; with a real model, if a task takes *T* seconds, the agent completes at most 4 × 60 / *T* tasks per minute: 24 per minute at *T* = 10 s, twelve times the declared load. Requests beyond the limit get `429` at once and are not queued, so a slow model shows up as refusals, never as runaway memory. The limit is 4, not more, because of memory: locally the API peaked at 120 MiB and the agent at 63 MiB, the VM has about 952 MiB for the API (production container limit 512 MiB in `compose.production.yaml`), the agent (192 MiB), PostgreSQL and Nginx, and each running task holds its conversation in memory.
 
 **Other limits in code:** per run 6 model turns, 60 s and 30,000 tokens (`RunLimits` in `services/agent/loop.py`, settings `AGENT_MAX_*`); 30 s timeout per model or API call; tool results cut to 6,000 characters.
 
-**Open until measured:** real-model latency, tokens and cost per task (evaluation with the real model), and memory on the VM with PostgreSQL and the agent deployed.
+**Measured since:** real-model tokens and cost (above). With a real task taking about 4–20 s, the 4 slots allow roughly 12–60 tasks per minute, still well above the declared 2. **Measured on the OCI VM since (Dec 1, controlled providers and the scripted model, not a real model or real providers; [HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)):** memory is not the first limit. The first bottleneck is CPU on the throttled host (steal 19% idle, 29% at the declared load), the API and agent stayed within their limits (peaks API 364 MiB of 512, agent 127 of 192), and no container restarted or was OOM-killed. **Still open:** memory and CPU with real providers and a real model on the VM.
 
 ## 3. What users see when a dependency fails (rubric 10.4)
 
@@ -64,9 +64,9 @@ Owner of this record: Annie. The launch decision (section 5) is the team's.
 
 **Stop action.** Whoever sees a failing measurement says so in the team channel and stops the rollout at once, without waiting for the owner:
 
-- new agent work: `sudo docker compose exec agent touch /tmp/docstore-agent.paused` (runs refused with `503 agent_paused`, existing runs still readable);
-- risky writes: `sudo docker compose exec api touch /tmp/docstore-writes.paused` (approvals refused with `503 writes_paused` before any write; reads and rejections still work);
-- then roll back to the previous tag ([DEPLOYMENT.md, Roll back](DEPLOYMENT.md#roll-back)). A rollback does not undo documents or events already written.
+- new agent work: `sudo docker exec document-storage-agent touch /tmp/docstore-agent.paused` (runs refused with `503 agent_paused`, existing runs still readable);
+- risky writes: `sudo docker exec document-storage-api touch /tmp/docstore-writes.paused` (approvals refused with `503 writes_paused` before any write; reads and rejections still work);
+- then roll back to the previous release by image digest with `scripts/deploy_release.py` ([HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md), PR #68). A rollback does not undo documents or events already written.
 
 Both switches are tested: locally, a run while paused got `503` and started 0 workflows, reads returned 200, and the next run after resuming was correct ([SLO-RESULTS.md](SLO-RESULTS.md)); the write switch is covered by `tests/observability/test_api_metrics.py`.
 
@@ -76,13 +76,15 @@ Both switches are tested: locally, a run while paused got `503` and started 0 wo
 
 Restrictions proposed: at most 10 simultaneous users; test accounts only; the alert checker running on the VM; the agent paused if the model's spending limit is reached.
 
+Capacity restrictions recommended by the OCI measurements (controlled providers; recommendations, **not enforced by the system today**): about 5 to 6 ordinary requests a second; files of 10 MiB or less, one larger upload at a time and nothing above 50 MiB while people are using it; keep the container limits and `AGENT_MAX_CONCURRENT_RUNS=4`; nothing else running on the VM. Details and the evidence: [HW3-M2-CAPACITY.md, section 12](HW3-M2-CAPACITY.md#12-recommended-limits-and-launch-restrictions).
+
 | Remaining risk | User impact | Owner | Follow-up date |
 | --- | --- | --- | --- |
-| Real-model latency and cost not measured | Answers may be slower than the 5 s target; spending could run out mid-week | Annie (evaluation), Yashwanth (key and spending limit) | Dec 1 |
+| Real-model latency above target: p95 20.6 s against 5 s (measured Dec 1); cost is low, about $0.0006 per task | Users wait up to about 20 s with no progress shown | Annie (progress or background run), Laya (show a "working" state in the client) | Dec 6 |
 | Agent sign-in behind the gateway (Nginx removes `Authorization`; only `dev:` tokens work today) | Users cannot use the agent on the deployed product | Dayana, Yashwanth | Dec 1 |
-| Per-user provider connections are in memory and lost on restart | After a restart users must reconnect Dropbox, Calendar and Trello | Dayana | Dec 1 |
-| Capacity on the 1 GB VM, measured with PostgreSQL and the agent on the disposable VM ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)): the declared load passes with about 2 times of margin; the limits are CPU and large uploads, not memory. Real providers and model not measured | Slow answers if the launch restrictions are not kept (files over 10 MiB, more than about 6 req/s); no out-of-memory kill or restart occurred in the whole run | Yashwanth, Annie | Dec 1 (done); re-measure after the real model and providers are connected |
-| Backup restore not yet done by a non-author | Data loss after a database failure could not be recovered with confidence | Shini (backup), a teammate restores | Dec 1 |
+| Workflows still use the shared Dropbox account, not the user's own connection (connections themselves are stored in the database since #69) | Every user's review documents are written to one team Dropbox account; per-user isolation of files depends on the API, not on the provider | Dayana | Dec 2 |
+| Capacity on the 1 GB VM, measured with PostgreSQL and the agent on the disposable VM ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)), **with controlled providers and the scripted model, not real providers or a real model**: the declared load passes with about 2 times of margin; the limits are CPU and large uploads, not memory. Admission refusals take 0.3 to 0.9 s (median) on the VM, not 8 ms; a retry of an accepted request could be refused with `429` when tested (fixed in `ad6ecb3`, not re-measured on the VM). Real providers and the real model are not measured on the VM | Slow answers if the launch restrictions are not kept (files over 10 MiB, more than about 6 req/s); no out-of-memory kill or restart occurred in the whole run | Yashwanth, Annie | Dec 1 (done for the scripted model); re-measure after the real model and providers are connected |
+| Backup restore not yet run by a non-author (Shini's re-test on Dec 1 at schema 0006 passed: about 11 s to recover, about 1 s of data lost) | Until someone other than the author restores it, the recovery steps are unproven for the team | Yashwanth (restore on the test VM), Shini (support) | Dec 2 |
 | Calendar contract cannot list events | Meetings created outside this service are not seen | Laya (document in the launch post) | Dec 2 |
 
 Decision: ______ (ready / ready with restrictions / not ready), agreed by ______ on ______.

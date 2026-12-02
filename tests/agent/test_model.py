@@ -82,3 +82,16 @@ def test_live_models_need_a_name_and_key():
 def test_tool_schemas_forbid_extra_fields():
     for tool in TOOLS.values():
         assert tool.schema().get("additionalProperties") is False
+
+
+def test_openai_sends_reasoning_effort_only_when_configured(monkeypatch):
+    from services.agent.model import OpenAIModel
+
+    response = {"choices": [{"message": {"content": "ok"}}], "usage": {}}
+    sent = capture(monkeypatch, response)
+    OpenAIModel("k", "gpt-x").next_turn("sys", [{"role": "user", "content": "hi"}], [])
+    assert "reasoning_effort" not in sent["body"]
+
+    sent = capture(monkeypatch, response)
+    OpenAIModel("k", "gpt-x", reasoning_effort="none").next_turn("sys", [{"role": "user", "content": "hi"}], [])
+    assert sent["body"]["reasoning_effort"] == "none"

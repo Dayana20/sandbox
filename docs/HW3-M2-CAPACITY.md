@@ -275,6 +275,7 @@ Nothing here was changed; these are for the people who own the code.
   same `client_request_id`") instead of the stored result. It is not a leak and no
   run executes twice, but the load test counts it against its hard gate (10
   failures of 38 retries at 96 tasks/min). Looking the run up first would remove it.
+  *Update after merging `hw3-milestone2`: the integration branch looks the run up before admission (`ad6ecb3`), which is this fix. It was not re-measured on the VM.*
 - **An oversize upload is received in full before it is refused** (API). 150 MiB
   plus 1 byte costs about 11 s of transfer, CPU and disk before the `413`. Nginx
   refuses at 151m, so this window is one MiB wide; a lower limit at the gateway

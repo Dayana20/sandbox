@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "label": "smoke",
+    "commit": "aaea91d",
+    "date": "2026-12-01T18:05:26+00:00",
+    "model_provider": "openai",
+    "model": "gpt-6-luna",
+    "prompt_version": "2026-12-01.1",
+    "tool_version": "2026-12-01.1",
+    "limits": {
+      "max_steps": 6,
+      "max_seconds": 60,
+      "max_total_tokens": 30000
+    },
+    "attempts_per_case": 1
+  },
+  "attempts": [
+    {
+      "case": "S2-readiness",
+      "attempt": 1,
+      "message": "What is missing for my EVZ32W2S project review?",
+      "passed": false,
+      "failures": [
+        "setup or check failed: HTTPError"
+      ]
+    }
+  ]
+}
