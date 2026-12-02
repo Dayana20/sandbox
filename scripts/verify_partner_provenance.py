@@ -29,10 +29,10 @@ PARTNERS = {
     },
     "team5-calendar": {
         "repository": "https://github.com/juno-junhyuk-lee/OSPSD-Team-5.git",
-        "tag": "team5-calendar-v0.1.0",
-        "requirement": "git+https://github.com/juno-junhyuk-lee/OSPSD-Team-5.git@team5-calendar-v0.1.0#subdirectory=packages/team5-calendar",
-        "reference_object": "73d91334d94adb97124ca6b6ec671a09e8a4667f",
-        "source_commit": "a4da568621744584f54c076fb4db8311e3bb00d8",
+        "tag": "team5-calendar-v0.2.0",
+        "requirement": "git+https://github.com/juno-junhyuk-lee/OSPSD-Team-5.git@team5-calendar-v0.2.0#subdirectory=packages/team5-calendar",
+        "reference_object": "9de7ff32082b5867bcc2f583c9ed50ee17fd9ad0",
+        "source_commit": "782b1d37ca631d6612040a67210ec00434b623e9",
     },
     "issue-tracker-contract": {
         "repository": "https://github.com/Tyler-Arciniaga/OSPSD-Team-4.git",
@@ -43,10 +43,10 @@ PARTNERS = {
     },
     "team-4-issue-tracker-trello": {
         "repository": "https://github.com/Tyler-Arciniaga/OSPSD-Team-4.git",
-        "tag": "team-4-issue-tracker-trello-v1.0.0",
-        "requirement": "git+https://github.com/Tyler-Arciniaga/OSPSD-Team-4.git@team-4-issue-tracker-trello-v1.0.0#subdirectory=team-4-trello-impl",
-        "reference_object": "ce00648eeb6fccbbcd5bf85b90672db1c8b3c5af",
-        "source_commit": "c88ce2fd287f2524ba09ad5d94faf3983fdac08d",
+        "tag": "team-4-issue-tracker-trello-v1.2.0",
+        "requirement": "git+https://github.com/Tyler-Arciniaga/OSPSD-Team-4.git@team-4-issue-tracker-trello-v1.2.0#subdirectory=team-4-trello-impl",
+        "reference_object": "c3bab4aecb0c68de5b4c672b5982c295f9d0acb1",
+        "source_commit": "9dde22ec07b21dcbddb5cb72ad70d6521646ff6b",
     },
 }
 
