@@ -2,7 +2,7 @@
 
 Targets and definitions: [OBSERVABILITY.md, section 8](OBSERVABILITY.md#8-slis-slos-and-error-budget). This file holds only measured results. Each row links to the raw file the load test wrote in `docs/evidence/observability/` (sanitized: counts, timings and verdicts, no request contents or credentials).
 
-**Status: local results measured on Nov 30, 2026** at commit `74bd2ba`, on Annie's Mac, with the real API and agent code but controlled providers (`fake_stack.py`: 50 ms per storage read, in-memory calendar and issue tracker) and the scripted model (300 ms per model turn). These numbers show the services, the limits and the controls behave as designed under the declared load. They do **not** show OCI VM capacity, Dropbox/Google/Trello latency or real-model latency and cost; those are listed under Pending.
+**Status: local results measured on Nov 30, 2026** at commit `74bd2ba`, on Annie's Mac, with the real API and agent code but controlled providers (`fake_stack.py`: 50 ms per storage read, in-memory calendar and issue tracker) and the scripted model (300 ms per model turn). These numbers show the services, the limits and the controls behave as designed under the declared load. They do **not** show OCI VM capacity, Dropbox/Google/Trello latency or real-model latency and cost; those are listed under Pending. *(Update, Dec 1: the OCI VM capacity has since been measured on the disposable VM, still with controlled providers and the scripted model, in [HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md); the real-model figures are in the Pending table. Neither is a measurement of real providers.)*
 
 ## How to produce them (local, about 25 minutes)
 
@@ -45,7 +45,7 @@ All files are in [docs/evidence/observability/](evidence/observability/). Latenc
 
 **Throughput (expected load):** offered 5.00 API req/s, successful 5.00 req/s; 2.0 tasks started and 2.0 completed correctly per minute. Schedule lag p99 under 10 ms, so the load generator kept the planned rate. No task was pending at the end.
 
-**Overload behaviour:** of 37 task requests, 13 were accepted and 24 refused with `429 overloaded` in a median of 8 ms (p95 17 ms), before any model or API call. No 5xx from either service, no timeouts, ordinary API latency unchanged (p95 12.5 ms). One task sent right after the last wave completed correctly 0.72 s later. The server's own counters agree: 13 runs started, 24 admission refusals.
+**Overload behaviour:** of 37 task requests, 13 were accepted and 24 refused with `429 overloaded` in a median of 8 ms (on the Mac; on the OCI VM the median is 0.3 to 0.9 s, see Pending) (p95 17 ms), before any model or API call. No 5xx from either service, no timeouts, ordinary API latency unchanged (p95 12.5 ms). One task sent right after the last wave completed correctly 0.72 s later. The server's own counters agree: 13 runs started, 24 admission refusals.
 
 **Stop switch:** while paused, a run request got `503 agent_paused` and the API recorded **0** workflows started; a read (`GET /v1/whoami`) still answered 200; after removing the pause file, the next task completed correctly. The write switch (approvals) is covered by automated tests (`tests/observability/test_api_metrics.py`), not by this run.
 
@@ -82,7 +82,7 @@ Reading: most of the used memory is the operating system and Nginx, not the API.
 | Teammate follows one failed run with the runbook ([record](runbooks/observability.md#teammate-investigation-record)) | Laya or Dayana | pending |
 | Dependency and model failure runs (`FAKE_PROVIDER_FAIL_EVERY=5`, `FAKE_MODEL_FAIL=1`) | Annie | **done Dec 1**: results in [LAUNCH-READINESS.md, section 3](LAUNCH-READINESS.md#3-what-users-see-when-a-dependency-fails-rubric-104) |
 | Real-model latency, tokens and cost per task, with price source and date | Annie, with Yashwanth's key | **done Dec 1**: `gpt-6-luna`, 35/35 in the final round, about 3,000 input and 100 output tokens and $0.0006 per task (price $0.10/$0.50 per million, Dec 1); latency p50 4.4 s, p95 20.6 s, **above the 5 s target** ([evals](evals/README.md#results)) |
-| Same measurements on the OCI VM, read-only scenarios, from a laptop | Yashwanth and Annie | pending: needs the agent deployed |
+| Same measurements on the OCI VM, read-only scenarios, from a laptop | Yashwanth and Annie | **done Dec 1, with controlled providers and the scripted model, not a real model** (the real-model figures are the row above): on the disposable VM the declared load passes every target (p95 212 ms, p99 391 ms, 4,500 requests, 0 failures, 30 of 30 tasks correct), the knee is between 10 and 15 req/s, and the overload and upload limits are in [HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md). It also corrects the refusal time above: on the VM a `429` takes 0.3 to 0.9 s (median), not 8 ms. Not yet measured: real providers, a real model on the VM, and production sign-in in the path. The real-model first-feedback p95 of 20.6 s stays above the 5 s target whatever the scripted-model results say |
 | CLI and Slack feedback time | Laya | pending |
 
 ## Launch recommendation

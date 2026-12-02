@@ -433,8 +433,11 @@ def report(meta: dict[str, Any], runner: Runner, extra: dict[str, Any], sampler:
         lines += ["## Scenario result", "", "```", json.dumps(extra, indent=2), "```", ""]
     if failures:
         lines += ["## Task failures", "", "```", json.dumps(failures, indent=2), "```", ""]
-    lines += ["## Limitations", "",
-              "- Local machine and controlled providers: this does not measure the OCI VM or Dropbox, Google or Trello latency.",
+    where = ("- Local machine and controlled providers: this does not measure the OCI VM or Dropbox, Google or Trello latency."
+             if meta["environment"] == "local" else
+             f"- Environment: {meta['environment']}. Providers and the model are controlled, so this does not measure "
+             "Dropbox, Google or Trello latency or real-model latency.")
+    lines += ["## Limitations", "", where,
               "- The agent answers inside the HTTP request, so first useful feedback is measured as the time to the run's answer in the backend, not delivery in the CLI or Slack.",
               "- Percentiles with fewer samples than the minimum in the table are marked not reliable.", ""]
     return data, "\n".join(lines)
@@ -461,6 +464,11 @@ def main() -> None:
     parser.add_argument("--provider-mode", default="fake (fake_stack.py)")
     parser.add_argument("--model-mode", default="scripted (fake_stack.py)")
     parser.add_argument("--allow-remote", action="store_true", help="allow a non-loopback address (needs approval)")
+    parser.add_argument("--environment", default="local",
+                        help="where the stack runs, for the report (default: local; e.g. the disposable OCI VM)")
+    parser.add_argument("--workers", type=int, default=32,
+                        help="client threads; keep above the offered rate times the slowest answer so the load stays open-loop")
+    parser.add_argument("--label", default="", help="short name added to the result file names (e.g. a ramp step)")
     args = parser.parse_args()
 
     api, agent = args.api.rstrip("/"), args.agent.rstrip("/")
@@ -486,7 +494,7 @@ def main() -> None:
     started = time.monotonic()
     extra: dict[str, Any] = {}
     if args.scenario == "overload":
-        background = threading.Thread(target=run_load, args=(runner, users, plan["duration"], plan["api_rps"], 0, 0, 32))
+        background = threading.Thread(target=run_load, args=(runner, users, plan["duration"], plan["api_rps"], 0, 0, args.workers))
         background.start()
         extra = run_overload(runner, users, args.concurrency_limit, waves=max(1, plan["duration"] // 20))
         background.join()
@@ -494,7 +502,7 @@ def main() -> None:
         extra = run_stop_switch(runner, users, args.pause_file)
     else:
         run_load(runner, users, plan["duration"], plan["api_rps"], plan["tasks_per_min"],
-                 duplicate_share=0.2, workers=32)
+                 duplicate_share=0.2, workers=args.workers)
     elapsed = time.monotonic() - started
     sampler.done.set()
 
@@ -511,12 +519,13 @@ def main() -> None:
         server["api_5xx"] = promtext.total(window, "docstore_api_requests_total", lambda lb: lb.get("status_class") == "5xx")
 
     meta = {"scenario": args.scenario, "commit": commit(), "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "environment": "local", "provider_mode": args.provider_mode, "model_mode": args.model_mode,
+            "environment": args.environment, "provider_mode": args.provider_mode, "model_mode": args.model_mode,
             "elapsed_seconds": round(elapsed, 1), "seed": args.seed, "timeout_seconds": args.timeout, **plan}
     data, text = report(meta, runner, extra, sampler, server)
     data["calls"] = [asdict(c) for c in runner.calls]
     RESULTS.mkdir(parents=True, exist_ok=True)
-    stem = f"load-{args.scenario}-{meta['commit']}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+    label = f"-{args.label}" if args.label else ""
+    stem = f"load-{args.scenario}{label}-{meta['commit']}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     (RESULTS / f"{stem}.json").write_text(json.dumps(data, indent=2))
     (RESULTS / f"{stem}.md").write_text(text)
     print(text)

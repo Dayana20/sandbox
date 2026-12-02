@@ -3,7 +3,8 @@
 #
 #   disposable.ps1 -Action plan                             # checks and a saved plan; creates nothing
 #   disposable.ps1 -Action apply -ApprovedSha256 <hash>     # creates exactly that plan, then verifies
-#   disposable.ps1 -Action verify                           # repeat the verification
+#   disposable.ps1 -Action verify                           # repeat the verification of a new, empty host
+#   disposable.ps1 -Action verify -State deployed           # verify a host with a release deployed on it
 #   disposable.ps1 -Action destroy-plan                     # a saved teardown plan; destroys nothing
 #   disposable.ps1 -Action destroy -ApprovedSha256 <hash>   # destroys exactly that plan
 #
@@ -17,10 +18,16 @@ param(
     [string]$Owner,
     [int]$Days = 7,
     [string]$Image,
-    [string]$Config
+    [string]$Config,
+    # verify only. bootstrap: a freshly provisioned VM (nothing deployed; what `apply` checks). deployed: the VM
+    # with a release on it. The state is named, never guessed: a deployed host must not pass as an empty one.
+    [ValidateSet('bootstrap', 'deployed')][string]$State = 'bootstrap',
+    # verify -State deployed: the sanitized evidence file that names the expected release.
+    [string]$ReleaseEvidence
 )
 
 $ErrorActionPreference = 'Stop'
+if ($State -ne 'bootstrap' -and $Action -ne 'verify') { throw "ABORT: -State applies to -Action verify only (apply always checks the new, empty host)" }
 $here = $PSScriptRoot
 . (Join-Path $here '..\adoption\common.ps1')
 $cfg = Get-AdoptionSettings $Config
@@ -98,8 +105,20 @@ function Invoke-SavedPlan([string]$kind, [string]$file) {
 function Invoke-Verification {
     $failed = @()
     foreach ($step in 'verify-state', 'verify-cloud', 'verify-host') {
-        Write-Host "`n== $step"
-        Invoke-Disposable $step
+        Write-Host "`n== $step ($State)"
+        if ($step -eq 'verify-host') {
+            $more = @('--state', $State)
+            if ($State -eq 'deployed') {
+                if (-not $ReleaseEvidence) {
+                    $ReleaseEvidence = Join-Path $here '..\..\..\..\docs\evidence\phase1-disposable-deployment.json'
+                }
+                if (-not (Test-Path -LiteralPath $ReleaseEvidence)) { Stop-Here "no release evidence at $ReleaseEvidence" }
+                $more += @('--release-evidence', (Resolve-Path -LiteralPath $ReleaseEvidence).Path)
+            }
+            Invoke-Disposable $step @more
+        } else {
+            Invoke-Disposable $step
+        }
         if ($LASTEXITCODE -ne 0) { $failed += $step }
     }
     Invoke-Disposable evidence

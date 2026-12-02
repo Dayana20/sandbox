@@ -41,7 +41,7 @@ Owner of this record: Annie. The launch decision (section 5) is the team's.
 
 **Other limits in code:** per run 6 model turns, 60 s and 30,000 tokens (`RunLimits` in `services/agent/loop.py`, settings `AGENT_MAX_*`); 30 s timeout per model or API call; tool results cut to 6,000 characters.
 
-**Measured since:** real-model tokens and cost (above). With a real task taking about 4–20 s, the 4 slots allow roughly 12–60 tasks per minute, still well above the declared 2. **Open until measured:** memory on the VM with PostgreSQL and the agent deployed.
+**Measured since:** real-model tokens and cost (above). With a real task taking about 4–20 s, the 4 slots allow roughly 12–60 tasks per minute, still well above the declared 2. **Measured on the OCI VM since (Dec 1, controlled providers and the scripted model, not a real model or real providers; [HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)):** memory is not the first limit. The first bottleneck is CPU on the throttled host (steal 19% idle, 29% at the declared load), the API and agent stayed within their limits (peaks API 364 MiB of 512, agent 127 of 192), and no container restarted or was OOM-killed. **Still open:** memory and CPU with real providers and a real model on the VM.
 
 ## 3. What users see when a dependency fails (rubric 10.4)
 
@@ -76,12 +76,14 @@ Both switches are tested: locally, a run while paused got `503` and started 0 wo
 
 Restrictions proposed: at most 10 simultaneous users; test accounts only; the alert checker running on the VM; the agent paused if the model's spending limit is reached.
 
+Capacity restrictions recommended by the OCI measurements (controlled providers; recommendations, **not enforced by the system today**): about 5 to 6 ordinary requests a second; files of 10 MiB or less, one larger upload at a time and nothing above 50 MiB while people are using it; keep the container limits and `AGENT_MAX_CONCURRENT_RUNS=4`; nothing else running on the VM. Details and the evidence: [HW3-M2-CAPACITY.md, section 12](HW3-M2-CAPACITY.md#12-recommended-limits-and-launch-restrictions).
+
 | Remaining risk | User impact | Owner | Follow-up date |
 | --- | --- | --- | --- |
 | Real-model latency above target: p95 20.6 s against 5 s (measured Dec 1); cost is low, about $0.0006 per task | Users wait up to about 20 s with no progress shown | Annie (progress or background run), Laya (show a "working" state in the client) | Dec 6 |
 | Agent sign-in behind the gateway (Nginx removes `Authorization`; only `dev:` tokens work today) | Users cannot use the agent on the deployed product | Dayana, Yashwanth | Dec 1 |
 | Workflows still use the shared Dropbox account, not the user's own connection (connections themselves are stored in the database since #69) | Every user's review documents are written to one team Dropbox account; per-user isolation of files depends on the API, not on the provider | Dayana | Dec 2 |
-| Capacity on the 1 GB VM not measured with PostgreSQL and the agent | Out-of-memory restarts under load | Yashwanth, Annie | Dec 1, after deploy |
+| Capacity on the 1 GB VM, measured with PostgreSQL and the agent on the disposable VM ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)), **with controlled providers and the scripted model, not real providers or a real model**: the declared load passes with about 2 times of margin; the limits are CPU and large uploads, not memory. Admission refusals take 0.3 to 0.9 s (median) on the VM, not 8 ms; a retry of an accepted request could be refused with `429` when tested (fixed in `ad6ecb3`, not re-measured on the VM). Real providers and the real model are not measured on the VM | Slow answers if the launch restrictions are not kept (files over 10 MiB, more than about 6 req/s); no out-of-memory kill or restart occurred in the whole run | Yashwanth, Annie | Dec 1 (done for the scripted model); re-measure after the real model and providers are connected |
 | Backup restore not yet run by a non-author (Shini's re-test on Dec 1 at schema 0006 passed: about 11 s to recover, about 1 s of data lost) | Until someone other than the author restores it, the recovery steps are unproven for the team | Yashwanth (restore on the test VM), Shini (support) | Dec 2 |
 | Calendar contract cannot list events | Meetings created outside this service are not seen | Laya (document in the launch post) | Dec 2 |
 

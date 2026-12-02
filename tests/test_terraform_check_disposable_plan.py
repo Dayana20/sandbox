@@ -117,6 +117,31 @@ def test_imports_moves_and_foreign_drift_are_rejected():
     assert guard.evaluate(plan(every("create"), resource_drift=[{"address": "oci_core_instance.api"}]))
 
 
+def test_teardown_still_passes_after_the_source_address_was_changed_by_hand():
+    # The operator's address changed and the security list was edited in OCI, not
+    # in Terraform. The next plan then reports drift on that one resource, and
+    # its saved state may still hold the old address. Neither may block teardown.
+    expect = {"name": "m2-lab", "compartment": "ocid1.tenancy.oc1..synthetic", "protected": ["10.0.1.237"],
+              "ssh_source_cidr": "203.0.113.10/32", "gateway_source_cidr": "203.0.113.10/32"}
+
+    def doomed(address: str) -> dict[str, Any]:
+        values = {"compartment_id": expect["compartment"], "display_name": "dsa-m2-lab-" + address.split(".")[-2],
+                  "freeform_tags": {"environment": "m2-lab", "managed_by": "terraform"}}
+        if address.endswith("security_list.this"):
+            values["ingress_security_rules"] = [{"protocol": "6", "source": "198.51.100.7/32"}]  # the live value
+        entry = change(address, "delete")
+        entry["change"]["before"] = values
+        return entry
+
+    drift = {"address": "module.network.oci_core_security_list.this", "change": {"actions": ["update"]}}
+    changes = [doomed(address) for address in sorted(guard.ADDRESSES)]
+
+    assert guard.evaluate(plan(changes, resource_drift=[drift]), destroy=True, expect=expect) == []
+    # Drift on anything that is not ours is still refused.
+    foreign = {"address": "oci_core_default_security_list.this[0]", "change": {"actions": ["update"]}}
+    assert guard.evaluate(plan(changes, resource_drift=[foreign]), destroy=True, expect=expect)
+
+
 def test_teardown_accepts_only_deletes_and_may_be_partial():
     assert guard.evaluate(plan(every("delete")), destroy=True) == []
     assert guard.evaluate(plan(every("delete")[:2]), destroy=True) == []
