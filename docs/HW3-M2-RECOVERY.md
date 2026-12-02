@@ -199,6 +199,6 @@ the repository.
 
 * **D1 (high priority, unresolved):** agent owner's decision before launch.
 * **D2 (unresolved):** agent error handling during a database outage.
-* Independent teammate recovery run (checklist in the runbook), not yet done.
+* Independent teammate recovery run: **done 2026-12-02** by Shini (`C_port`, pass; [evidence](evidence/recovery/independent-shini-2026-12-02.md)).
 * Database restoration exercise and RPO/RTO by its owner (Shini), not yet done.
 * PR #75 must merge first; production readiness is not claimed by this document.
