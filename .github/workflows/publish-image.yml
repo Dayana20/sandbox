@@ -313,6 +313,35 @@ jobs:
           fi
           python -c 'import json; assert json.load(open("agent-health.json")) == {"status": "ok"}'
 
+          # The optional Slack bot is the same image: the release tool runs it only from an
+          # image with this label, so the label and a working bot must go together. The
+          # bot starts here in local sign-in mode with a throwaway secret; it reaches nothing.
+          [ "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.docstore.slack-bot"}}')" = "1" ]
+          docker run --rm "$IMAGE" python -c "import docbot.app, documentagent.http"
+          slack="$(docker run --detach --rm --name "${name}-slack" \
+            --env SLACK_SIGNING_SECRET="smoke-$(date +%s%N)" \
+            --env DOCBOT_DEV_SIGN_IN=1 \
+            --env DOCBOT_API_URL=http://127.0.0.1:8000 \
+            --publish 127.0.0.1::8002 \
+            "$IMAGE" python -m uvicorn docbot.app:create_app --factory \
+              --host 0.0.0.0 --port 8002 --no-access-log)"
+          trap 'docker rm --force "$container" "$agent" "$slack" >/dev/null 2>&1 || true' EXIT
+          [ "$(docker exec "$slack" id -u)" = "10001" ]
+          slack_port="$(docker port "$slack" 8002/tcp | sed -n 's/^127\.0\.0\.1://p')"
+          ready=false
+          for _attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 2 "http://127.0.0.1:${slack_port}/health" > slack-health.json; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            docker logs "$slack"
+            exit 1
+          fi
+          python -c 'import json; assert json.load(open("slack-health.json")) == {"status": "ok"}'
+
           [ "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$IMAGE_ID" ] || {
             echo "::error::Image ID changed during smoke testing"
             exit 1

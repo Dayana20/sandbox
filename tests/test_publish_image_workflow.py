@@ -506,3 +506,15 @@ def test_both_image_jobs_use_the_classic_store_before_touching_an_image():
     # The identity check itself is unchanged.
     push = named_steps("publish")["Push verified image and validate registry identity"]["run"]
     assert '[ "$registry_config" != "$IMAGE_ID" ]' in push
+
+
+def test_publication_smoke_tests_the_slack_bot_in_the_same_image():
+    # The release tool starts the bot only from an image labelled org.docstore.slack-bot=1, so publication proves
+    # the label and a working bot together, as uid 10001, without any real secret.
+    smoke = named_steps("build_and_test")["Smoke test exact release image"]["run"]
+    assert '{{index .Config.Labels "org.docstore.slack-bot"}}\')" = "1" ]' in smoke
+    assert 'python -c "import docbot.app, documentagent.http"' in smoke
+    assert "docbot.app:create_app --factory" in smoke and "--env DOCBOT_DEV_SIGN_IN=1" in smoke
+    assert '[ "$(docker exec "$slack" id -u)" = "10001" ]' in smoke
+    assert 'json.load(open("slack-health.json")) == {"status": "ok"}' in smoke
+    assert smoke.index("slack-health.json") < smoke.index("Image ID changed during smoke testing")
