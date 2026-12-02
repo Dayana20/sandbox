@@ -78,7 +78,7 @@ DEV_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 CLI_TOKEN = re.compile(r"sfcli_[A-Za-z0-9_-]{43}")
 TRELLO_LIST_ID = re.compile(r"[0-9a-f]{24}")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
-DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # ASCII digits only: \d also matches other scripts' digits
 # Final statuses that mean "it ended the way the user asked" (exit code 0).
 GOOD_ENDINGS = {"completed", "verified_completed", "rejected", "awaiting_approval", "awaiting_clarification"}
 
@@ -443,7 +443,7 @@ class Shell:
                                            valid_minutes, "Use a whole number of minutes from 5 to 480.")
             if start_at is None or minutes is None:
                 return 2
-            start = datetime.fromisoformat(f"{day}T{start_at}").astimezone()
+            start = datetime.fromisoformat(f"{day}T{normal_time(start_at)}").astimezone()
             end = start + timedelta(minutes=int(minutes))
             args += [start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")]
         return self.cmd_review(args + (["--list", trello] if trello else []))
@@ -968,11 +968,19 @@ def valid_date(text: str) -> bool:
 
 
 def valid_time(text: str) -> bool:
-    if not re.fullmatch(r"\d{1,2}:\d{2}", text):
+    """H:MM or HH:MM, ASCII digits only (e.g. 9:05 or 14:30)."""
+    if not re.fullmatch(r"[0-9]{1,2}:[0-9]{2}", text):
         return False
     hours, minutes = (int(part) for part in text.split(":"))
     return hours < 24 and minutes < 60
 
 
+def normal_time(text: str) -> str:
+    """9:05 -> 09:05, the form datetime.fromisoformat needs. Call only after valid_time."""
+    hours, minutes = text.split(":")
+    return f"{int(hours):02d}:{minutes}"
+
+
 def valid_minutes(text: str) -> bool:
-    return text.isdigit() and 5 <= int(text) <= 480
+    """A whole number of minutes from 5 to 480, ASCII digits only (str.isdigit() also accepts e.g. '²')."""
+    return re.fullmatch(r"[0-9]{1,3}", text) is not None and 5 <= int(text) <= 480
