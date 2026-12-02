@@ -74,7 +74,7 @@ What the agent changes is not the interface but the order of work: the lead asks
 
 | Question | Owner | Date |
 | --- | --- | --- |
-| How does the Slack bot act for a user safely (API-side check of Slack's signature)? | Dayana, Laya | Dec 2 |
+| Do new users connect all three providers before their first review, or stop at the browser-console step? | Laya (getting-started feedback) | Dec 6 |
 | Do users approve, edit or reject proposals, and why? | Annie (metrics), Laya (feedback in the CLI) | Dec 6 |
-| Can workflows use each user's own Dropbox connection instead of the shared account? | Dayana | Dec 2 |
-| Does Google accept the DuckDNS redirect for calendar sign-in? | Dayana | Dec 2 |
+
+**Answered since the first draft.** Can workflows use each user's own Dropbox? Yes: every workflow uses the signed-in user's own Dropbox, and Calendar and Trello go through Team 5's and Team 4's implementations with that user's own connection (#87, #114). Does Google accept the DuckDNS redirect? Yes: the callbacks are registered for both the production and lab addresses. How does the Slack bot act for a user safely? The API, not the bot, checks Slack's signature, the request's age and replays, and only then acts for the linked user (#105, an extra-credit client not part of this launch).
