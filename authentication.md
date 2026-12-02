@@ -24,6 +24,7 @@ reuses the existing SQLAlchemy database setup and `users` table:
 | `0006` | Adds `revoked_at` to provider connections. This is a separate migration because some local test databases had already applied `0005`; changing `0005` would not update them. |
 | `0007` | Adds independent, hashed CLI credentials with expiry and revocation. |
 | `0008` | Serializes provider lifecycle changes and invalidates earlier authorization starts. |
+| `0009` | Adds persistent CLI consent, authorization-code, and refresh-token storage. |
 
 `0005` creates the tables; it does not transfer connections from the
 in-memory prototype. Those accounts must be connected again when first using
@@ -49,6 +50,42 @@ remain available only in explicitly configured dev mode, forbidden in production
 
 ## CLI credentials and project discovery
 
+The CLI can use browser-based authorization-code login with PKCE S256.
+These routes are implemented and tested locally, but are **not deployed**.
+The deployment gateway must forward CLI bearer credentials rather than strip
+the Authorization header before API/agent integration can work.
+
+1. Generate a cryptographically random `state` and PKCE verifier; derive the
+   S256 challenge. Open `GET /v1/auth/cli/authorize` in the system browser with
+   `response_type=code`, `client_id=syncflow-cli`, `redirect_uri`,
+   `state`, `code_challenge`, and `code_challenge_method=S256`. The redirect
+   URI must be exactly `http://127.0.0.1:<port>/callback`, with no query or
+   fragment. Sign in to Slack if needed and approve the request.
+2. The browser redirects to the loopback URI with `code` and `state`. The CLI
+   must verify `state` against the value it generated before exchanging the
+   code.
+3. Send `POST /v1/auth/cli/token` as `application/x-www-form-urlencoded`
+   with `client_id=syncflow-cli`, `grant_type=authorization_code`, `code`,
+   the identical `redirect_uri`, and `code_verifier`. The response contains
+   `access_token`, `token_type=Bearer`, `expires_in`, and `refresh_token`.
+   Authorization codes expire in five minutes and are single-use.
+4. Store the refresh token in the OS keychain. Access tokens last at most
+   15 minutes. To refresh, POST to the same token endpoint with
+   `client_id=syncflow-cli`, `grant_type=refresh_token`, and `refresh_token`.
+   Replace the stored refresh token with the new one. Families expire after
+   30 days; reuse of a rotated token revokes the family and its access tokens.
+   Serialize refresh requests: a concurrent retry or retry after a lost response
+   can trigger replay detection and require signing in again.
+5. To log out even after the access token expires, POST to
+   `/v1/auth/cli/revoke` with form fields `client_id=syncflow-cli` and
+   `token=<refresh_token>`. A successful response is `200`; discard local
+   credentials. Revocation invalidates the family and its access tokens.
+
+The lost-device action also revokes pending consent, authorization codes and
+CLI refresh-token families. It does not undo already authorized operations.
+Production deployment, real gateway bearer forwarding, and CLI-to-agent
+integration tests remain pending.
+
 After Slack sign-in, a user can visit `/v1/auth/cli` and explicitly generate a
 credential. The page displays it once, without caching it; the user can paste
 it into the CLI's `/login --token` command. The API stores only a SHA-256 hash,
@@ -65,14 +102,34 @@ used and an invalid header does not fall back to the cookie.
 
 `POST /v1/auth/cli/logout` revokes the presented bearer credential. It does not
 revoke the browser session; browser logout does not revoke CLI credentials.
-The CLI must discard its stored credential after a successful logout. The API
-does not yet offer a sign-out-everywhere option.
+The CLI must discard its stored credential after a successful logout.
+
+If a device is lost, sign in from a trusted browser and visit `/v1/auth/cli`.
+Choose **Sign out other devices** and confirm. This revokes all CLI credentials
+and all other browser sessions for the current user, while keeping the current
+browser signed in. Provider connections and other users' credentials are not
+affected. The button calls `POST /v1/auth/cli/revoke-other-devices` with the
+browser session cookie and CSRF token; a CLI bearer credential alone cannot
+perform this action. Each affected device must sign in or obtain a new CLI
+credential. Database-backed authentication is required.
+
+Revocation blocks subsequent credential checks at the API, but cannot undo
+operations already authorized or cancel in-flight requests. It does not revoke
+the user's Slack account or prevent a new Slack sign-in; recover a compromised
+Slack account through Slack. Agent-side replay rejection and deployed gateway
+behavior must also be verified in the integrated two-user test.
 
 `GET /v1/projects` accepts the session cookie or CLI bearer and returns
 `{"projects": ["ATLAS", ...]}`: valid project-key folder names under
 `/projects` in that user's Dropbox. A missing `/projects` folder returns an
 empty list; a missing user connection fails without using the shared account.
 The agent must adopt this endpoint instead of the legacy `/files` route.
+
+`GET /v1/connections/trello/lists` accepts the browser session or CLI bearer
+credential and returns `{"lists": [{"id": "...", "name": "...", "board": "..."}]}`.
+The lists come from the authenticated user's Trello connection. An invalid
+Authorization header does not fall back to a browser cookie. The browser
+picker page itself still requires a session.
 
 These routes require the database-backed Slack store and migration `0007`.
 Production use additionally requires reviewed gateway routing for the browser

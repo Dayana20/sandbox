@@ -99,6 +99,69 @@ class CliCredential(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CliConsent(Base):
+    __tablename__ = "cli_consents"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_hash: Mapped[str] = mapped_column(ForeignKey("auth_sessions.token_hash"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CliAuthorizationCode(Base):
+    __tablename__ = "cli_authorization_codes"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["slack_identity_id", "user_id"], ["slack_identities.id", "slack_identities.user_id"]
+        ),
+    )
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    slack_identity_id: Mapped[str] = mapped_column(String(64))
+    redirect_uri: Mapped[str] = mapped_column(String(256))
+    code_challenge: Mapped[str] = mapped_column(String(43))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CliTokenFamily(Base):
+    __tablename__ = "cli_token_families"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["slack_identity_id", "user_id"], ["slack_identities.id", "slack_identities.user_id"]
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("ctf"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    slack_identity_id: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CliRefreshToken(Base):
+    __tablename__ = "cli_refresh_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    family_id: Mapped[str] = mapped_column(ForeignKey("cli_token_families.id"), index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CliFamilyAccessToken(Base):
+    __tablename__ = "cli_family_access_tokens"
+
+    token_hash: Mapped[str] = mapped_column(
+        ForeignKey("cli_credentials.token_hash"), primary_key=True
+    )
+    family_id: Mapped[str] = mapped_column(ForeignKey("cli_token_families.id"), index=True)
+
+
 class ProviderConnectionRecord(Base):
     __tablename__ = "provider_connections"
     __table_args__ = (UniqueConstraint("user_id", "provider"),)

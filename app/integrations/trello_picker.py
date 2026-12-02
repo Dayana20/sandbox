@@ -5,9 +5,10 @@ import secrets
 from typing import Any
 
 import requests
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import HTMLResponse
 
+from app.auth.deps import CurrentUser, get_api_user
 from app.auth.errors import ProviderReauthRequired
 from app.auth.slack import current_session
 from app.errors import PermissionDeniedError, ProviderError
@@ -19,9 +20,10 @@ MAX_LISTS = 1000
 
 
 @router.get("/connections/trello/lists")
-def available_trello_lists(request: Request, response: Response) -> dict[str, Any]:
-    session = current_session(request)
-    oauth = user_trello_client(request.app.state.user_connection_store, session.user_id)
+def available_trello_lists(
+    request: Request, response: Response, user: CurrentUser = Depends(get_api_user)
+) -> dict[str, Any]:
+    oauth = user_trello_client(request.app.state.user_connection_store, user.id)
     try:
         with oauth.get(
             "https://api.trello.com/1/members/me/boards",

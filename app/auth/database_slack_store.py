@@ -9,12 +9,25 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.crypto import TokenCipher, hash_state
 from app.auth.slack import SESSION_SECONDS, TRANSACTION_SECONDS, SlackSession
-from app.db.models import AuthSession, CliCredential, SlackIdentity, SlackOAuthTransaction, User, new_id
+from app.db.models import (
+    AuditEvent, AuthSession, CliAuthorizationCode, CliConsent, CliCredential, CliFamilyAccessToken,
+    CliTokenFamily, SlackIdentity, SlackOAuthTransaction, User, new_id,
+)
 
 
 class DatabaseSlackStore:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self._sessions = sessions
+
+    @staticmethod
+    def _lock_active_user(db: Session, user_id: str) -> None:
+        from app.auth.errors import Unauthenticated
+
+        user = db.execute(update(User).where(
+            User.id == user_id, User.disabled_at.is_(None)
+        ).values(disabled_at=User.disabled_at).returning(User.id)).scalar_one_or_none()
+        if user is None:
+            raise Unauthenticated()
 
     def start_transaction(self) -> str:
         state = secrets.token_urlsafe(32)
@@ -60,11 +73,7 @@ class DatabaseSlackStore:
                     ))
                     if identity is None:
                         raise
-            user = db.get(User, identity.user_id)
-            if user is None or user.disabled_at is not None:
-                from app.auth.errors import Unauthenticated
-
-                raise Unauthenticated()
+            self._lock_active_user(db, identity.user_id)
             db.add(AuthSession(
                 token_hash=hash_state(token), user_id=identity.user_id,
                 slack_identity_id=identity.id,
@@ -121,20 +130,64 @@ class DatabaseSlackStore:
         expires = now + timedelta(days=7)
         token = "sfcli_" + secrets.token_urlsafe(32)
         with self._sessions.begin() as db:
+            self._lock_active_user(db, user_id)
             session = db.execute(update(AuthSession).where(
                 AuthSession.token_hash == hash_state(session_token),
                 AuthSession.user_id == user_id,
                 AuthSession.revoked_at.is_(None),
                 AuthSession.expires_at > now,
             ).values(revoked_at=AuthSession.revoked_at).returning(AuthSession)).scalar_one_or_none()
-            user = db.get(User, user_id)
-            if session is None or user is None or user.disabled_at is not None:
+            if session is None:
                 raise Unauthenticated()
             db.add(CliCredential(
                 token_hash=hash_state(token), user_id=user_id,
                 slack_identity_id=session.slack_identity_id, expires_at=expires,
             ))
         return token, expires
+
+    def revoke_other_credentials(
+        self, session_token: str, user_id: str, request_id: str | None
+    ) -> None:
+        from app.auth.errors import Unauthenticated
+
+        now = datetime.now(UTC)
+        token_hash = hash_state(session_token)
+        with self._sessions.begin() as db:
+            self._lock_active_user(db, user_id)
+            session = db.execute(update(AuthSession).where(
+                AuthSession.token_hash == token_hash,
+                AuthSession.user_id == user_id,
+                AuthSession.revoked_at.is_(None),
+                AuthSession.expires_at > now,
+            ).values(revoked_at=AuthSession.revoked_at).returning(
+                AuthSession.token_hash
+            )).scalar_one_or_none()
+            if session is None:
+                raise Unauthenticated()
+            db.execute(update(AuthSession).where(
+                AuthSession.user_id == user_id,
+                AuthSession.token_hash != token_hash,
+                AuthSession.revoked_at.is_(None),
+            ).values(revoked_at=now))
+            db.execute(update(CliCredential).where(
+                CliCredential.user_id == user_id, CliCredential.revoked_at.is_(None),
+            ).values(revoked_at=now))
+            db.execute(update(CliAuthorizationCode).where(
+                CliAuthorizationCode.user_id == user_id, CliAuthorizationCode.revoked_at.is_(None),
+            ).values(revoked_at=now))
+            db.execute(update(CliConsent).where(
+                CliConsent.session_hash.in_(
+                    select(AuthSession.token_hash).where(AuthSession.user_id == user_id)
+                ),
+                CliConsent.consumed_at.is_(None),
+            ).values(consumed_at=now))
+            db.execute(update(CliTokenFamily).where(
+                CliTokenFamily.user_id == user_id, CliTokenFamily.revoked_at.is_(None),
+            ).values(revoked_at=now))
+            db.add(AuditEvent(
+                user_id=user_id, action="auth.revoke_other_credentials",
+                target=user_id, outcome="completed", request_id=request_id,
+            ))
 
     def get_cli_user(self, token: str) -> tuple[str, str] | None:
         with self._sessions() as db:
@@ -152,8 +205,27 @@ class DatabaseSlackStore:
             return (row.user_id, row.team_id) if row else None
 
     def revoke_cli_credential(self, token: str) -> None:
+        from app.auth.cli_oauth_store import CliOAuthStore
+        from app.auth.errors import Unauthenticated
+
+        digest = hash_state(token)
         with self._sessions.begin() as db:
+            user_id = db.scalar(select(CliCredential.user_id).where(
+                CliCredential.token_hash == digest
+            ))
+            if user_id is None:
+                return
+            try:
+                self._lock_active_user(db, user_id)
+            except Unauthenticated:
+                return
+            family = db.scalar(select(CliTokenFamily).join(
+                CliFamilyAccessToken, CliFamilyAccessToken.family_id == CliTokenFamily.id
+            ).where(CliFamilyAccessToken.token_hash == digest))
+            now = datetime.now(UTC)
+            if family is not None and family.revoked_at is None:
+                CliOAuthStore._revoke_family(db, family, now)
             db.execute(update(CliCredential).where(
-                CliCredential.token_hash == hash_state(token),
+                CliCredential.token_hash == digest,
                 CliCredential.revoked_at.is_(None),
-            ).values(revoked_at=datetime.now(UTC)))
+            ).values(revoked_at=now))

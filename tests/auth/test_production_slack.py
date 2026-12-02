@@ -125,6 +125,146 @@ def test_production_session_login_restart_and_logout(production_settings, monkey
         assert client.get("/v1/whoami").status_code == 401
 
 
+def test_cli_oauth_http_flow_and_replay(production_settings):
+    app = create_app()
+    cookie, session = app.state.local_slack_store.create_session("T123", "alice")
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    redirect = "http://127.0.0.1:12345/callback"
+    params = {
+        "client_id": "syncflow-cli", "response_type": "code", "redirect_uri": redirect,
+        "state": "test-client-state", "code_challenge": challenge, "code_challenge_method": "S256",
+    }
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, cookie)
+        start = client.get("/v1/auth/cli/authorize", params=params, follow_redirects=False)
+        assert start.status_code == 303 and start.headers["location"] == "/v1/auth/cli/consent"
+        page = client.get(start.headers["location"])
+        assert page.status_code == 200 and "frame-ancestors 'none'" in page.headers["content-security-policy"]
+        replay_cookie = client.cookies.get("local_slack_oauth")
+        assert client.post("/v1/auth/cli/approve").status_code == 403
+        approved = client.post("/v1/auth/cli/approve", headers={"X-CSRF-Token": session.csrf_token})
+        assert approved.status_code == 200 and approved.headers["cache-control"] == "no-store"
+        target = urlsplit(approved.json()["redirect_uri"])
+        code = parse_qs(target.query)["code"][0]
+        assert target.scheme == "http" and target.netloc == "127.0.0.1:12345"
+        assert parse_qs(target.query)["state"] == ["test-client-state"]
+        client.cookies.set("local_slack_oauth", replay_cookie)
+        assert client.post("/v1/auth/cli/approve", headers={"X-CSRF-Token": session.csrf_token}).status_code == 401
+        form = {
+            "client_id": "syncflow-cli", "grant_type": "authorization_code",
+            "code": code, "redirect_uri": redirect, "code_verifier": verifier,
+        }
+        assert client.post("/v1/auth/cli/token", data={
+            **form, "code_verifier": "a" * 43
+        }).json()["error"] == "invalid_grant"
+        assert client.post("/v1/auth/cli/token", data={
+            **form, "redirect_uri": "http://127.0.0.1:12346/callback"
+        }).json()["error"] == "invalid_grant"
+        response = client.post("/v1/auth/cli/token", data=form)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        tokens = response.json()
+        assert client.post("/v1/auth/cli/token", data=form).json()["error"] == "invalid_grant"
+        assert client.get("/v1/whoami", headers={"Authorization": f"Bearer {tokens['access_token']}"}).json()["id"] == session.user_id
+        refresh_form = {
+            "client_id": "syncflow-cli", "grant_type": "refresh_token",
+            "refresh_token": tokens["refresh_token"],
+        }
+        rotated = client.post("/v1/auth/cli/token", data=refresh_form)
+        assert rotated.status_code == 200
+        assert client.post("/v1/auth/cli/revoke", data={
+            "client_id": "syncflow-cli", "token": rotated.json()["refresh_token"],
+        }).status_code == 200
+        assert client.post("/v1/auth/cli/token", data={
+            **refresh_form, "refresh_token": rotated.json()["refresh_token"]
+        }).json()["error"] == "invalid_grant"
+        assert client.get("/v1/whoami", headers={"Authorization": f"Bearer {rotated.json()['access_token']}"}).status_code == 401
+
+
+def test_cli_oauth_http_refresh_reuse_revokes_family(production_settings):
+    app = create_app()
+    cookie, session = app.state.local_slack_store.create_session("T123", "alice")
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    redirect = "http://127.0.0.1:12345/callback"
+    code = app.state.cli_oauth_store.issue_code(cookie, session.user_id, redirect, challenge)
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        response = client.post("/v1/auth/cli/token", data={
+            "client_id": "syncflow-cli", "grant_type": "authorization_code", "code": code,
+            "redirect_uri": redirect, "code_verifier": verifier,
+        })
+        assert response.status_code == 200
+        tokens = response.json()
+        form = {
+            "client_id": "syncflow-cli", "grant_type": "refresh_token",
+            "refresh_token": tokens["refresh_token"],
+        }
+        rotated = client.post("/v1/auth/cli/token", data=form).json()
+        assert client.post("/v1/auth/cli/token", data=form).json()["error"] == "invalid_grant"
+        assert client.post("/v1/auth/cli/token", data={
+            **form, "refresh_token": rotated["refresh_token"]
+        }).json()["error"] == "invalid_grant"
+        assert client.get("/v1/whoami", headers={"Authorization": f"Bearer {rotated['access_token']}"}).status_code == 401
+
+
+def test_cli_oauth_slack_continuation_and_lost_device(production_settings, monkeypatch):
+    app = create_app()
+
+    async def authorize(request, redirect_uri, state):
+        request.session["state"] = state
+        return RedirectResponse("https://slack.com/?state=" + state)
+
+    async def exchange(request, leeway):
+        assert request.session["state"] == request.query_params["state"]
+        return {"userinfo": {TEAM_CLAIM: "T123", USER_CLAIM: "alice", "sub": "alice"}}
+
+    monkeypatch.setattr(app.state.slack_oauth, "authorize_redirect", authorize)
+    monkeypatch.setattr(app.state.slack_oauth, "authorize_access_token", exchange)
+    params = {
+        "client_id": "syncflow-cli", "response_type": "code",
+        "redirect_uri": "http://127.0.0.1:12345/callback", "state": "state",
+        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "code_challenge_method": "S256",
+    }
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        start = client.get("/v1/auth/cli/authorize", params=params, follow_redirects=False)
+        assert start.headers["location"] == "/v1/auth/slack/start"
+        slack = client.get(start.headers["location"], follow_redirects=False)
+        state = parse_qs(urlsplit(slack.headers["location"]).query)["state"][0]
+        callback = client.get("/v1/auth/slack/callback", params={"state": state, "code": "x"}, follow_redirects=False)
+        assert callback.headers["location"] == "/v1/auth/cli/consent"
+        assert client.get(callback.headers["location"]).status_code == 200
+        csrf = client.get("/v1/me").json()["csrf_token"]
+        assert client.post("/v1/auth/cli/revoke-other-devices", headers={"X-CSRF-Token": csrf}).status_code == 204
+        assert client.post("/v1/auth/cli/approve", headers={"X-CSRF-Token": csrf}).status_code == 401
+
+
+@pytest.mark.parametrize("changes", [
+    {"redirect_uri": "http://evil.example:12345/callback"},
+    {"redirect_uri": "http://127.0.0.1:12345/callback?bad=1"},
+    {"code_challenge_method": "plain"},
+    {"state": ""},
+    {"client_id": "other"},
+])
+def test_cli_oauth_rejects_unsafe_authorization(production_settings, changes):
+    app = create_app()
+    params = {
+        "client_id": "syncflow-cli", "response_type": "code",
+        "redirect_uri": "http://127.0.0.1:12345/callback", "state": "state",
+        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "code_challenge_method": "S256",
+    }
+    params.update(changes)
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        error = client.get("/v1/auth/cli/authorize", params=params, follow_redirects=False)
+        assert error.status_code == 400 and error.headers["cache-control"] == "no-store"
+        duplicate = client.post("/v1/auth/cli/token", content="grant_type=x&grant_type=y", headers={
+            "content-type": "application/x-www-form-urlencoded"
+        })
+        assert duplicate.status_code == 400 and duplicate.headers["cache-control"] == "no-store"
+
+
 def test_cli_credential_is_independent_hashed_and_revocable(production_settings):
     app = create_app()
     cookie, session = app.state.local_slack_store.create_session("T123", "alice")
@@ -166,6 +306,108 @@ def test_cli_credential_is_independent_hashed_and_revocable(production_settings)
         assert client.post("/v1/auth/cli/logout", headers=bearer).status_code == 204
         assert client.get("/v1/whoami", headers=bearer).status_code == 401
         assert client.post("/v1/auth/cli/logout", headers=bearer).status_code == 401
+
+
+def test_revoke_other_devices_requires_browser_csrf_and_preserves_other_users(production_settings):
+    from app.db.models import AuditEvent
+
+    app = create_app()
+    store = app.state.local_slack_store
+    cookie, alice = store.create_session("T123", "alice")
+    old_cookie, _ = store.create_session("T123", "alice")
+    bob_cookie, bob = store.create_session("T123", "bob")
+    alice_cli, _ = store.create_cli_credential(old_cookie, alice.user_id)
+    bob_cli, _ = store.create_cli_credential(bob_cookie, bob.user_id)
+    connection = ProviderConnection(
+        user_id=alice.user_id, provider="storage", account_id="account", account_name="Account",
+        scopes=("read",), refresh_token_encrypted="encrypted", status="connected",
+    )
+    app.state.user_connection_store.save_connection(connection)
+    route = "/v1/auth/cli/revoke-other-devices"
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        assert client.post(route).status_code == 401
+        assert client.post(route, headers={"Authorization": f"Bearer {alice_cli}"}).status_code == 401
+        client.cookies.set(SESSION_COOKIE, cookie)
+        assert client.post(route).status_code == 403
+        assert client.post(route, headers={
+            "Authorization": "Bearer invalid", "X-CSRF-Token": alice.csrf_token,
+        }).status_code == 401
+        assert store.get_session(old_cookie) is not None
+        response = client.post(route, headers={"X-CSRF-Token": alice.csrf_token})
+        assert response.status_code == 204
+        assert response.headers["cache-control"] == "no-store"
+        assert client.get("/v1/me").status_code == 200
+        assert app.state.user_connection_store.get_connection(alice.user_id, "storage") == connection
+        new_cli, _ = store.create_cli_credential(cookie, alice.user_id)
+        assert client.get("/v1/whoami", headers={
+            "Authorization": f"Bearer {new_cli}",
+        }).status_code == 200
+        assert client.get("/v1/whoami", headers={
+            "Authorization": f"Bearer {alice_cli}",
+        }).status_code == 401
+        client.cookies.set(SESSION_COOKIE, old_cookie)
+        assert client.get("/v1/me").status_code == 401
+        client.cookies.set(SESSION_COOKIE, bob_cookie)
+        assert client.get("/v1/me").status_code == 200
+        assert client.get("/v1/whoami", headers={
+            "Authorization": f"Bearer {bob_cli}",
+        }).status_code == 200
+    with production_settings() as db:
+        event = db.query(AuditEvent).filter_by(
+            user_id=alice.user_id, action="auth.revoke_other_credentials"
+        ).one()
+        assert event.outcome == "completed"
+        assert alice_cli not in event.target and cookie not in event.target
+    with TestClient(create_app(), base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, old_cookie)
+        assert client.get("/v1/me").status_code == 401
+        client.cookies.set(SESSION_COOKIE, cookie)
+        assert client.get("/v1/me").status_code == 200
+
+
+def test_revoke_other_devices_rechecks_session_after_logout(production_settings):
+    store = create_app().state.local_slack_store
+    cookie, alice = store.create_session("T123", "alice")
+    other_cookie, _ = store.create_session("T123", "alice")
+    store.revoke_session(cookie)
+    with pytest.raises(Unauthenticated):
+        store.revoke_other_credentials(cookie, alice.user_id, None)
+    assert store.get_session(other_cookie) is not None
+
+
+def test_revocation_serializes_against_cli_issue_from_lost_session(production_settings, monkeypatch):
+    store = create_app().state.local_slack_store
+    cookie, alice = store.create_session("T123", "alice")
+    old_cookie, _ = store.create_session("T123", "alice")
+    locked, release, issue_started = threading.Event(), threading.Event(), threading.Event()
+    original = store._lock_active_user
+
+    def lock_user(db, user_id):
+        original(db, user_id)
+        if threading.current_thread().name.startswith("revocation"):
+            locked.set()
+            assert release.wait(5)
+
+    def issue():
+        issue_started.set()
+        return store.create_cli_credential(old_cookie, alice.user_id)
+
+    monkeypatch.setattr(store, "_lock_active_user", lock_user)
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="revocation") as revokers:
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="issuer") as issuers:
+            revocation = revokers.submit(store.revoke_other_credentials, cookie, alice.user_id, None)
+            assert locked.wait(5)
+            issuance = issuers.submit(issue)
+            assert issue_started.wait(5)
+            try:
+                assert not issuance.done()
+            finally:
+                release.set()
+            revocation.result(timeout=5)
+            with pytest.raises(Unauthenticated):
+                issuance.result(timeout=5)
+    assert store.get_session(cookie) is not None
+    assert store.get_session(old_cookie) is None
 
 
 def test_cli_logout_does_not_revoke_browser_session(production_settings):
@@ -909,6 +1151,7 @@ def test_trello_picker_is_scoped_to_session_user(production_settings, monkeypatc
     app = create_app()
     alice_token, alice = app.state.local_slack_store.create_session("T123", "alice")
     bob_token, bob = app.state.local_slack_store.create_session("T123", "bob")
+    alice_cli, _ = app.state.local_slack_store.create_cli_credential(alice_token, alice.user_id)
     for session, value in ((alice, "alice"), (bob, "bob")):
         payload = json.dumps({
             "token": value + "-token", "token_secret": value + "-secret",
@@ -953,7 +1196,36 @@ def test_trello_picker_is_scoped_to_session_user(production_settings, monkeypatc
         assert page.status_code == 200
         assert "textContent" in page.text
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
-    assert seen == ["alice-token", "bob-token"]
+        response = client.get(
+            "/v1/connections/trello/lists", headers={"Authorization": f"Bearer {alice_cli}"}
+        )
+        assert response.status_code == 200
+        assert response.json()["lists"][0]["id"] == "a" * 24
+        assert client.get(
+            "/v1/connections/trello/lists", headers={"Authorization": "Bearer invalid"}
+        ).status_code == 401
+        app.state.local_slack_store.revoke_cli_credential(alice_cli)
+        assert client.get(
+            "/v1/connections/trello/lists", headers={"Authorization": f"Bearer {alice_cli}"}
+        ).status_code == 401
+    assert seen == ["alice-token", "bob-token", "alice-token"]
+
+
+def test_trello_discovery_bearer_without_connection_does_not_call_provider(
+    production_settings, monkeypatch
+):
+    app = create_app()
+    cookie, session = app.state.local_slack_store.create_session("T123", "unconnected")
+    token, _ = app.state.local_slack_store.create_cli_credential(cookie, session.user_id)
+    provider = Mock()
+    monkeypatch.setattr("app.integrations.user_trello.OAuth1Session", provider)
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        response = client.get(
+            "/v1/connections/trello/lists", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "provider_not_connected"
+    provider.assert_not_called()
 
 
 def test_trello_picker_rejects_invalid_and_oversized_provider_data(production_settings, monkeypatch):

@@ -16,13 +16,16 @@ from sqlalchemy.orm import sessionmaker
 from starlette.responses import RedirectResponse
 
 from app.auth.connection_store import ProviderConnection
+from app.auth.cli_oauth_store import CliOAuthStore
 from app.auth.crypto import hash_state
 from app.auth.database_connection_store import DatabaseConnectionStore
 from app.auth.database_slack_store import DatabaseSlackStore
 from app.auth.errors import Unauthenticated
 from app.auth.slack import SESSION_COOKIE, TEAM_CLAIM, USER_CLAIM
 from app.core.config import settings
-from app.db.models import AuthSession, Base, User
+from app.db.models import (
+    AuthSession, Base, CliAuthorizationCode, CliRefreshToken, CliTokenFamily, User,
+)
 from app.main import create_app
 from app.integrations import google_calendar_oauth, trello_oauth
 from app.providers.dropbox import user_oauth
@@ -130,6 +133,177 @@ def test_one_time_state_is_atomic(database):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(store.consume_transaction, (state, state)))
     assert sorted(results) == [False, True]
+
+
+def test_cli_code_refresh_replay_and_lost_device(database):
+    slack = DatabaseSlackStore(database)
+    oauth = CliOAuthStore(database)
+    cookie, alice = slack.create_session("team", "alice")
+    other_cookie, bob = slack.create_session("team", "bob")
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    redirect = "http://127.0.0.1:12345/callback"
+    teams = frozenset({"team"})
+
+    code = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    assert oauth.exchange_code(code, redirect, "a" * 43, teams) is None
+    assert oauth.exchange_code(code, "http://127.0.0.1:12346/callback", verifier, teams) is None
+    assert oauth.exchange_code(code, redirect, verifier, frozenset({"other"})) is None
+    tokens = oauth.exchange_code(code, redirect, verifier, teams)
+    assert tokens is not None
+    with database() as db:
+        refresh = db.get(CliRefreshToken, hash_state(tokens.refresh_token))
+        assert refresh is not None and refresh.token_hash != tokens.refresh_token
+    assert oauth.exchange_code(code, redirect, verifier, teams) is None
+    assert slack.get_cli_user(tokens.access_token) == (alice.user_id, "team")
+    assert slack.get_cli_user(tokens.refresh_token) is None
+    rotated = oauth.refresh(tokens.refresh_token, teams)
+    assert rotated is not None and rotated.refresh_token != tokens.refresh_token
+    assert oauth.refresh(tokens.refresh_token, teams) is None
+    assert oauth.refresh(rotated.refresh_token, teams) is None
+    assert slack.get_cli_user(tokens.access_token) is None
+    assert slack.get_cli_user(rotated.access_token) is None
+
+    pending = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    other_code = oauth.issue_code(other_cookie, bob.user_id, redirect, challenge)
+    other_tokens = oauth.exchange_code(other_code, redirect, verifier, teams)
+    code = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    tokens = oauth.exchange_code(code, redirect, verifier, teams)
+    assert tokens is not None and other_tokens is not None
+    slack.revoke_other_credentials(cookie, alice.user_id, None)
+    assert oauth.exchange_code(pending, redirect, verifier, teams) is None
+    assert oauth.refresh(tokens.refresh_token, teams) is None
+    assert slack.get_cli_user(tokens.access_token) is None
+    assert oauth.refresh(other_tokens.refresh_token, teams) is not None
+
+
+def test_cli_exchange_racing_lost_device_cannot_leave_live_tokens(database):
+    slack = DatabaseSlackStore(database)
+    oauth = CliOAuthStore(database)
+    cookie, alice = slack.create_session("team", "alice")
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    redirect = "http://127.0.0.1:12345/callback"
+    teams = frozenset({"team"})
+    code = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        exchange = pool.submit(oauth.exchange_code, code, redirect, verifier, teams)
+        revocation = pool.submit(slack.revoke_other_credentials, cookie, alice.user_id, None)
+        tokens = exchange.result(timeout=10)
+        revocation.result(timeout=10)
+    if tokens is not None:
+        assert slack.get_cli_user(tokens.access_token) is None
+        assert oauth.refresh(tokens.refresh_token, teams) is None
+    assert oauth.exchange_code(code, redirect, verifier, teams) is None
+
+
+@pytest.mark.parametrize("revoke", ["lost_device", "access_logout", "refresh_logout"])
+def test_cli_refresh_racing_revocation_leaves_no_live_family(database, revoke):
+    slack = DatabaseSlackStore(database)
+    oauth = CliOAuthStore(database)
+    cookie, alice = slack.create_session("team", "alice")
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    redirect = "http://127.0.0.1:12345/callback"
+    teams = frozenset({"team"})
+    code = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    tokens = oauth.exchange_code(code, redirect, verifier, teams)
+    assert tokens is not None
+
+    def revoke_family():
+        if revoke == "lost_device":
+            slack.revoke_other_credentials(cookie, alice.user_id, None)
+        elif revoke == "access_logout":
+            slack.revoke_cli_credential(tokens.access_token)
+        else:
+            oauth.revoke_refresh(tokens.refresh_token)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        refresh = pool.submit(oauth.refresh, tokens.refresh_token, teams)
+        revocation = pool.submit(revoke_family)
+        rotated = refresh.result(timeout=10)
+        revocation.result(timeout=10)
+    assert slack.get_cli_user(tokens.access_token) is None
+    assert oauth.refresh(tokens.refresh_token, teams) is None
+    if rotated is not None:
+        assert slack.get_cli_user(rotated.access_token) is None
+        assert oauth.refresh(rotated.refresh_token, teams) is None
+
+
+def test_cli_concurrent_code_exchange_and_refresh_replay(database):
+    slack = DatabaseSlackStore(database)
+    oauth = CliOAuthStore(database)
+    cookie, alice = slack.create_session("team", "alice")
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    redirect = "http://127.0.0.1:12345/callback"
+    teams = frozenset({"team"})
+    code = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: oauth.exchange_code(code, redirect, verifier, teams), range(2)))
+    tokens = [result for result in results if result is not None]
+    assert len(tokens) == 1
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rotations = list(pool.map(lambda _: oauth.refresh(tokens[0].refresh_token, teams), range(2)))
+    successful = [result for result in rotations if result is not None]
+    assert len(successful) == 1
+    assert oauth.refresh(successful[0].refresh_token, teams) is None
+    assert slack.get_cli_user(successful[0].access_token) is None
+
+
+def test_cli_code_and_family_expiry_and_logout(database):
+    slack = DatabaseSlackStore(database)
+    oauth = CliOAuthStore(database)
+    cookie, alice = slack.create_session("team", "alice")
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    redirect = "http://127.0.0.1:12345/callback"
+    teams = frozenset({"team"})
+    expired = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    with database.begin() as db:
+        row = db.get(CliAuthorizationCode, hash_state(expired))
+        assert row is not None and row.code_hash != expired
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    assert oauth.exchange_code(expired, redirect, verifier, teams) is None
+    code = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    tokens = oauth.exchange_code(code, redirect, verifier, teams)
+    assert tokens is not None
+    oauth.revoke_refresh(tokens.refresh_token)
+    assert oauth.refresh(tokens.refresh_token, teams) is None
+    assert slack.get_cli_user(tokens.access_token) is None
+
+    code = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    tokens = oauth.exchange_code(code, redirect, verifier, teams)
+    assert tokens is not None
+    with database.begin() as db:
+        db.execute(update(CliTokenFamily).where(
+            CliTokenFamily.user_id == alice.user_id,
+            CliTokenFamily.revoked_at.is_(None),
+        ).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+    assert oauth.refresh(tokens.refresh_token, teams) is None
+
+
+def test_cli_access_logout_revokes_family_and_expiry_is_bounded(database):
+    slack = DatabaseSlackStore(database)
+    oauth = CliOAuthStore(database)
+    cookie, alice = slack.create_session("team", "alice")
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    redirect = "http://127.0.0.1:12345/callback"
+    teams = frozenset({"team"})
+    code = oauth.issue_code(cookie, alice.user_id, redirect, challenge)
+    tokens = oauth.exchange_code(code, redirect, verifier, teams)
+    assert tokens is not None
+    with database.begin() as db:
+        db.execute(update(CliTokenFamily).where(
+            CliTokenFamily.user_id == alice.user_id
+        ).values(expires_at=datetime.now(UTC) + timedelta(seconds=30)))
+    rotated = oauth.refresh(tokens.refresh_token, teams)
+    assert rotated is not None and 0 < rotated.expires_in <= 30
+    slack.revoke_cli_credential(tokens.access_token)
+    assert slack.get_cli_user(rotated.access_token) is None
+    assert oauth.refresh(rotated.refresh_token, teams) is None
+    assert slack.get_cli_user(tokens.access_token) is None
 
 
 def test_concurrent_sign_in_uses_one_internal_user(database):

@@ -432,8 +432,12 @@ def create_app() -> FastAPI:
             app.state.local_slack_store = DatabaseSlackStore(get_sessionmaker())
             app.state.cli_credential_store = app.state.local_slack_store
             from app.auth.cli import router as cli_router
+            from app.auth.cli_oauth_routes import router as cli_oauth_router
+            from app.auth.cli_oauth_store import CliOAuthStore
 
+            app.state.cli_oauth_store = CliOAuthStore(get_sessionmaker())
             app.include_router(cli_router)
+            app.include_router(cli_oauth_router)
         else:
             app.state.local_slack_store = LocalSlackStore()
         app.state.slack_oauth = create_slack_oauth(
@@ -557,6 +561,18 @@ def create_app() -> FastAPI:
             request, 503, "auth_crypto_unavailable",
             "Authentication encryption is unavailable.", provider=False,
         )
+
+    @app.middleware("http")
+    async def prevent_cli_oauth_caching(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path in {
+            "/v1/auth/cli/authorize", "/v1/auth/cli/consent", "/v1/auth/cli/approve",
+            "/v1/auth/cli/token", "/v1/auth/cli/revoke",
+        }:
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     # Give every request an id so a failure in the logs can be matched to
     # the response the caller got. A caller can send its own X-Request-ID.
