@@ -83,9 +83,11 @@ def create_app(
     """Tests pass their own store, API and model; production builds them from settings."""
     settings = settings or load_settings()
     limits = RunLimits(settings.max_steps, settings.max_seconds, settings.max_total_tokens)
-    # Longer than any live run can last (time limit plus two call timeouts), so
-    # only a run cut off by a crash or an outage is ever treated as interrupted.
-    stale_after = timedelta(seconds=settings.max_seconds + 2 * settings.request_timeout_seconds + 30)
+    # Longer than the longest silence of a live run: a working run sends a
+    # heartbeat before every model and tool call, and one tool makes at most
+    # three API calls. So only a run cut off by a crash or an outage is ever
+    # treated as interrupted (services/agent/service.py, STALE_AFTER).
+    stale_after = timedelta(seconds=3 * settings.request_timeout_seconds + 60)
 
     if store is None:
         from app.db.session import get_sessionmaker
@@ -194,7 +196,9 @@ def create_app(
         # Anything else is a bug: a fixed message, and only the type in the log.
         logger.error("internal_error method=%s route=%s error=%s", request.method,
                      getattr(request.scope.get("route"), "path", "unmatched"), type(exc).__name__)
-        return error(500, "internal_error", "Internal error. Nothing new was started by this request.")
+        return error(500, "internal_error",
+                     "Internal error. Some steps may already have run: read the run, or check your waiting "
+                     "proposals, before trying again.")
 
     @app.exception_handler(ApiError)
     async def handle_api(request: Request, exc: ApiError) -> JSONResponse:

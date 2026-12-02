@@ -56,7 +56,7 @@ class StoredRun:
 class RunStore(Protocol):
     def get(self, run_id: str, user_id: str) -> StoredRun | None: ...
 
-    def save(self, run: StoredRun) -> None: ...
+    def save(self, run: StoredRun) -> bool: ...
 
     def interrupt_if_stale(self, run_id: str, stale_before: datetime, answers: dict[str, str]) -> bool: ...
 
@@ -65,6 +65,13 @@ class RunStore(Protocol):
     def request_cancel(self, run_id: str, user_id: str) -> bool: ...
 
     def cancel_requested(self, run_id: str) -> bool: ...
+
+    def heartbeat(self, run_id: str) -> bool: ...
+
+
+def _settled(stop_reason: str) -> bool:
+    """A run that interrupt_if_stale ended. A late save from a live process must not undo that."""
+    return stop_reason == "interrupted"
 
 
 class InMemoryRunStore:
@@ -79,13 +86,16 @@ class InMemoryRunStore:
             return None
         return copy.deepcopy(run)
 
-    def save(self, run: StoredRun) -> None:
-        run.updated_at = datetime.now(timezone.utc)
+    def save(self, run: StoredRun) -> bool:
         existing = self.runs.get(run.id)
+        if existing is not None and _settled(existing.stop_reason) and not _settled(run.stop_reason):
+            return False  # already settled as interrupted; see SqlRunStore.save
+        run.updated_at = datetime.now(timezone.utc)
         # A cancel that arrived while the run was working is never lost.
         if existing is not None and existing.cancel_requested:
             run.cancel_requested = True
         self.runs[run.id] = copy.deepcopy(run)
+        return True
 
     def request_cancel(self, run_id: str, user_id: str) -> bool:
         run = self.runs.get(run_id)
@@ -96,6 +106,12 @@ class InMemoryRunStore:
 
     def cancel_requested(self, run_id: str) -> bool:
         run = self.runs.get(run_id)
+        return bool(run and run.cancel_requested)
+
+    def heartbeat(self, run_id: str) -> bool:
+        run = self.runs.get(run_id)
+        if run is not None and run.status == RUNNING:
+            run.updated_at = datetime.now(timezone.utc)
         return bool(run and run.cancel_requested)
 
     def interrupt_if_stale(self, run_id: str, stale_before: datetime, answers: dict[str, str]) -> bool:
@@ -166,11 +182,22 @@ class SqlRunStore:
             )
 
     @_database
-    def save(self, run: StoredRun) -> None:
+    def save(self, run: StoredRun) -> bool:
+        """
+            Writes the run. Returns False, and writes nothing, if the row was
+            settled as interrupted meanwhile: a live process that finishes after
+            its run was declared stuck must not turn it back into completed.
+            The row is locked while it is checked (PostgreSQL), so a settle
+            cannot slip in between the check and the write.
+        """
         from app.db.models import AgentRun
 
         with self.sessionmaker() as session:
-            row = session.get(AgentRun, run.id)
+            row = session.get(AgentRun, run.id, with_for_update=True)
+            if row is not None and _settled(row.stop_reason) and not _settled(run.stop_reason):
+                session.rollback()
+                logger.warning("run_save_skipped reason=already_interrupted run_id=%s", run.id)
+                return False
             if row is None:
                 row = AgentRun(id=run.id, user_id=run.user_id, created_at=run.created_at)
                 session.add(row)
@@ -189,6 +216,7 @@ class SqlRunStore:
             # Never clears a cancel that another request set meanwhile.
             row.cancel_requested = bool(row.cancel_requested) or run.cancel_requested
             session.commit()
+            return True
 
     @_database
     def request_cancel(self, run_id: str, user_id: str) -> bool:
@@ -197,9 +225,11 @@ class SqlRunStore:
         from app.db.models import AgentRun
 
         with self.sessionmaker() as session:
+            # updated_at is set to itself, so onupdate does not run: a cancel is
+            # not a sign of life, and must not make a stuck run look fresh again.
             changed = session.execute(
                 update(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user_id)
-                .values(cancel_requested=True)
+                .values(cancel_requested=True, updated_at=AgentRun.updated_at)
             ).rowcount
             session.commit()
             return bool(changed)
@@ -211,6 +241,24 @@ class SqlRunStore:
         with self.sessionmaker() as session:
             row = session.get(AgentRun, run_id)
             return bool(row and row.cancel_requested)
+
+    @_database
+    def heartbeat(self, run_id: str) -> bool:
+        """
+            Called by a working run before every model call and tool call: it
+            proves the run is alive (updated_at = now) and returns whether the
+            user asked to cancel. A run is only settled after a whole step's
+            worth of time with no heartbeat.
+        """
+        from sqlalchemy import select, update
+
+        from app.db.models import AgentRun
+
+        with self.sessionmaker() as session:
+            session.execute(update(AgentRun).where(AgentRun.id == run_id, AgentRun.status == RUNNING)
+                            .values(updated_at=datetime.now(timezone.utc)))
+            session.commit()
+            return bool(session.scalar(select(AgentRun.cancel_requested).where(AgentRun.id == run_id)))
 
     @_database
     def interrupt_if_stale(self, run_id: str, stale_before: datetime, answers: dict[str, str]) -> bool:

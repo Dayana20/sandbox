@@ -124,7 +124,7 @@ def test_startup_settles_every_stuck_run_once():
 
 def test_a_database_outage_during_a_run_is_reported_not_hidden():
     class FlakyStore(InMemoryRunStore):
-        def cancel_requested(self, run_id):
+        def heartbeat(self, run_id):
             raise StoreUnavailable()
 
     store, api = FlakyStore(), FakeApi()
@@ -135,3 +135,46 @@ def test_a_database_outage_during_a_run_is_reported_not_hidden():
         start_run(store, api, model, "Atlas?", LIMITS, "job-db", STALE)
     # The run stays "running" in the store and is settled later; nothing ran twice.
     assert workflows(api) == []
+
+
+def test_a_working_run_stays_fresh_through_its_heartbeats():
+    store, api = InMemoryRunStore(), FakeApi()
+    run_id = crashed_run(store, age_seconds=600)
+
+    store.heartbeat(run_id)  # what a live run does before each model and tool call
+
+    assert get_run(store, api, run_id, STALE)["status"] == "running"
+
+
+def test_a_late_save_cannot_undo_a_settled_run():
+    store, api = InMemoryRunStore(), FakeApi()
+    holder = {}
+
+    def settle_meanwhile(messages):
+        # While this process is still working, another request declares the run stuck.
+        run_id = next(iter(store.runs))
+        store.runs[run_id].updated_at = datetime.now(timezone.utc) - timedelta(seconds=600)
+        holder["settled"] = get_run(store, api, run_id, STALE)["status"]
+        return ModelTurn(text="Done.")
+
+    view, _ = start_run(store, api, FakeModel([settle_meanwhile]), "Atlas?", LIMITS, "job-late", STALE)
+
+    assert holder["settled"] == "interrupted"
+    assert view["status"] == "interrupted"
+    assert store.runs[view["run_id"]].status == "interrupted"
+
+
+def test_the_time_limit_is_checked_before_every_tool_call():
+    from services.agent.loop import run_agent
+
+    api = FakeApi()
+    times = iter([0.0, 0.0, 1.0, 1.0, 2.0, 100.0, 100.0, 100.0])
+    turn = ModelTurn(tool_calls=[ToolCall(f"c{i}", "review_readiness", {"project_key": key})
+                                 for i, key in enumerate(["ATLAS", "ZEUS", "ORION-API"])])
+
+    result = run_agent(FakeModel([turn]), api, "Check three", "run_t", limits=RunLimits(max_seconds=60),
+                       clock=lambda: next(times))
+
+    assert result.stop_reason == "time_limit"
+    started = [args["inputs"]["project_key"] for name, args in api.calls if name == "start_workflow"]
+    assert started == ["ATLAS"]  # the second and third calls were never made

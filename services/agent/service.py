@@ -46,10 +46,12 @@ class RunFinished(Exception):
 
 RUNNING = "running"
 
-# How long a run may stay "running" before it is treated as interrupted. A live
-# run cannot last longer: it stops at its time limit (60 s), checked between
-# steps, and each model or API call has a 30 s timeout. The app sets it from
-# the settings (max_seconds + 2 x request timeout + 30 s margin).
+# How long a "running" run may go without a heartbeat before it is treated as
+# interrupted. A working run sends one before every model call and every tool
+# call, so the longest silence is one step: a model call (one 30 s timeout) or
+# a tool, which makes at most three API calls (project check, workflow,
+# proposal), each with the 30 s timeout. The app sets it from the settings
+# (3 x request timeout + 60 s margin = 150 s by default).
 STALE_AFTER = timedelta(seconds=150)
 
 INTERRUPTED_ANSWERS = {
@@ -141,7 +143,10 @@ def _save(store: RunStore, run: StoredRun, result: AgentResult, calls_before: in
     run.tool_version = result.tool_version
     run.input_tokens += result.input_tokens
     run.output_tokens += result.output_tokens
-    store.save(run)
+    if not store.save(run):
+        # The run was declared stuck and settled while this process was still
+        # working. The settled record stands; the user sees it, not this result.
+        return store.get(run.id, run.user_id) or run
     return run
 
 
@@ -231,9 +236,12 @@ def start_run(
     catalog.AGENT_RUNS_STARTED.inc(entrypoint="new")
     events.emit("agent", "run_started", run_id=run.id, entrypoint="new", model=model.name)
     result = run_agent(model, api, message, run.id, limits=limits,
-                       cancelled=lambda: store.cancel_requested(run.id))
+                       cancelled=lambda: store.heartbeat(run.id))
     _withdraw_if_cancelled(api, result)
-    _save(store, run, result, 0)
+    saved = _save(store, run, result, 0)
+    if saved.status != result.status:
+        # Settled meanwhile, and already counted as interrupted: not counted twice.
+        return view(saved), True
     _record(run.id, "new", result, started)
     return view(run, result.answer), True
 
@@ -256,9 +264,11 @@ def continue_run(
     catalog.AGENT_RUNS_STARTED.inc(entrypoint="follow_up")
     events.emit("agent", "run_started", run_id=run.id, entrypoint="follow_up", model=model.name)
     result = run_agent(model, api, message, run.id, history=run.messages, limits=limits,
-                       first_call_number=run.tool_calls, cancelled=lambda: store.cancel_requested(run.id))
+                       first_call_number=run.tool_calls, cancelled=lambda: store.heartbeat(run.id))
     _withdraw_if_cancelled(api, result)
-    _save(store, run, result, run.tool_calls)
+    saved = _save(store, run, result, run.tool_calls)
+    if saved.status != result.status:
+        return view(saved)
     _record(run.id, "follow_up", result, started)
     return view(run, result.answer)
 

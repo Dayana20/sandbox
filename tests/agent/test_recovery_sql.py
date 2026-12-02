@@ -10,7 +10,8 @@ from sqlalchemy import create_engine, update  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app.db.models import AgentRun, Base  # noqa: E402
-from services.agent.service import INTERRUPTED_ANSWERS  # noqa: E402
+from services.agent.service import INTERRUPTED_ANSWERS, cancel_run, get_run, run_id_for  # noqa: E402
+from tests.agent.fakes import FakeApi  # noqa: E402
 from services.agent.store import SqlRunStore, StoredRun, StoreUnavailable  # noqa: E402
 
 
@@ -71,3 +72,48 @@ def test_an_unreachable_database_is_store_unavailable_and_its_url_is_not_logged(
         with pytest.raises(StoreUnavailable):
             call()
     assert "secret-agent" not in caplog.text
+
+
+def updated_at(engine, run_id):
+    with engine.connect() as connection:
+        return connection.execute(sqlalchemy.select(AgentRun.updated_at).where(AgentRun.id == run_id)).scalar_one()
+
+
+def test_cancelling_a_stuck_run_settles_it_and_does_not_make_it_look_alive(tmp_path):
+    # Review finding: request_cancel() refreshed updated_at (onupdate), so a
+    # stuck run became "fresh" and stayed running for ever.
+    store, engine = store_for(tmp_path)
+    run_id = run_id_for("alice", "job-1")
+    store.save(running(run_id))
+    age(engine, run_id, 600)
+    before = updated_at(engine, run_id)
+
+    store.request_cancel(run_id, "alice")
+    assert updated_at(engine, run_id) == before
+
+    cancelled = cancel_run(store, FakeApi(), run_id, timedelta(seconds=150))
+    assert cancelled["status"] == "cancelled"
+    assert get_run(store, FakeApi(), run_id, timedelta(seconds=150))["status"] == "cancelled"
+
+
+def test_a_heartbeat_keeps_a_working_run_from_being_settled(tmp_path):
+    store, engine = store_for(tmp_path)
+    store.save(running())
+    age(engine, "run_1", 600)
+
+    assert store.heartbeat("run_1") is False  # alive, and no cancel asked
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=150)
+    assert store.interrupt_if_stale("run_1", cutoff, INTERRUPTED_ANSWERS) is False
+    assert store.get("run_1", "alice").status == "running"
+
+
+def test_a_late_save_does_not_overwrite_an_interrupted_row(tmp_path):
+    store, engine = store_for(tmp_path)
+    run = running()
+    store.save(run)
+    age(engine, "run_1", 600)
+    store.interrupt_if_stale("run_1", datetime.now(timezone.utc) - timedelta(seconds=150), INTERRUPTED_ANSWERS)
+
+    run.status, run.stop_reason = "completed", "answered"
+    assert store.save(run) is False
+    assert store.get("run_1", "alice").status == "interrupted"

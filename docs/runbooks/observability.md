@@ -43,7 +43,7 @@ Three or more agent runs ended `failed` in five minutes.
 1. Why: `sudo docker logs --since 10m document-storage-agent 2>&1 | grep '"event":"run_finished"' | grep '"outcome":"failed"'`. The `error_code` field is the stop reason: `model_error` (the model provider: rate limit, bad key, outage) or `unauthenticated` (sign-ins expired).
 2. Model errors: `curl -s http://127.0.0.1:8001/metrics | grep llm_calls_total`. If the provider is down or the key is out of credit, tell the channel and pause the agent (`sudo docker exec document-storage-agent touch /tmp/docstore-agent.paused`) so users get a clear "paused" answer instead of failures. Yashwanth checks the key and its spending limit.
 3. Nothing is changed by a failed run: the agent cannot write, and a proposal waits for approval.
-4. Runs that were working when the agent crashed, or when its database was down, show as `interrupted` within 150 s (or at the next start). They are not run again; tell affected users to check their waiting proposals before asking again (`docs/AGENT.md`, Recovery).
+4. Runs that were working when the agent crashed, or when its database was down, are **not settled on a timer**. They still show `running` until the agent next starts, or until someone reads, retries or cancels the run, and at least 150 s have passed since its last heartbeat; then they show `interrupted` (or `cancelled`). Restarting the agent settles them all at once. They are never run again; tell affected users to check their waiting proposals before asking again (`docs/AGENT.md`, Recovery).
 
 ## Provider failures
 

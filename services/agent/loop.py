@@ -159,6 +159,12 @@ def run_agent(
         for call in turn.tool_calls:
             if cancelled():
                 return _cancel(result)
+            # The time limit is also checked before every tool call, not only
+            # before model turns, so a turn that asks for many tools cannot run
+            # far past it. Calls not started are simply not made.
+            if clock() > deadline:
+                stop = "time_limit"
+                break
             started = clock()
             tool = TOOLS.get(call.name)
             outcome_label, error_code, content, is_error = "ok", None, "", False
@@ -210,6 +216,9 @@ def run_agent(
             messages.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                              "content": content, "is_error": is_error})
 
+        if stop == "time_limit":
+            result.stop_reason = "time_limit"
+            break
         if stop == "clarification":
             result.status, result.stop_reason = AWAITING_CLARIFICATION, "clarification"
             result.answer = result.question or ""
