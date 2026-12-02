@@ -7,8 +7,8 @@ What the three shared contracts and the implementations we use can actually do, 
 | Vertical | Contract (tag) | Implementation (tag) | Reads S1/S2 need | Available? | Credentials per user? |
 | --- | --- | --- | --- | --- | --- |
 | Storage | `cloud-storage-api` [`0.2.0`](https://github.com/Dayana20/ospsd26-cloud-storage/tree/0.2.0) | Ours, `app/providers/dropbox/` (Dropbox SDK `12.1.0`) | Find, read and save notes | ✅ `list_files`, `download`, `create` | ✅ Possible: `DropboxStorage(client)` takes a client per instance |
-| Issue tracker | `issue-tracker-contract` [`v1.1.0`](https://github.com/Tyler-Arciniaga/OSPSD-Team-4/tree/issue-tracker-contract-v1.1.0) | Team 4 Trello `team-4-issue-tracker-trello-v1.0.0` | Open issues for a project | ⚠️ `list_issues(limit)` returns open cards, newest first; no project field | ❌ Not today: reads `TRELLO_*` from process environment |
-| Calendar | `calendar-contract` [`v0.1.0`](https://github.com/Airbus-A330/OSPSD-Calendar/tree/v0.1.0) | Team 5 Google Calendar `team5-calendar-v0.1.0` | Upcoming meetings | ❌ No list or search; only `get(event_id)` | ✅ Possible: `create_calendar_service(token_file=…)` per instance |
+| Issue tracker | `issue-tracker-contract` [`v1.1.0`](https://github.com/Tyler-Arciniaga/OSPSD-Team-4/tree/issue-tracker-contract-v1.1.0) | Team 4 Trello `team-4-issue-tracker-trello-v1.2.0` (was v1.0.0) | Open issues for a project | ⚠️ `list_issues(limit)` returns open cards, newest first; no project field | ✅ Since v1.1.0 (Nov 25): `TrelloIssueProvider(api_key=, token=, list_id=)` per instance; used per user since Dec 2 |
+| Calendar | `calendar-contract` [`v0.1.0`](https://github.com/Airbus-A330/OSPSD-Calendar/tree/v0.1.0) | Team 5 Google Calendar `team5-calendar-v0.2.0` (was v0.1.0) | Upcoming meetings | ❌ No list or search; only `get(event_id)` | ✅ Since v0.2.0 (Nov 29): `create_calendar_service(credentials=…)` in memory, no token file; used per user since Dec 2 |
 
 ## Operations per contract
 
@@ -62,15 +62,15 @@ All ids are opaque strings owned by the provider: Dropbox `id:…` (survives mov
 | Implementation swap by configuration (`CALENDAR_IMPL`, `TRACKER_IMPL`) | ✅ | Evidence section 2, `tests/test_workflow_meeting.py` |
 | Forced dependency failure with undo | ✅ | Evidence section 3 |
 | Test-account credentials (Google, Trello) through Team 4/5 packages | ✅ Nov 28 | Create, read back, delete each |
-| Per-user credentials | ❌ Not built | Waiting on Dayana's connection store (#59) |
+| Per-user credentials | ✅ Built | Each user's own Dropbox, Calendar and Trello connection (#69, #87); Calendar and Trello go through Team 5's and Team 4's implementations (Dec 2) |
 | Deployed M1 endpoint | ✅ `483e58c` via `deploy-oci-hw3-secure-20261128-222048` | Deploy run succeeded; `/health` public, file routes behind gateway login |
 
 ## Mismatches to report to owners
 
 | # | Owner | Mismatch | Reproduction | Asked for |
 | --- | --- | --- | --- | --- |
-| 1 | Calendar contract (OSPSD-Calendar), Team 5 | No way to list or search events | `[m for m in dir(calendar_contract.CalendarService) if not m.startswith("_")]` returns `create, delete, get, replace` | `list_events(start, end, limit)` in a new contract tag |
-| 2 | Team 4 Trello implementation | Credentials and target list come only from process environment, so one process cannot act for several users | `team_4_issue_tracker_trello/provider.py`: `_credentials()` reads `os.environ` on every call; `TrelloIssueProvider()` takes no arguments | A constructor that accepts key, token and list id |
+| 1 | Calendar contract (OSPSD-Calendar), Team 5 | No way to list or search events | `[m for m in dir(calendar_contract.CalendarService) if not m.startswith("_")]` returns `create, delete, get, replace` | `list_events(start, end, limit)` in a new contract tag. Team 5's v0.2.0 implementation adds `list_upcoming(start, end)`, but the shared contract v0.1.0 still has no list, so S1 keeps reading only meetings it scheduled |
+| 2 | Team 4 Trello implementation | Credentials and target list come only from process environment, so one process cannot act for several users | `team_4_issue_tracker_trello/provider.py`: `_credentials()` reads `os.environ` on every call; `TrelloIssueProvider()` takes no arguments | A constructor that accepts key, token and list id. **Resolved** by Team 4 in v1.1.0 (Nov 25); we adopted v1.2.0 on Dec 2 |
 | 3 | Issue tracker contract | `Issue` has only `id` and `title`: no status, labels or project | `list(issue_tracker_contract.Issue.model_fields)` → `['id', 'title']` | Not blocking; noted for a future revision |
 
 ## Owners and next steps

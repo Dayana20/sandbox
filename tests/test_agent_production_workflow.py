@@ -11,6 +11,7 @@ agent, the API and the per-user provider wiring fit together in production mode;
 Dropbox, Trello or Google accept these calls (that is the lab's hand check, docs/HW3-M2-GATEWAY-AUTH.md, step 14).
 """
 
+import io
 import json
 import socket
 import threading
@@ -43,9 +44,9 @@ BOARDS: dict[str, list[dict[str, Any]]] = {
     "bob-token": [{"name": "Bob's board", "lists": [{"id": BOBS_LIST, "name": "Inbox"}]}],
 }
 CARDS = {
-    TODO: [{"id": "card-todo", "name": "[ATLAS] Only in To do"}],
-    DOING: [{"id": "card-doing", "name": "[ATLAS] Fix login"}],
-    BOBS_LIST: [{"id": "card-bob", "name": "[ATLAS] Bob's private card"}],
+    TODO: [{"id": "1" * 24, "name": "[ATLAS] Only in To do"}],
+    DOING: [{"id": "2" * 24, "name": "[ATLAS] Fix login"}],
+    BOBS_LIST: [{"id": "3" * 24, "name": "[ATLAS] Bob's private card"}],
 }
 
 
@@ -112,6 +113,17 @@ class FakeTrello:
         return None
 
 
+def team4_urlopen(request, timeout=None):
+    """Stands in for the network inside Team 4's package, which now reads each user's cards."""
+    token = request.get_header("Authorization").split('oauth_token="')[1].rstrip('"')
+    url = request.full_url.split("?")[0]
+    FakeTrello.calls.append((token, url))
+    list_id = url.removeprefix("https://api.trello.com/1/lists/").removesuffix("/cards")
+    owned = {item["id"] for board in BOARDS[token] for item in board["lists"]}
+    assert list_id in owned, "a user's token was used to read someone else's list"
+    return io.BytesIO(json.dumps(CARDS[list_id]).encode())
+
+
 @pytest.fixture
 def production(monkeypatch, tmp_path):
     monkeypatch.setenv("FORWARDED_ALLOW_IPS", "127.0.0.1")  # in production: the gateway and the agent's fixed address
@@ -123,7 +135,8 @@ def production(monkeypatch, tmp_path):
     calendars = {}
     monkeypatch.setattr("app.auth.provider_clients.dropbox.Dropbox", lambda **kwargs: kwargs["oauth2_refresh_token"])
     monkeypatch.setattr("app.auth.provider_clients.DropboxStorage", lambda token: storages[token.removesuffix("-dropbox")])
-    monkeypatch.setattr("app.integrations.user_trello.OAuth1Session", FakeTrello)
+    monkeypatch.setattr("app.integrations.user_trello.OAuth1Session", FakeTrello)  # the board and list picker
+    monkeypatch.setattr("team_4_issue_tracker_trello.provider.urlopen", team4_urlopen)  # reading the cards
     monkeypatch.setattr("app.integrations.user_calendar.UserGoogleCalendar",
                         lambda store, user_id: _MappedCalendarService(calendars.setdefault(user_id, InMemoryCalendarService())))
     FakeTrello.calls = []

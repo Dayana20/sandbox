@@ -330,7 +330,7 @@ def test_compatibility_choices_and_partner_references_are_preserved():
     )
     assert "uvicorn[standard]==0.54.0" in runtime
     assert len(re.findall(r" @ git\+https://", runtime)) == 5
-    for reference in ("0.2.0", "v0.1.0", "team5-calendar-v0.1.0", "issue-tracker-contract-v1.1.0", "team-4-issue-tracker-trello-v1.0.0"):
+    for reference in ("0.2.0", "v0.1.0", "team5-calendar-v0.2.0", "issue-tracker-contract-v1.1.0", "team-4-issue-tracker-trello-v1.2.0"):
         assert f"@{reference}" in runtime
     assert "python -m mypy ." in WORKFLOW_TEXT
 
