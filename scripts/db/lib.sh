@@ -77,3 +77,26 @@ wait_healthy() {
 }
 
 db_container() { printf '%s' "${DB_CONTAINER_NAME:-document-storage-db}"; }
+
+# The volume a container has mounted as PostgreSQL's data ("" if none or no container).
+mounted_volume() {
+  docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' \
+    "$1" 2>/dev/null || true
+}
+
+# The volume Compose would use: DB_VOLUME_NAME from the shell, else from .env, else the default.
+configured_volume() {
+  configured=${DB_VOLUME_NAME:-$(sed -n 's/^DB_VOLUME_NAME=//p' "${PROMOTE_ENV_FILE:-.env}" 2>/dev/null | tail -n1)}
+  printf '%s' "${configured:-docstore-pgdata}"
+}
+
+# Refuse when the configuration names another volume than the existing database
+# container uses: `compose up` would silently switch the live data to it. Only a
+# switch-over (promote_restore.sh) changes the volume, and it records the change.
+require_configured_volume() {
+  active=$(mounted_volume "$(db_container)")
+  [ -n "$active" ] || return 0  # no database container yet: a first start
+  configured=$(configured_volume)
+  [ "$configured" = "$active" ] \
+    || die "DB_VOLUME_NAME is $configured (shell or .env) but $(db_container) runs on $active; make them agree first (unset it in your shell, or fix .env). Nothing was changed"
+}

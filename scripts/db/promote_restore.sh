@@ -35,16 +35,9 @@ db=$(db_container)
 api=${API_CONTAINER_NAME:-document-storage-api}
 agent=${AGENT_CONTAINER_NAME:-document-storage-agent}
 
-mounted_volume() {
-  docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' \
-    "$1" 2>/dev/null || true
-}
 active=$(mounted_volume "$db")
 [ -n "$active" ] || die "cannot tell which volume $db runs on (is it running?); nothing was changed"
-configured=${DB_VOLUME_NAME:-$(sed -n 's/^DB_VOLUME_NAME=//p' "$env_file" 2>/dev/null | tail -n1)}
-configured=${configured:-docstore-pgdata}
-[ "$configured" = "$active" ] \
-  || die "DB_VOLUME_NAME is $configured (shell or $env_file) but $db runs on $active; make them agree first (unset it in your shell, or fix $env_file). Nothing was changed"
+require_configured_volume
 [ "$active" != "$volume" ] || die "$db already runs on $volume"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT

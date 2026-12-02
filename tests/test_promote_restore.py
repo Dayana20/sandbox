@@ -94,7 +94,7 @@ class Host:
     def __init__(self, tmp_path: Path) -> None:
         self.root = tmp_path / "sandbox"
         (self.root / "scripts" / "db").mkdir(parents=True)
-        for name in ("lib.sh", "promote_restore.sh"):
+        for name in ("lib.sh", "promote_restore.sh", "start.sh"):
             shutil.copy(ROOT / "scripts" / "db" / name, self.root / "scripts" / "db" / name)
         (self.root / ".env").write_text("CALENDAR_IMPL=fake\n")
         (self.root / ".env").chmod(0o640)
@@ -126,12 +126,18 @@ class Host:
         }
 
     def promote(self, **env: str | None) -> subprocess.CompletedProcess[str]:
+        return self.run("promote_restore.sh", TARGET, **env)
+
+    def start(self, **env: str | None) -> subprocess.CompletedProcess[str]:
+        return self.run("start.sh", **env)
+
+    def run(self, script: str, *args: str, **env: str | None) -> subprocess.CompletedProcess[str]:
         self.state_file.write_text(json.dumps(self.state))
         run_env = {**self.env, **{k: v for k, v in env.items() if v is not None}}
         for key in [k for k, v in env.items() if v is None]:
             run_env.pop(key, None)
         result = subprocess.run(
-            ["sh", "scripts/db/promote_restore.sh", TARGET], cwd=self.root, env=run_env,
+            ["sh", f"scripts/db/{script}", *args], cwd=self.root, env=run_env,
             capture_output=True, text=True, timeout=60,
         )
         self.state = json.loads(self.state_file.read_text())
@@ -230,3 +236,34 @@ def test_a_stale_db_volume_name_is_refused_before_anything_changes(host: Host) -
     assert "DB_VOLUME_NAME is some-old-volume" in result.stderr and "runs on docstore-pgdata" in result.stderr
     assert not host.changed_anything()
     assert host.env_file() == "DB_VOLUME_NAME=some-old-volume\n"
+
+
+# start.sh (also run by scripts/release_data.sh) would otherwise switch the live data silently.
+
+
+def test_start_refuses_a_stale_db_volume_name(host: Host) -> None:
+    (host.root / ".env").write_text("DB_VOLUME_NAME=some-old-volume\n")
+    result = host.start()
+    assert result.returncode != 0
+    assert "DB_VOLUME_NAME is some-old-volume" in result.stderr and "runs on docstore-pgdata" in result.stderr
+    assert not any(call.startswith("compose") for call in host.state["calls"])
+    assert host.db["volume"] == LIVE and host.db["running"]
+
+
+def test_start_refuses_a_stale_db_volume_name_from_the_shell(host: Host) -> None:
+    result = host.start(DB_VOLUME_NAME="some-old-volume")
+    assert result.returncode != 0 and "DB_VOLUME_NAME is some-old-volume" in result.stderr
+    assert not any(call.startswith("compose") for call in host.state["calls"])
+
+
+def test_start_runs_when_the_configuration_matches_the_running_volume(host: Host) -> None:
+    result = host.start()
+    assert result.returncode == 0, result.stderr
+    assert "db_ready" in result.stdout and host.db["volume"] == LIVE
+
+
+def test_a_first_start_without_a_database_container_is_allowed(host: Host) -> None:
+    del host.state["containers"][DB]
+    result = host.start(DB_VOLUME_NAME="docstore-pgdata")
+    assert result.returncode == 0, result.stderr
+    assert host.db["volume"] == LIVE and host.db["running"]
