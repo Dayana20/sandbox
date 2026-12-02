@@ -1,0 +1,176 @@
+{
+ "E3 interrupted deployment": {
+  "window_s": 171.4,
+  "external": {
+   "samples": 315,
+   "failed": 114,
+   "longest_observed_s": 58.38,
+   "longest_upper_bound_s": 59.4
+  },
+  "vm_api_live": {
+   "failed": 103,
+   "longest_observed_s": 57.4,
+   "longest_upper_bound_s": 59.29
+  },
+  "vm_api_ready": {
+   "failed": 103,
+   "longest_observed_s": 57.4,
+   "longest_upper_bound_s": 59.29
+  },
+  "vm_agent_live": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_agent_ready": {
+   "failed": 103,
+   "longest_observed_s": 57.4,
+   "longest_upper_bound_s": 59.29
+  }
+ },
+ "E4a registry down, deploy refused": {
+  "window_s": 34.1,
+  "external": {
+   "samples": 57,
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_api_live": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_api_ready": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_agent_live": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_agent_ready": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  }
+ },
+ "E4b registry drops during rollback": {
+  "window_s": 264.3,
+  "external": {
+   "samples": 516,
+   "failed": 280,
+   "longest_observed_s": 143.17,
+   "longest_upper_bound_s": 144.19
+  },
+  "vm_api_live": {
+   "failed": 300,
+   "longest_observed_s": 142.91,
+   "longest_upper_bound_s": 144.54
+  },
+  "vm_api_ready": {
+   "failed": 300,
+   "longest_observed_s": 142.91,
+   "longest_upper_bound_s": 144.54
+  },
+  "vm_agent_live": {
+   "failed": 304,
+   "longest_observed_s": 149.91,
+   "longest_upper_bound_s": 151.09
+  },
+  "vm_agent_ready": {
+   "failed": 330,
+   "longest_observed_s": 165.52,
+   "longest_upper_bound_s": 167.61
+  }
+ },
+ "E5a API SIGKILL": {
+  "window_s": 77.2,
+  "external": {
+   "samples": 151,
+   "failed": 51,
+   "longest_observed_s": 25.56,
+   "longest_upper_bound_s": 26.59
+  },
+  "vm_api_live": {
+   "failed": 42,
+   "longest_observed_s": 25.49,
+   "longest_upper_bound_s": 26.78
+  },
+  "vm_api_ready": {
+   "failed": 47,
+   "longest_observed_s": 25.49,
+   "longest_upper_bound_s": 26.78
+  },
+  "vm_agent_live": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_agent_ready": {
+   "failed": 47,
+   "longest_observed_s": 25.49,
+   "longest_upper_bound_s": 26.78
+  }
+ },
+ "E5b database stopped 45 s": {
+  "window_s": 75.7,
+  "external": {
+   "samples": 146,
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_api_live": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_api_ready": {
+   "failed": 71,
+   "longest_observed_s": 52.4,
+   "longest_upper_bound_s": 54.91
+  },
+  "vm_agent_live": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_agent_ready": {
+   "failed": 72,
+   "longest_observed_s": 52.4,
+   "longest_upper_bound_s": 54.91
+  }
+ },
+ "E5c database paused 35 s": {
+  "window_s": 67.0,
+  "external": {
+   "samples": 131,
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_api_live": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_api_ready": {
+   "failed": 10,
+   "longest_observed_s": 39.94,
+   "longest_upper_bound_s": 45.27
+  },
+  "vm_agent_live": {
+   "failed": 0,
+   "longest_observed_s": 0.0,
+   "longest_upper_bound_s": 0.0
+  },
+  "vm_agent_ready": {
+   "failed": 10,
+   "longest_observed_s": 39.94,
+   "longest_upper_bound_s": 45.27
+  }
+ }
+}

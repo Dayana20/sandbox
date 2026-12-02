@@ -1,0 +1,15 @@
+ok    from outside: port 22 answers
+ok    from outside: port 80 answers
+ok    from outside: port 443 answers
+ok    from outside: nothing answers on 8000
+ok    from outside: nothing answers on 8001
+ok    from outside: nothing answers on 5432
+ok    from outside: nothing answers on 5000
+ok    from outside: nothing answers on 111
+ok    the host published a certificate that can be used to verify its gateway
+ok    GET /health over verified TLS answers 200 with status ok (TLSv1.3)
+ok    GET /health/provider without a login is refused with 401 (got 401)
+ok    GET /agent/health without a login is refused with 401 (got 401)
+ok    http redirects to https with 301 (got 301)
+ok    a body announced as 151 MiB + 1 byte is refused by the gateway with 413 (got HTTP/1.1 413 Request Entity Too Large)
+failures: 0

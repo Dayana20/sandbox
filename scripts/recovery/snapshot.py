@@ -71,7 +71,7 @@ def database(t0: str) -> dict:
 
 
 def containers() -> dict:
-    out = {}
+    out: dict[str, dict] = {}
     for name in CONTAINERS:
         template = ("{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.RestartCount}}|{{.State.OOMKilled}}|"
                     "{{.State.StartedAt}}|{{.Image}}|{{.Config.Image}}|{{.HostConfig.Memory}}|{{.HostConfig.PidsLimit}}|"

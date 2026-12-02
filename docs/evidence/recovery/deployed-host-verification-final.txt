@@ -1,0 +1,103 @@
+ok    state holds only this environment's resources
+ok    state lineage is the one recorded for this environment
+ok    all six resources are in the state
+SSH answers; checking the host (deployed state)...
+ok    host checks ran to the end
+ok    cloud_init = done (got done)
+ok    os = ubuntu 24.04 (got ubuntu 24.04)
+ok    arch = x86_64 (got x86_64)
+ok    docker = 29.9.3 (got 29.9.3)
+ok    compose = 5.7.1 (got 5.7.1)
+ok    docker_service = active (got active)
+ok    nginx_service = active (got active)
+ok    cron_service = active (got active)
+ok    nginx_config = valid (got valid)
+ok    certbot = 5.10.0 (got 5.10.0)
+ok    firewall_80 = accept (got accept)
+ok    firewall_443 = accept (got accept)
+ok    firewall_8000_rules = 0 (got 0)
+ok    dir_sandbox = ubuntu:750 (got ubuntu:750)
+ok    dir_secrets = root:711 (got root:711)
+ok    dir_release_state = ubuntu:700 (got ubuntu:700)
+ok    dir_m2 = ubuntu:700 (got ubuntu:700)
+ok    password_authentication = no (got no)
+ok    gateway_script = present (got present)
+ok    memory_total_mib at least 900 (got 952)
+ok    swap_mib at least 2000 (got 2047)
+ok    root_disk_gib at least 45 (got 48)
+ok    root_free_gib at least 35 (got 42)
+ok    the host reported every value the deployed checks need (missing: none)
+ok    exactly the three expected containers run (got document-storage-agent document-storage-api document-storage-db)
+ok    docker uses the classic image store (got overlay2)
+ok    document-storage-api is running and healthy (got running, healthy)
+ok    document-storage-api has not restarted or been killed for memory (restarts 0, oom false)
+ok    document-storage-api runs as user 10001:10001 (got 10001:10001)
+ok    document-storage-api has its memory limit 512 MiB and 128 processes (got 512 MiB, 128)
+ok    document-storage-api restarts unless stopped (got unless-stopped)
+ok    document-storage-api publishes only ['127.0.0.1:8000->8000/tcp'] (got ['127.0.0.1:8000->8000/tcp'])
+ok    document-storage-api has no Docker socket and no test directory mounted (mounts ['/app/secrets'])
+ok    document-storage-api mounts only ['/app/secrets'] (got ['/app/secrets'])
+ok    document-storage-api is on the internal backend network
+ok    document-storage-agent is running and healthy (got running, healthy)
+ok    document-storage-agent has not restarted or been killed for memory (restarts 0, oom false)
+ok    document-storage-agent runs as user 10001:10001 (got 10001:10001)
+ok    document-storage-agent has its memory limit 192 MiB and 128 processes (got 192 MiB, 128)
+ok    document-storage-agent restarts unless stopped (got unless-stopped)
+ok    document-storage-agent publishes only ['127.0.0.1:8001->8001/tcp'] (got ['127.0.0.1:8001->8001/tcp'])
+ok    document-storage-agent has no Docker socket and no test directory mounted (mounts none)
+ok    document-storage-agent mounts only nothing (got nothing)
+ok    document-storage-agent is on the internal backend network
+ok    document-storage-db is running and healthy (got running, healthy)
+ok    document-storage-db has not restarted or been killed for memory (restarts 0, oom false)
+ok    document-storage-db runs as user (the image default) (got (the image default))
+ok    document-storage-db has its memory limit 192 MiB and 64 processes (got 192 MiB, 64)
+ok    document-storage-db restarts unless stopped (got unless-stopped)
+ok    document-storage-db publishes only nothing (got nothing)
+ok    document-storage-db has no Docker socket and no test directory mounted (mounts ['/docker-entrypoint-initdb.d', '/var/lib/postgresql/data'])
+ok    document-storage-db is on the internal backend network
+ok    the backend network is internal (got true)
+ok    the release record is readable
+ok    the release record is a successful rehearsal deployment (got rec-s1-deploy-b, succeeded, rehearsal True)
+ok    the last deployment attempt succeeded, or failed and was rolled back and externally verified (got deployment_failed, rollback_succeeded:passed)
+ok    the current record names the known-good release (equal, or restored by a rollback)
+ok    the known-good commit is the expected d932d82f28fe (got d932d82f28fe)
+ok    the checkout the scripts came from is at that commit
+ok    the known-good image is the expected sha256:175ed1834ec7... (got sha256:175ed1834ec7...)
+ok    the known-good registry digest is the expected one
+ok    the API and the agent run that image, and the record says so
+ok    the image was built from that commit (its revision label)
+ok    the API runs ENV=production, AUTH_MODE=session, release d932d82f28fe (got production, session, d932d82f28fe)
+ok    the agent runs ENV=production, AUTH_MODE=session, the same release, and reaches the API on the internal network
+ok    every local-only sign-in switch is off
+ok    the calendar, the issue tracker and the model are the controlled implementations (disposable host: no real providers)
+ok    the runtime environment file is readable only by the deploy user (got ubuntu:600)
+ok    the agent environment file is readable only by the deploy user (got ubuntu:600)
+ok    the database environment file is readable only by the deploy user (got ubuntu:600)
+ok    the gateway password file is readable only by the deploy user (got ubuntu:600)
+ok    the gateway login file is root:www-data 640 with at least one login (got root:www-data:640)
+ok    the TLS private key is readable only by root (got root:600)
+ok    Nginx loads a login file
+ok    the gateway's upload limit is 151m (got 151m)
+ok    the gateway has the agent route and proxies only to the two loopback services
+ok    the gateway certificate is valid for at least another day
+ok    SSH and the gateway listen on every address and nothing unexpected does (got [22, 80, 111, 443])
+ok    the API and the agent listen on loopback only and nothing else does (got [53, 8000, 8001])
+ok    the firewall has no rule for 8000, 8001, 5432 or 5000 (got 0)
+ok    the API is ready and its schema is current
+ok    the agent is ready on the controlled model
+ok    from outside: port 22 answers
+ok    from outside: port 80 answers
+ok    from outside: port 443 answers
+ok    from outside: nothing answers on 8000
+ok    from outside: nothing answers on 8001
+ok    from outside: nothing answers on 5432
+ok    from outside: nothing answers on 5000
+ok    from outside: nothing answers on 111
+ok    the host published a certificate that can be used to verify its gateway
+ok    GET /health over verified TLS answers 200 with status ok (TLSv1.3)
+ok    GET /health/provider without a login is refused with 401 (got 401)
+ok    GET /agent/health without a login is refused with 401 (got 401)
+ok    http redirects to https with 301 (got 301)
+ok    a body announced as 151 MiB + 1 byte is refused by the gateway with 413 (got HTTP/1.1 413 Request Entity Too Large)
+ok    production /health answers over verified TLS (HTTP 200, status ok)
+failures: 0

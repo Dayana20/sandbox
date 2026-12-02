@@ -24,7 +24,7 @@ sys.path[:0] = [str(HERE), str(DISPOSABLE), str(DISPOSABLE.parent), str(DISPOSAB
 
 import adoption_checks  # type: ignore[import-not-found]  # noqa: E402
 import disposable_checks  # type: ignore[import-not-found]  # noqa: E402
-import downtime  # noqa: E402
+import downtime  # type: ignore[import-not-found]  # noqa: E402
 import pinned_tls  # type: ignore[import-not-found]  # noqa: E402
 
 NAME = "m2-lab"
@@ -56,7 +56,8 @@ def checks() -> int:
 def probe(seconds: float, out: Path, interval: float = 0.5) -> int:
     address, certificate, _ = target()
     context = pinned_tls.pinned_tls(certificate)
-    disposable_checks.require(context is not None, "the host published no usable certificate")
+    if context is None:
+        raise disposable_checks.ConfigError("the host published no usable certificate")
     end = time.time() + seconds
     with out.open("a", encoding="utf-8") as handle:
         while time.time() < end:

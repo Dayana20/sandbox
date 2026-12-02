@@ -339,6 +339,51 @@ must list six deletes and, at most, a drift note on the security list.
 If SSH times out, change the three rules to that address, then update the two
 local files as above.
 
+## Recovery procedures (Phase 3, 2026-12-01)
+
+Each of these was exercised live on this VM; the evidence is in [HW3-M2-RECOVERY.md](HW3-M2-RECOVERY.md). All of them use
+the deployment tool's own commands (`python3 -m scripts.deploy_release ... --rehearsal`). Rolling a release back is **not**
+restoring the database: a rollback replaces containers and never touches the data volume. For the data use
+`scripts/db/restore.sh` (Shini's procedure).
+
+| Situation | What you see | What to do |
+|---|---|---|
+| A new release fails its readiness check | The tool rolls back by itself from the verified local image; last outcome `deployment_failed`, rollback `rollback_succeeded` | Run the external checks, then `finalize`. Known-good never moved. |
+| The deployment process was killed or lost | Services may be down or half replaced; `.release-state/reservation.json` still names the deployment; a new deployment is refused with "unresolved deployment reservation exists" | `python3 -m scripts.deploy_release recover --deployment-id <the same id> ...`, then the external checks, then `finalize`. Do not delete `reservation.json` by hand. |
+| The registry is down before a deployment | The deployment is refused during preparation (phase `pull`), nothing is replaced | Start the registry and deploy again with a new deployment id. |
+| The registry goes down during a deployment | Rollback still uses the local known-good image (image source `local`) | As for a failed release. If the local image is missing the tool stops safely and builds nothing: restore it from the saved archive (`docker load`), verify the image id, and run `recover`. |
+| The API or agent process dies | Docker restarts it (about 26 s for the API) | Nothing. Check `docker ps` for health and restart count. |
+| PostgreSQL stops | Readiness answers `503 database_unavailable`, liveness stays 200, no restart cascade | `sudo docker start document-storage-db`; both services are ready a few seconds later. |
+| The agent dies mid-run | The run stays `running` for ever (defect D1 in the recovery document) | Reconcile by hand, below. |
+
+Reconcile stuck agent runs. A run cannot legitimately work for more than `AGENT_MAX_SECONDS` (60 s), so a row still
+`running` after a few minutes belonged to a process that died. Look first, change second:
+
+```sh
+echo "select id, user_id, updated_at from agent_runs where status='running' and updated_at < now() - interval '5 minutes';"   | sudo docker exec -i document-storage-db sh -c 'psql -U "$POSTGRES_USER" -d "${POSTGRES_DB:-docstore}"'
+# then, for the rows listed, and only after checking what the run had already done (its workflows):
+#   update agent_runs set status='failed', stop_reason='interrupted', updated_at=now() where id in (...);
+```
+
+A run interrupted after its workflows were created may already have caused external effects. This cannot be reconstructed
+from the run row (its tool call count was still 0). Read the user's workflows for the same time window, and treat any
+proposal that has no recorded decision as unapproved. Exactly-once execution is not claimed.
+
+### Checklist for a teammate who runs this independently
+
+Run from your own machine; stop and ask if any answer is surprising. This is the exercise that is still pending: the
+experiments in the recovery document were run by one operator under direction and are not independent evidence.
+
+1. `disposable.ps1 -Action verify` passes (state, cloud and host), and the host is the disposable one (`hostname` starts `dsam2lab`, address is not production's).
+2. Take a snapshot: `python3 ~/recovery/snapshot.py snapshot before --t0 <baseline t0>` and keep the file.
+3. Start the registry (`sudo docker start rehearsal-registry`), deploy the second release with a new deployment id, run the external checks, `finalize`. Confirm known-good changed only at `finalize`.
+4. Deploy a broken variant. Confirm the automatic rollback, `rollback_succeeded` and `passed`, and that known-good did not move.
+5. Kill a deployment 5 s after `replacement_started`; confirm a second deployment is refused; run `recover`.
+6. `kill -9` the API's main process; confirm it comes back by itself.
+7. Stop the database for under a minute; confirm `503` on readiness, then recovery.
+8. Compare with `snapshot.py compare before.json after.json` (it must print `IDENTICAL`), stop the registry, run `disposable.ps1 -Action verify` again, and check production `/health` is unchanged.
+9. Write down what you saw and what you had to do that is not written here.
+
 ## Teardown
 
 **Due by 2026-12-08.** `destroy` has not been run; the VM still exists.

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import downtime  # noqa: E402
+import downtime  # type: ignore[import-not-found]  # noqa: E402
 
 
 def main(argv: list[str]) -> int:
