@@ -135,7 +135,7 @@ That is the expectation; the limits below are the **worst cases the tools enforc
 | Clock | Budget | Enforced how | Worst case |
 | --- | --- | --- | --- |
 | **Forward** (stop to `STAGE verified`) | **900 s** (15 min), hard | `docker_migration_clock.sh`: no step starts after it, a running step is killed at it (TERM, KILL 5 s later), every exit nonzero | **900 s** (+ 5 s kill grace) |
-| **Rollback** (from its own start) | **1500 s** (25 min), a budget and a report | own clock, never refuses; each step keeps its own limit; past the budget the output says OVER BUDGET | main path **835 s**; with the fallback recreate **1455 s** |
+| **Rollback** (from its own start) | **1500 s** (25 min), a budget and a report | own clock, informational: never refuses and never shortens a step (each keeps its full own limit); past the budget the output says OVER BUDGET | main path **835 s**; with the fallback recreate **1455 s** |
 | Both, back to back | | | **2355 s (39 min)**, plus outside checks |
 
 **Reserve a 45-minute window** (not 30): 39 minutes of enforced worst case plus the observer's and the outside checks. The
@@ -197,7 +197,7 @@ Reviewed for every command the window, the pre-window steps and the checks run (
    if Docker will not start with either setting, the boot-volume backup is the owner's last resort.
 5. **A dropped SSH session** can end a chain half-way. Use `tmux` or `screen` if the host has one (not checked); the clocks and logs
    are files, so they survive, and the next command shows the time left.
-6. **A host reboot voids the clock** (uptime restarts): the forward clock then refuses everything (correct: roll back), the rollback is unaffected.
+6. **A host reboot voids the clock**, detected by the Linux boot ID saved with it (uptime going backwards is only the fallback where the boot ID cannot be read): the forward clock then refuses everything (correct: roll back); the rollback is unaffected and reports its elapsed time as unknown.
 7. **The rollback budget (1500 s) is a report, not a gate.** Past it every step still has its own limit, so the rollback cannot
    deadlock, and the total is bounded only by the sum of those limits (835 s, or 1455 s with the fallback, when none overruns).
 8. **Not run on production.** These tools were tested against stand-ins that hang, answer slowly and fail, on Linux; the host still has the
@@ -233,7 +233,7 @@ curl -i -u <your login> https://syncflow.duckdns.org/health/provider            
 | --- | --- |
 | Owner | Written approval of the plan and the window (plan section 11) |
 | Operator | Move the backup passphrase into the password manager; optionally re-encrypt. Check Cost Analysis the day after the backup |
-| Operator and observer | **Copy the three tools to the host** (the host still has the older `docker_store_check.sh`; this change added `docker_migration_clock.sh` and made the check script time-bounded) and check their hashes: `docker_store_check.sh` `c77d75b2e4fb1c64a77d8a9d0a621af899b73b7488e8ca1207827c920db2d6d4`, `docker_migration_clock.sh` `0e4bc955d022421f540e46b830604254a8cf4bfd9a1ba3204f94023b698f3056`, `docker_store_identity.py` `e257c57f50ddd91f414806e08666f423b7578cf6bc659f240fbeca058da86d3c` (unchanged). Run the window with this checklist |
+| Operator and observer | **Copy the three tools to the host** (the host still has the older `docker_store_check.sh`; this change added `docker_migration_clock.sh` and made the check script time-bounded) and check their hashes: `docker_store_check.sh` `c77d75b2e4fb1c64a77d8a9d0a621af899b73b7488e8ca1207827c920db2d6d4`, `docker_migration_clock.sh` `e582d357fa4e3f089a3f307aef467d0bc9efe601f2785d6cab97a709c22ce348`, `docker_store_identity.py` `e257c57f50ddd91f414806e08666f423b7578cf6bc659f240fbeca058da86d3c` (unchanged). Run the window with this checklist |
 | Team | Review of the pull request carrying these documents and tools (it changes no production setting) |
 
 ## 6. Are the technical pre-maintenance requirements satisfied?

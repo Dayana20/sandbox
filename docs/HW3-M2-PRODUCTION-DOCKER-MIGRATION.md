@@ -229,15 +229,16 @@ go to [section 8](#8-rollback) if the application is down.
 
 **Two clocks, both enforced by the tools** (`scripts/docker_migration_clock.sh`). The **forward clock is 900 s (15 minutes)
 and hard**: it starts at the stop, and once it is spent no further forward command is started, every one that is running is
-killed at the deadline, and everything exits nonzero. The **rollback clock is separate (1500 s, 25 minutes)** and never refuses:
-a spent forward clock cannot block, shorten or delay a rollback, and a rollback past its own budget keeps going, each step under
-its own limit, while the output says OVER BUDGET (the owner's decision; the boot-volume backup is the last resort). Time is the
-host's uptime in whole seconds, so a changed wall clock does not matter; a host reboot voids the forward clock (forward then
-refuses, which is the right answer) and leaves the rollback alone.
+killed at the deadline, and everything exits nonzero. The **rollback clock is separate (1500 s, 25 minutes) and informational**:
+it never refuses and never shortens a step. A spent forward clock cannot block, shorten or delay a rollback, every rollback step
+keeps its **full own limit** however little of the rollback budget is left, and past the budget the output says OVER BUDGET (the
+owner's decision; the boot-volume backup is the last resort). Time is the host's uptime in whole seconds, so a changed wall clock
+does not matter. A host reboot is detected by the Linux **boot ID** saved with the clock (uptime going backwards is only the
+fallback): it voids the forward clock (forward then refuses, which is the right answer) and leaves the rollback alone.
 
 **How the commands stop.** Every command line is a `&&` chain: it halts at its first failure. Every command that could block
-runs through `$CLK run <clock> <label> <max seconds> <command>` or one of the `$FW`/`$RB` checks, which hold it to the smaller of
-its own limit and the time left on its clock. A timeout, a spent deadline, a failed guard and a failed command are all
+runs through `$CLK run <clock> <label> <max seconds> <command>` or one of the `$FW`/`$RB` checks, which hold it to its own limit and, on the forward
+clock, to the smaller of that and the time left. A timeout, a spent deadline, a failed guard and a failed command are all
 **nonzero**, so the next command does not run and **you do not start the next step**. Nothing waits for ever, and the guards fail
 closed (if Docker does not answer within its limit, a guard fails; it does not pass). A command that overruns is sent TERM and,
 5 s later, KILL, so the most a step can run past the deadline is those 5 seconds. Every step's elapsed time is printed and kept
@@ -346,7 +347,7 @@ forward clock reaches **900 s** (15 minutes from the stop) before `STAGE verifie
 needs permission to roll back, and **a forward deadline never prevents it**: the rollback has its own clock and its own
 commands (`$RB`, `$CLK run rollback`), none of which reads the forward clock.
 
-**The rollback clock.** 1500 s (25 minutes) from `start rollback`. It is a budget and a report, not a gate: every step keeps its
+**The rollback clock.** 1500 s (25 minutes) from `start rollback`. It is a budget and a report, not a gate, and it never shortens a step: every step keeps its
 own limit whatever the clock says, so a host that is down is always worked on, and past the budget the output says OVER BUDGET
 (tell the owner; the boot-volume backup is the last resort). Elapsed time at every step is printed and kept in
 `~/docker-migration/clock/rollback.log`. If the helpers are not set in this shell, set them as in 7.2 (`CLK`, `RB`). If the

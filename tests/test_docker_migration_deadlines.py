@@ -56,7 +56,9 @@ def host(tmp_path: Path) -> dict[str, str]:
          '[ "$FAKE_HEALTH" = down ] && exit 7\nprintf \'{"status":"ok"}\'\n')
     calls = tmp_path / "docker-calls"
     calls.write_text("")
+    (tmp_path / "boot_id").write_text("boot-A\n")                       # the test's own boot ID, so a test can "reboot"
     return {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CLOCK_DIR": str(tmp_path / "clock"),
+            "BOOT_ID_FILE": str(tmp_path / "boot_id"),
             "FAKE_CALLS": str(calls), "FAKE_HANG": "", "FAKE_DOCKER": "up", "FAKE_RUNNING": "", "FAKE_ALL": "",
             "FAKE_LISTEN": "", "FAKE_HEALTH": "up", "FAKE_CURL_DELAY": ""}
 
@@ -403,3 +405,101 @@ def test_the_tools_work_from_copies_that_are_not_executable(host, tmp_path):
     assert spent.returncode == 1 and calls(env) == []
     ok, _ = run(copy / "docker_store_check.sh", env, "guard", "running", DEADLINE_CLOCK="rollback")
     assert ok.returncode == 0
+
+
+# --- the rollback budget is informational: it never shortens an operation ------------------------------------------
+
+
+def test_a_rollback_step_keeps_its_full_limit_when_less_of_the_budget_is_left_than_the_limit(host):
+    run(CLOCK, host, "start", "rollback", "2")
+    # Its own limit is 10 s; the budget has 2 s. The step needs 4 s. It must be allowed all of it.
+    done, took = run(CLOCK, host, "run", "rollback", "start-original", "10", "sleep", "4")
+
+    assert done.returncode == 0 and 4 <= took < 9
+    assert "TIMEOUT" not in clock_log(host, "rollback")
+    assert int(run(CLOCK, host, "left", "rollback")[0].stdout) >= 999999            # "no limit from the clock", never a countdown
+
+
+def test_a_rollback_step_still_times_out_at_its_own_limit_not_the_budgets(host):
+    run(CLOCK, host, "start", "rollback", "100")
+    done, took = run(CLOCK, host, "run", "rollback", "start-original", "2", "sleep", "60")
+
+    assert done.returncode == 1 and 2 <= took < 10 and "its 2s limit" in done.stderr
+
+
+def test_the_rollbacks_waits_keep_their_own_length_whatever_the_budget_while_the_forwards_are_cut(host):
+    run(CLOCK, host, "start", "rollback", "2")
+    rollback, rollback_took = run(CHECK, host, "wait-docker", "5", FAKE_DOCKER="down", DEADLINE_CLOCK="rollback")
+    run(CLOCK, host, "start", "forward", "2")                                  # started now, so it has its 2 s left
+    forward, forward_took = run(CHECK, host, "wait-docker", "5", FAKE_DOCKER="down", DEADLINE_CLOCK="forward")
+
+    assert rollback.returncode == 1 and 4 <= rollback_took < 11 and "within 5s" in rollback.stderr      # the whole 5 s (whole-second clock: 4.x)
+    assert forward.returncode == 1 and forward_took < 5 and "within 2s" in forward.stderr              # cut to the 2 s left
+
+
+def test_a_rollback_docker_query_is_not_cut_short_by_a_nearly_spent_budget(host):
+    run(CLOCK, host, "start", "rollback", "1")
+    time.sleep(1.2)
+    done, _ = run(CHECK, host, "guard", "running", DEADLINE_CLOCK="rollback", FAKE_HANG="3", DOCKER_TIMEOUT="10")
+
+    assert done.returncode == 0 and "PASS" in done.stdout                         # a 3 s answer inside its own 10 s limit
+
+
+# --- a reboot is detected by the boot ID -------------------------------------------------------------------------------
+
+
+def reboot(env: dict[str, str], new_id: str = "boot-B") -> None:
+    Path(env["BOOT_ID_FILE"]).write_text(new_id + "\n")
+
+
+def test_the_clock_records_the_boot_id_it_started_under(host):
+    run(CLOCK, host, "start", "forward")
+
+    assert (Path(host["CLOCK_DIR"]) / "forward.clock").read_text().split()[2] == "boot-A"
+
+
+def test_after_a_reboot_the_forward_clock_refuses_everything_even_though_the_uptime_looks_fine(host, tmp_path):
+    marker = tmp_path / "started"
+    run(CLOCK, host, "start", "forward")
+    assert run(CLOCK, host, "left", "forward")[0].returncode == 0
+    reboot(host)                                                           # same uptime arithmetic, a different boot
+
+    left = run(CLOCK, host, "left", "forward")[0]
+    ran, _ = run(CLOCK, host, "run", "forward", "step", "10", "touch", str(marker))
+    staged = run(CLOCK, host, "stage", "forward", "after-reboot")[0]
+    assert left.returncode == 1 and "rebooted" in left.stderr
+    assert ran.returncode == 1 and not marker.exists()
+    assert staged.returncode == 1 and "rebooted" in staged.stderr and "unknown(host rebooted)" in staged.stdout
+    assert run(CHECK, host, "guard", "running", DEADLINE_CLOCK="forward")[0].returncode == 1 and calls(host) == []
+
+
+def test_after_a_reboot_the_rollback_clock_does_not_refuse_or_shorten_and_reports_the_time_as_unknown(host):
+    run(CLOCK, host, "start", "rollback", "100")
+    reboot(host)
+
+    done, took = run(CLOCK, host, "run", "rollback", "step", "10", "sleep", "2")
+    shown = run(CLOCK, host, "show", "rollback")[0]
+    assert done.returncode == 0 and took >= 2 and "unknown(host rebooted)" in done.stdout
+    assert run(CLOCK, host, "stage", "rollback", "x")[0].returncode == 0
+    assert "unknown(host rebooted)" in shown.stdout
+    assert run(CHECK, host, "guard", "running", DEADLINE_CLOCK="rollback")[0].returncode == 0
+
+
+def test_a_clock_started_where_the_boot_id_cannot_be_read_falls_back_to_the_uptime_check(host):
+    env = {**host, "BOOT_ID_FILE": "/nonexistent/boot_id"}
+    run(CLOCK, env, "start", "forward")
+    clock_file = Path(env["CLOCK_DIR"]) / "forward.clock"
+    assert clock_file.read_text().split()[2] == "unknown"
+    assert run(CLOCK, env, "left", "forward")[0].returncode == 0
+    start, budget, boot = clock_file.read_text().split()
+    clock_file.write_text(f"{uptime() + 100000} {budget} {boot}\n")        # started "in the future": uptime went backwards
+
+    assert run(CLOCK, env, "left", "forward")[0].returncode == 1
+
+
+def test_a_clock_written_before_the_boot_id_existed_still_loads_by_uptime(host):
+    clock_dir = Path(host["CLOCK_DIR"])
+    clock_dir.mkdir()
+    (clock_dir / "forward.clock").write_text(f"{uptime()} 900\n")           # the earlier two-field format
+
+    assert 880 <= int(run(CLOCK, host, "left", "forward")[0].stdout) <= 900
