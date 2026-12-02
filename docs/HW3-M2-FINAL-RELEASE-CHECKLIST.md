@@ -51,7 +51,8 @@ The core release does not depend on any of these. If the Slack work is not ready
 
 - [ ] Independent recovery exercise accepted; evidence PR merged (runbook 5.4)
 - [ ] B-1, B-2, B-3 merged; the two agent `xfail` marks removed; CI green
-- [ ] #108 and the runbook PR merged; **freeze announced** with `RELEASE_SHA`
+- [x] #108 merged (2026-12-02, `37f493e`)
+- [ ] The runbook PR merged; **freeze announced** with `RELEASE_SHA`
 - [ ] Lab on the integrated release; matrix Lab rows passed or exceptions written (runbook 6, 7)
 - [ ] Publication run green; manifest checked; read access to the package confirmed (8.4, 8.5; B-13)
 - [ ] Published digest deployed on the lab; image ID equals the manifest (9)

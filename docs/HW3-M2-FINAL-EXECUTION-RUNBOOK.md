@@ -1,7 +1,7 @@
 # HW3 Milestone 2: final integration, validation and production release runbook
 
 Written 2026-12-02 from `origin/hw3-milestone2` at **`721326a`** (PRs #103, #104 and #106 merged; CI green on that
-commit). **This document executes nothing.** Neither VM was accessed while writing it, no credential was read, no
+commit). Rechecked after PR #108 (docs only, merged 16:55 UTC as `37f493e`): no code changed. **This document executes nothing.** Neither VM was accessed while writing it, no credential was read, no
 workflow was dispatched and no image was published. Every command below is **written, not run**, unless a result is
 quoted with its source.
 
@@ -106,7 +106,7 @@ export PUBLISH_RUN_ID=<publish-image.yml run id, from 8.2>
 
 | PR | Head → base | State | Relevance |
 | --- | --- | --- | --- |
-| #108 | `yashwanth-hw3-m2-migration-evidence` → `hw3-milestone2` | Open, docs only | Production image-store migration evidence. **Merge before the release freeze** (8.1) |
+| #108 | `yashwanth-hw3-m2-migration-evidence` → `hw3-milestone2` | **Merged** 2026-12-02 16:55 UTC (`37f493e`), docs only | Production image-store migration evidence ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)) |
 | #105 | `laya/slack-bot` → `hw3-milestone2` | Open, CI green, **changes requested**, GitHub says mergeable | Optional Slack bot. **Not part of the core release.** Its migration is a blocker for itself only (B-6) |
 | #107 | `hw3-milestone2` → `hw3-milestone1` | "DO NOT MERGE" | The milestone submission PR. Leave it |
 | #54, #19, #14, #13 | Earlier milestone submissions into `hw3-milestone1-base`, `yashwanth`, `milestone-2-base`, `milestone-1-base` | Open | Leave them ([AGENTS.md](../AGENTS.md): never merge into `main`, `yashwanth` or the `milestone-*-base` branches) |
@@ -161,7 +161,7 @@ The staged files were not read. This compares the **names** the code reads with 
 | **B-9** | Non-author database restore from an off-host copy, with RPO/RTO; no off-host destination chosen | Evidence and decision gap | Restoration evidence | **Shini**, a non-author; **Yashwanth** chooses the destination | **Yes** |
 | **B-10** | `OBSERVABILITY.md` section 9 step 4 says to put `RELEASE` in `.env`; the release tool refuses that | Documentation defect | An operator following it is refused | **Annie** | No (do not follow the line) |
 | **B-11** | `HW3-M2-DATABASE.md` section 8 step 7 cron line has no `COMPOSE_FILE=compose.data.yaml`, `DOCSTORE_IMAGE` or `sudo`; on a release host it would use the development `compose.yaml` | Documentation defect | A scheduled backup would fail or address the wrong project | **Shini** | Yes for backups; [10.9](#109-backup-schedule-and-off-host-copy) gives the corrected line |
-| **B-12** | PR #108 not merged | Review | Must merge before the freeze, or publication must be repeated | Reviewer | **Yes** (ordering) |
+| **B-12** | ~~PR #108 not merged~~ **Resolved**: merged 16:55 UTC as `37f493e`. The ordering rule still applies to this PR and any later documentation PR | Review | A merge after `RELEASE_SHA` is chosen makes the publication undeployable (8.6) | Reviewer | **Yes** (ordering) |
 | **B-13** | GHCR package does not exist; the read credential's access to it is unproven | Configuration | Deployment pull fails if the read identity cannot see the new package | **Dayana** | **Yes** |
 | **B-14** | No staff onboarding document exists | Documentation gap | Submission | Team (suggest Laya with Dayana) | **Yes** for the rubric item, if the sheet asks for it |
 | **B-15** | The deploy workflow's external checks use `https://$OCI_HOST`, the address, which depends on the short-lived address certificate renewing (last reported expiry 2026-12-08) | Operational dependency | A lapsed address certificate fails the external checks and triggers a rollback | **Yashwanth** | **Yes** (check on release day) |
@@ -178,7 +178,7 @@ off-host backup destination (Yashwanth); whether the alert checker runs on the l
       ├─ Dayana: B-4 confirmed, callbacks registered, B-13 package plan     │      │
       ├─ Yashwanth: read-only production checks (10.1-10.4), backup key,    │      │
       │             off-host destination, boot-volume backup                │      │
-      └─ Review and merge #108 and this PR ─────────────────────────────────┤      │
+      └─ Review and merge this PR (#108 already merged) ────────────────────┤      │
                                                                             ▼      ▼
                                           FINAL INTEGRATED COMMIT  ──►  Phase 5B lab deployment
                                                                             │
@@ -200,7 +200,7 @@ off-host backup destination (Yashwanth); whether the alert checker runs on the l
 
 **Can run now** (no dependency on Annie): Phase 4; read-only production checks 10.1 to 10.4; OCI boot-volume backup;
 backup key creation; provider callback registration for both domains; gateway render and review ([10.8](#108-gateway-configuration),
-installing it on production is safe with M1 but is a production change that needs approval); reviewing and merging #108.
+installing it on production is safe with M1 but is a production change that needs approval); reviewing and merging this PR.
 
 **Must wait for Annie:** the final integrated commit, therefore Phase 5B onwards.
 
@@ -594,7 +594,7 @@ matrix; no cross-user read or unapproved write; agent runs work signed in (B-1 t
 | | |
 | --- | --- |
 | **Owner** | Yashwanth dispatches; **another teammate approves** `ghcr-publishing`; Dayana owns package visibility |
-| **Dependencies** | 5C go; #108 and this PR merged; no PR waiting to merge |
+| **Dependencies** | 5C go; this PR merged; no PR waiting to merge |
 | **Evidence** | `RELEASE_SHA`, CI run id, `PUBLISH_RUN_ID` and attempt, approver, the manifest file, 8.4 check output, 8.5 platform and digest |
 | **Failure action** | A red `validate` or `build_and_test` job: nothing was pushed; fix through a PR (the freeze is lifted) and start again. A red `publish` after push: the image exists but no manifest; do not deploy it; dispatch again from the same tip |
 
@@ -725,7 +725,7 @@ the rows' results. Then the team signs the go/no-go line in [LAUNCH-READINESS.md
 ## 10. Phase 6C: production preparation
 
 Production runs M1 (`483e58c`), classic overlay2 since 2026-12-02, original containerd store and rollback image retained
-([PR #108](https://github.com/Dayana20/sandbox/pull/108)). **Order matters.** Steps 10.1 to 10.4 are read-only and can be
+([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md), PR #108). **Order matters.** Steps 10.1 to 10.4 are read-only and can be
 done now. 10.5 onwards change production and happen in the announced window, after 9.
 
 | | |
@@ -752,7 +752,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/health
 ```
 
 Expected: the container's image, the rollback tag and the compose image all equal
-`sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77` (PR #108); user `10001` or `appuser`;
+`sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77` ([results](HW3-M2-PRODUCTION-DOCKER-MIGRATION-RESULTS.md)); user `10001` or `appuser`;
 binding `127.0.0.1:8000` only; project `sandbox`; `200`. **No-go** if the compose image name does not resolve to that ID:
 10.6 recreates M1 with `--no-build` from that name.
 
