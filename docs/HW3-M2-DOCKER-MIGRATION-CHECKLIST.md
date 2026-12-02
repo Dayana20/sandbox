@@ -5,6 +5,14 @@ commands). This file records what the **pre-maintenance preparation** found on 2
 for the window. **The migration itself is not authorized and has not been run.** Nothing below changed Docker, its
 configuration or store, the container, Nginx, TLS, Terraform or the disposable VM.
 
+**Time limits (added after the production preflight, 2026-12-02).** The first version counted tries instead of seconds and let a
+hung Docker command wait for ever. Now: a **forward clock of 900 s (15 minutes), hard**, a **separate rollback clock of 1500 s (25
+minutes)** that never blocks the rollback, Docker commands that cannot hang, and the elapsed time of every step recorded. Worst
+cases, added up: forward **900 s**; rollback **835 s** on the main path and **1455 s** with the fallback; together **2355 s (39
+minutes)**, so **reserve a 45-minute window**. Details: [plan 7.2 and 8](HW3-M2-PRODUCTION-DOCKER-MIGRATION.md#72-during-the-window).
+The host's copy of `docker_store_check.sh` predates this and **must be replaced**, together with the new
+`docker_migration_clock.sh` (section 3, "T minus one day").
+
 ## 1. Preparation done on 2026-12-02 (02:20 to 02:50 UTC)
 
 Machine-readable: [preparation.json](evidence/docker-migration/preparation.json). Raw outputs stay outside the repository.
@@ -74,6 +82,10 @@ the stop: the rollback). Commands marked *host* run over SSH on production; *lap
 - [ ] Written approval from the owner for the plan and this window; operator and observer named; both have read plan sections 7 and 8.
 - [x] The boot-volume backup is `AVAILABLE` (reported: `document-storage-api-pre-docker-store-migration-20261202`, created 2026-12-02 02:53:43 UTC, 9 GB, Free-tier retained). Re-check it with the command in section 2 if you want it first-hand.
 - [ ] The backup passphrase is in the password manager.
+- [ ] **Copy the three tools** (the check script changed and the clock script is new) and verify them on the host:
+  `scp -i <key> -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 scripts/docker_store_check.sh scripts/docker_store_identity.py scripts/docker_migration_clock.sh ubuntu@<host>:docker-migration/`, then
+  `sha256sum ~/docker-migration/docker_store_check.sh ~/docker-migration/docker_migration_clock.sh ~/docker-migration/docker_store_identity.py` equals the three values in section 5, and
+  `chmod 700 ~/docker-migration/*.sh`. No VM was changed by the pull request; this copy is the operator's step.
 - [ ] The observer has re-run the laptop archive verification: `gpg -d m1-image-<stamp>.tar.gpg | sha256sum` prints `1a1b0c61…745d`.
 - [ ] A quiet window is chosen and **announced to the team at least one hour before** (the team's rule for planned maintenance).
 
@@ -85,10 +97,13 @@ the stop: the rollback). Commands marked *host* run over SSH on production; *lap
 - [ ] The same container as in the preparation: `sudo docker inspect document-storage-api --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}'` is `3d4a09a807ac… 2026-11-29T03:28:38… 0`. **If it restarted or was recreated, regenerate the record** (`docker_store_check.sh record …`) and re-run the archive step before going on.
 - [ ] The archive is intact: `sudo sha256sum -c "$(cat ~/docker-migration/backup-dir)/sandbox-api_latest.tar.sha256"` says OK.
 - [ ] The inputs are unchanged: `sudo sha256sum -c --quiet ~/docker-migration/inputs.sha256` prints nothing and exits 0.
+- [ ] The helpers are set and no old clock is left: `CLK="bash $HOME/docker-migration/docker_migration_clock.sh"; FW="env DEADLINE_CLOCK=forward bash $HOME/docker-migration/docker_store_check.sh"; RB="env DEADLINE_CLOCK=rollback bash $HOME/docker-migration/docker_store_check.sh"`, then `$CLK reset forward; $CLK reset rollback`. As a trial of the refusal (touches nothing): `$FW guard running` must **FAIL** (no forward clock) and exit nonzero.
+- [ ] A **45-minute window** is reserved and the owner and observer are reachable for all of it.
 - [ ] Capacity: `df -h /` shows at least 10 GB available; `free -m` shows at least 400 MiB available and swap used under 1 GiB; `sudo ss -tn state established '( sport = :8000 )' | tail -n +2 | wc -l` is 0.
-- [ ] Both configuration texts are on the host and valid: `sudo dockerd --validate --config-file ~/docker-migration/forward-daemon.json` and `…rollback-daemon.json` say `configuration OK`; `[ ! -e /etc/docker/daemon.json ]`.
+- [ ] Both configuration texts are on the host and valid: `sudo timeout 30 dockerd --validate --config-file ~/docker-migration/forward-daemon.json` and `…rollback-daemon.json` say `configuration OK`; `[ ! -e /etc/docker/daemon.json ]`.
 - [ ] *laptop:* `bash scripts/production_external_checks.sh` ends `ALL EXTERNAL CHECKS PASSED`, and `curl -i -u <your login> https://syncflow.duckdns.org/health/provider` answers `200` (`401` without `-u`).
 - [ ] *laptop:* the prober is running (below) and shows only `200`.
+- [ ] The time rules are understood by both people: the forward clock is 900 s from the stop and **hard**; `timed out`, `deadline is spent` or `was not started` means **stop and roll back**; the rollback has its own clock and is never blocked.
 - [ ] Certificates: the address certificate is valid for at least 24 more hours (it ends 2026-12-08 16:25 UTC; the job renews it) and the domain certificate to 2027-03-01.
 - [ ] Rollback text open in front of both people (plan section 8; the copy below).
 
@@ -105,46 +120,95 @@ Follow plan section 7.2 step by step and write the time against each step. The c
 
 | After | Must be true | If not |
 | --- | --- | --- |
-| Stop (7.2.2) | `docker ps -q` is empty and nothing listens on 8000 | Do not continue. Start the container again with `sudo docker start document-storage-api` (nothing was changed) |
+| Stop (7.2.2) | `docker ps -q` is empty and nothing listens on 8000 | Do not continue. Look at `sudo docker ps`: still running, leave it; exited, `sudo docker start document-storage-api` (nothing was changed) |
 | Restart (7.2.4) | `docker info` shows `overlay2`, no `io.containerd.snapshotter`; `docker ps -aq` and `docker image ls -q` are empty | Rollback |
 | Load (7.2.5) | `Id` is `sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77`, `linux/amd64`, `appuser` | Rollback |
 | Recreate (7.2.6) | the guard passed first; `/health` ok within 5 minutes | Rollback |
-| Verify (7.2.7) | `ALL CHECKS PASSED`; inputs unchanged | Rollback |
+| Verify (7.2.7) | `ALL CHECKS PASSED`; inputs unchanged; **`STAGE  verified` printed inside 900 s** | Rollback |
 | Outside checks (7.2.8) | `ALL EXTERNAL CHECKS PASSED`; `/health/provider` 200 with the login | Rollback |
 
 **Expected interruption.** From the stop to a healthy `/health`, with Nginx answering 502 throughout. Measured in the rehearsal:
 22 to 28 s (stop 1.4, switch 2.2, **load 15.7**, recreate 1.5, health 1.6). **Production is slower and was not measured:**
 inferred **1.5 to 4 minutes** (the export of the same image took 35 s at low priority on this throttled CPU, with steal up to 72%).
-Plan a 30-minute window with this clock: **T+0 stop; T+5 the store must have switched and the image loaded; T+10 healthy; T+15
-the hard limit: if the application is not healthy and verified, roll back.**
+That is the expectation; the limits below are the **worst cases the tools enforce**.
+
+| Clock | Budget | Enforced how | Worst case |
+| --- | --- | --- | --- |
+| **Forward** (stop to `STAGE verified`) | **900 s** (15 min), hard | `docker_migration_clock.sh`: no step starts after it, a running step is killed at it (TERM, KILL 5 s later), every exit nonzero | **900 s** (+ 5 s kill grace) |
+| **Rollback** (from its own start) | **1500 s** (25 min), a budget and a report | own clock, never refuses; each step keeps its own limit; past the budget the output says OVER BUDGET | main path **835 s**; with the fallback recreate **1455 s** |
+| Both, back to back | | | **2355 s (39 min)**, plus outside checks |
+
+**Reserve a 45-minute window** (not 30): 39 minutes of enforced worst case plus the observer's and the outside checks. The
+elapsed time of every step is printed as it happens and kept in `~/docker-migration/clock/forward.log` and `rollback.log`
+(`$CLK show forward`, `$CLK show rollback`); copy them into the evidence.
 
 **Rollback triggers** (the operator decides; nobody needs permission): Docker does not start; the classic store is not active;
 `docker load` fails or the archive's digest is not `sha256:40a35438…`; the loaded `Id` is anything else; the container cannot
 be recreated, `verify` fails or the runtime configuration differs; `/health` is not ok 5 minutes after the recreate; any gateway
-check fails on either name; the inputs' hashes changed; or T+15 passes.
+check fails on either name; the inputs' hashes changed; any forward command prints `timed out`, `deadline is spent` or `was not started`; or **900 s pass
+from the stop before `STAGE  verified` prints**.
 
-**Rollback** (same as plan section 8). Every line is a `&&` chain: it stops at its first failure, **and a FAIL or a timeout means
-you do not run the next line.** Nothing waits for ever, and the guards fail closed. Stop the new container by hand first; never
+**Rollback** (same as plan section 8, with its own clock). Every line is a `&&` chain: it stops at its first failure, **and a
+FAIL or a timeout means you do not run the next line.** Every command that could block is bounded (`$CLK run rollback <label>
+<seconds> ...`, or `$RB`), and a spent forward clock does not matter to any of them. Stop the new container by hand first; never
 just delete the file:
 ```sh
-CK="bash $HOME/docker-migration/docker_store_check.sh"
-sudo docker stop -t 30 document-storage-api; $CK guard running                       # PASS: nothing running, nothing on 8000 (skip if Docker does not answer)
-$CK same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json && sudo cp ~/docker-migration/rollback-daemon.json /etc/docker/daemon.json \
-  && sudo dockerd --validate --config-file /etc/docker/daemon.json && sudo timeout 180 systemctl restart docker && $CK wait-docker 120 \
-  && sudo docker info -f '{{.Driver}} {{.DriverStatus}}'                             # containerd again: overlayfs [[driver-type io.containerd.snapshotter.v1]]
-sudo docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'                      # the ORIGINAL, image sha256:8a6aa002949eb2f5...
-$CK guard running && sudo docker start document-storage-api && $CK wait-health 300
+$CLK reset rollback; $CLK start rollback
+$CLK run rollback stop 45 sudo docker stop -t 30 document-storage-api; $RB guard running        # PASS: nothing running, nothing on 8000 (a timeout here: go on, the restart fixes Docker)
+$RB same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json \
+  && $CLK run rollback write-setting 20 sudo cp ~/docker-migration/rollback-daemon.json /etc/docker/daemon.json \
+  && $CLK run rollback validate-setting 30 sudo dockerd --validate --config-file /etc/docker/daemon.json \
+  && $CLK run rollback restart-docker 180 sudo systemctl restart docker && $RB wait-docker 120 \
+  && $CLK run rollback store-check 20 sudo docker info -f '{{.Driver}} {{.DriverStatus}}'      # containerd again: overlayfs [[driver-type io.containerd.snapshotter.v1]]
+$CLK run rollback list 20 sudo docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'       # the ORIGINAL, image sha256:8a6aa002949eb2f5...
+$RB guard running && $CLK run rollback start-original 60 sudo docker start document-storage-api && $RB wait-health 300 && $CLK stage rollback healthy
 ```
 If `same` fails because `daemon.json` does not exist, the store was never switched: skip the second line. If it exists but differs,
 stop and review it by hand (do not overwrite it). Then the same outside checks. If the original container will not start:
-`$CK guard running && cd ~/sandbox && sudo timeout 300 docker compose up -d --no-build --pull never && $CK wait-health 300`.
-Last resort, the owner's decision: restore the boot-volume backup (now available, section 2).
+`$RB guard running && cd ~/sandbox && $CLK run rollback recreate-original 300 sudo docker compose up -d --no-build --pull never && $RB wait-health 300`.
+If the output says `OVER BUDGET` (1500 s), keep going and tell the owner. Last resort, the owner's decision: restore the
+boot-volume backup (now available, section 2).
+
+### What is bounded, and what still is not
+
+Reviewed for every command the window, the pre-window steps and the checks run (2026-12-02).
+
+| Command | Bound |
+| --- | --- |
+| Every forward and rollback step that touches Docker, systemd or `daemon.json` | `$CLK run`: its own limit and the time left on its clock; killed at the limit |
+| `docker_store_check.sh` guards, `inventory`, `record`, `verify`; each Docker query in them | 20 s each (`DOCKER_TIMEOUT`), and the time left on the clock |
+| `wait-docker`, `wait-health` | wall-clock seconds, never a count of tries; each try bounded (20 s / 3 s) |
+| `docker save` (pre-window, `save` mode) | `SAVE_TIMEOUT`, 900 s |
+| Health probes (`curl`) | `-m` on every one; the laptop checks `-m 12`/`-m 8` and `--connect-timeout 6`; both names at most about 5 minutes |
+| `host-check.sh` (adoption check, step 8) | `timeout 120` around its one `ssh`, with `ConnectTimeout` and keep-alives (added) |
+| `ssh`/`scp` of the pre-window steps | `ConnectTimeout=15`, keep-alives (added to the commands) |
+| `sha256sum`, `ss`, `python3 docker_store_identity.py`, `cmp`, `df` | local, no network or daemon; run time is the size of the file (the 165 MB archive hashes in seconds) |
+
+**Limitations that remain** (none of them lets a step wait for ever; each is a thing the operator should know):
+
+1. **Whole seconds.** The clock is the host's uptime in whole seconds, so each elapsed time is accurate to about a second, and a
+   command that overruns runs up to 5 s past its limit (TERM, then KILL) before the chain stops.
+2. **Only commands run through the helpers are bounded.** A command typed by hand outside `$CLK run`, `$FW` and `$RB` has no limit.
+   The procedure types none; a test checks that every Docker, systemd and `sudo` call in the window's commands is bounded.
+3. **A timeout stops the client, not always the work.** Killing `docker load` or `docker compose up` leaves whatever the daemon had
+   done; `systemctl restart` continues as a systemd job. That is why a timeout means roll back, and the rollback starts by stopping
+   the container and checking the guard.
+4. **A hung Docker daemon is not repaired by any of this.** Its queries fail on time, and the rollback's restart of Docker is the remedy;
+   if Docker will not start with either setting, the boot-volume backup is the owner's last resort.
+5. **A dropped SSH session** can end a chain half-way. Use `tmux` or `screen` if the host has one (not checked); the clocks and logs
+   are files, so they survive, and the next command shows the time left.
+6. **A host reboot voids the clock** (uptime restarts): the forward clock then refuses everything (correct: roll back), the rollback is unaffected.
+7. **The rollback budget (1500 s) is a report, not a gate.** Past it every step still has its own limit, so the rollback cannot
+   deadlock, and the total is bounded only by the sum of those limits (835 s, or 1455 s with the fallback, when none overruns).
+8. **Not run on production.** These tools were tested against stand-ins that hang, answer slowly and fail, on Linux; the host still has the
+   earlier tools until the operator copies the new ones. The rehearsal script (`rehearse_docker_store_migration.sh`, isolated engine, not
+   part of the window) keeps its counted loops and unbounded `docker info`; it is not used in the window and was not changed.
 
 ### After the window
 
 - [ ] Outside checks pass on both names; the prober's failed probes are recorded as the interruption; `/health/provider` 200 with the login.
 - [ ] `docker_store_check.sh verify` was `ALL CHECKS PASSED` (or the rollback verified the original).
-- [ ] Evidence recorded (sanitized): image ID and configuration digest, the archive checksum, the interruption in seconds, the times of each step, the boot-volume backup name, any step that differed. No address, key, passphrase or raw log.
+- [ ] Evidence recorded (sanitized): image ID and configuration digest, the archive checksum, the interruption in seconds, the times of each step (the output of `$CLK show forward` and, if used, `$CLK show rollback`), the boot-volume backup name, any step that differed. No address, key, passphrase or raw log.
 - [ ] `sudo docker tag sandbox-api:latest document-storage-rollback:m1-483e58c` done (plan 7.2.9). The old containerd store is **left alone** (no prune, no deletion).
 - [ ] Teammates told; the M2 deployment stays a separate, later step.
 
@@ -169,19 +233,19 @@ curl -i -u <your login> https://syncflow.duckdns.org/health/provider            
 | --- | --- |
 | Owner | Written approval of the plan and the window (plan section 11) |
 | Operator | Move the backup passphrase into the password manager; optionally re-encrypt. Check Cost Analysis the day after the backup |
-| Operator and observer | Copy the **updated** `docker_store_check.sh` to the host if it is older than this PR's (the window uses its `guard`, `wait-docker`, `wait-health` and `same` modes); run the window with this checklist |
+| Operator and observer | **Copy the three tools to the host** (the host still has the older `docker_store_check.sh`; this change added `docker_migration_clock.sh` and made the check script time-bounded) and check their hashes: `docker_store_check.sh` `c77d75b2e4fb1c64a77d8a9d0a621af899b73b7488e8ca1207827c920db2d6d4`, `docker_migration_clock.sh` `fcd0d3c6d0f49fc5600fc683e6e4bdc8e0cdfeaebfe059c479d1a141dff2812e`, `docker_store_identity.py` `e257c57f50ddd91f414806e08666f423b7578cf6bc659f240fbeca058da86d3c` (unchanged). Run the window with this checklist |
 | Team | Review of the pull request carrying these documents and tools (it changes no production setting) |
 
 ## 6. Are the technical pre-maintenance requirements satisfied?
 
-**Yes. Nothing technical stands between this and the window; what remains is authorization.** Checked against the plan and the
+**Yes, once the updated tools are copied to the host; nothing else technical stands between this and the window. What remains is authorization.** Checked against the plan and the
 checklist on 2026-12-02:
 
 | Requirement | Status | Evidence |
 | --- | --- | --- |
 | Host identity, M1 release, store, configuration, capacity, external health | **Satisfied** (re-confirmed after the OCI backup) | section 1; same container, same image, 0 restarts, 20 of 20 external checks |
 | No drift from the plan | **Satisfied** | 34 facts identical |
-| Reviewed tools on the host, in a dedicated directory | **Satisfied** (updated tool copied; see below) | hashes equal the commit |
+| Reviewed tools on the host, in a dedicated directory | **Needs the updated copy** (operator step, section 5): the time-bounded `docker_store_check.sh` and the new `docker_migration_clock.sh` | the host has the earlier versions; their hashes equalled the earlier commit |
 | Exact image archive, configuration digest equal to the required value | **Satisfied** | 17 of 17 blobs; `sha256:40a35438…` |
 | Encrypted laptop copy independently verified | **Satisfied** | decrypts to the expected checksum; wrong passphrase fails |
 | Fresh encrypted host configuration backup | **Satisfied** | 128 members, decrypts to its checksum |
@@ -189,9 +253,10 @@ checklist on 2026-12-02:
 | Original containerd store untouched | **Satisfied** | 2,483,288 KiB before and after |
 | Certificates recorded, TLS unchanged | **Satisfied** | address to 2026-12-08 16:25 UTC, domain to 2027-03-01 |
 | Commands reviewed against the host | **Satisfied** | `dockerd --validate`, compose dry run, the verify tool in its expected state |
-| Rollback safety: halting chains, fail-closed guards, daemon.json never overwritten, bounded waits and timeouts | **Satisfied** (corrected in this change) | the plan, section 8, and the checklist's rollback block; the new check modes ran on the host |
+| Rollback safety: halting chains, fail-closed guards, daemon.json never overwritten, bounded waits and timeouts | **Satisfied in the repository; the host needs the new tools.** Waits are on the wall clock, Docker commands cannot hang, forward is 900 s hard, rollback has its own 1500 s clock | the plan, sections 7.2 and 8; `tests/test_docker_migration_deadlines.py`. Not yet run on the host |
 | Two containers never at once | **Satisfied** | five guards, each a command in the procedure |
 | Merge conflicts | **None** | PR #99 reports mergeable and clean; it adds files only |
 
-**Not technical, still open:** the owner's written approval, the named operator and observer, the announced window, and the
+**Time limits (2026-12-02, after the preflight):** the forward procedure is bounded to **900 s** and the rollback to **835 s / 1455 s** by
+tools, not by a person's clock; the host's copy of the tools must be replaced first (section 5). **Not technical, still open:** the owner's written approval, the named operator and observer, the announced window, and the
 password-manager step. **Not measured:** the interruption on production (inferred 1.5 to 4 minutes) and a reboot.

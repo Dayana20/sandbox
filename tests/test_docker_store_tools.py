@@ -155,18 +155,21 @@ def test_the_procedure_never_waits_for_ever_or_prints_a_stop_that_does_not_stop(
 
 @pytest.mark.parametrize("name", sorted(PROCEDURE_DOCS))
 def test_the_slow_commands_run_under_a_timeout_and_the_rollback_never_overwrites_an_unknown_daemon_json(name: str):
+    # The limits themselves, and that they are enforced and kept apart, are tested in test_docker_migration_deadlines.py.
     text = PROCEDURE_DOCS[name]
-    assert "sudo timeout 180 systemctl restart docker" in text and "systemctl restart docker && until" not in text
-    assert "sudo timeout 300 docker compose up -d --no-build --pull never" in text
-    assert "$CK wait-docker 120" in text and "$CK wait-health 300" in text
-    assert "$CK same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json && sudo cp ~/docker-migration/rollback-daemon.json" in text
+    assert "$CLK run rollback restart-docker 180 sudo systemctl restart docker" in text and "systemctl restart docker && until" not in text
+    assert "$CLK run rollback recreate-original 300 sudo docker compose up -d --no-build --pull never" in text
+    assert "$RB wait-docker 120" in text and "$RB wait-health 300" in text
+    # the rollback checks that daemon.json is still exactly what the procedure wrote BEFORE it overwrites anything
+    assert re.search(r"\$RB same ~/docker-migration/forward-daemon\.json /etc/docker/daemon\.json \\?\n?\s*&& \$CLK run rollback write-setting 20 sudo cp ~/docker-migration/rollback-daemon\.json", text)
     assert "--build " not in text.replace("Never `--build`", "").replace("never `--build`", "")
 
 
 def test_the_plan_bounds_the_image_load_and_checks_both_guards_before_every_start():
     plan = PROCEDURE_DOCS["HW3-M2-PRODUCTION-DOCKER-MIGRATION.md"]
-    assert "sudo timeout 600 docker load -i" in plan
-    assert plan.count("$CK guard none") >= 2 and plan.count("$CK guard running") >= 3
+    assert "$CLK run forward load 600 sudo docker load -i" in plan
+    assert plan.count("$FW guard none") >= 2 and plan.count("$FW guard running") + plan.count("$RB guard running") >= 3
+    assert "$CLK run forward recreate 300 sudo docker compose up -d --no-build --pull never" in plan
 
 
 def shim(directory: Path, name: str, body: str) -> None:

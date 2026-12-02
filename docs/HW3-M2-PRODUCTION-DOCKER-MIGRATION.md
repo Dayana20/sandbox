@@ -179,11 +179,13 @@ go to [section 8](#8-rollback) if the application is down.
 ### 7.1 Before the window (the day before, or earlier)
 
 1. **Authorization.** Written approval; the window announced in the team channel at least an hour ahead (the team's rule for
-   planned maintenance); operator and observer named; low-usage time chosen; the owner reachable.
+   planned maintenance); operator and observer named; low-usage time chosen; the owner reachable; **a 45-minute window reserved**
+   (the forward procedure has a hard 900 s limit and the rollback up to 1455 s, sections 7.2 and 8).
 2. **Copy the check tools** to the host, **outside** the Git checkout (do not `git pull` or dirty `~/sandbox`):
    ```sh
-   ssh -i <key> ubuntu@<host> 'mkdir -p ~/docker-migration && chmod 700 ~/docker-migration'
-   scp -i <key> scripts/docker_store_check.sh scripts/docker_store_identity.py ubuntu@<host>:docker-migration/
+   ssh -i <key> -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 ubuntu@<host> 'mkdir -p ~/docker-migration && chmod 700 ~/docker-migration'
+   scp -i <key> -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+     scripts/docker_store_check.sh scripts/docker_store_identity.py scripts/docker_migration_clock.sh ubuntu@<host>:docker-migration/
    ```
 3. **Confirm identity and state** on the host:
    ```sh
@@ -210,7 +212,7 @@ go to [section 8](#8-rollback) if the application is down.
    Expected: `archive verified: every blob hashes to its own name`, `bad_blobs: []`, the configuration digest above. Copy it off
    the host, check the checksum on both sides and encrypt the laptop copy:
    ```sh
-   ssh -i <key> ubuntu@<host> "sudo cat $BK/sandbox-api_latest.tar" > sandbox-api_latest.tar
+   ssh -i <key> -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 ubuntu@<host> "sudo cat $BK/sandbox-api_latest.tar" > sandbox-api_latest.tar
    sha256sum sandbox-api_latest.tar          # equals the line in $BK/sandbox-api_latest.tar.sha256
    gpg --symmetric --cipher-algo AES256 sandbox-api_latest.tar     # then remove the plain copy; keep it out of Git and synced folders
    ```
@@ -225,64 +227,99 @@ go to [section 8](#8-rollback) if the application is down.
 
 ### 7.2 During the window
 
-**How the commands below stop.** Every command line is a `&&` chain: it halts at its first failure, so a failed guard or a
-timeout means **the next command does not run and you do not start the next step**. Nothing waits for ever (every wait has a
-limit, and `docker save`, `docker load`, `compose up` and `systemctl restart` run under `timeout`), and the guards fail
-closed (if Docker does not answer, a guard fails; it does not pass). Set the helper once in the shell you use for the window:
+**Two clocks, both enforced by the tools** (`scripts/docker_migration_clock.sh`). The **forward clock is 900 s (15 minutes)
+and hard**: it starts at the stop, and once it is spent no further forward command is started, every one that is running is
+killed at the deadline, and everything exits nonzero. The **rollback clock is separate (1500 s, 25 minutes)** and never refuses:
+a spent forward clock cannot block, shorten or delay a rollback, and a rollback past its own budget keeps going, each step under
+its own limit, while the output says OVER BUDGET (the owner's decision; the boot-volume backup is the last resort). Time is the
+host's uptime in whole seconds, so a changed wall clock does not matter; a host reboot voids the forward clock (forward then
+refuses, which is the right answer) and leaves the rollback alone.
+
+**How the commands stop.** Every command line is a `&&` chain: it halts at its first failure. Every command that could block
+runs through `$CLK run <clock> <label> <max seconds> <command>` or one of the `$FW`/`$RB` checks, which hold it to the smaller of
+its own limit and the time left on its clock. A timeout, a spent deadline, a failed guard and a failed command are all
+**nonzero**, so the next command does not run and **you do not start the next step**. Nothing waits for ever, and the guards fail
+closed (if Docker does not answer within its limit, a guard fails; it does not pass). A command that overruns is sent TERM and,
+5 s later, KILL, so the most a step can run past the deadline is those 5 seconds. Every step's elapsed time is printed and kept
+in `~/docker-migration/clock/forward.log`. Set the helpers once in the shell you use for the window (run it inside `tmux` or
+`screen` if the host has one, so a dropped SSH connection does not end a chain half-way):
 ```sh
-CK="bash $HOME/docker-migration/docker_store_check.sh"
+CLK="bash $HOME/docker-migration/docker_migration_clock.sh"
+FW="env DEADLINE_CLOCK=forward bash $HOME/docker-migration/docker_store_check.sh"
+RB="env DEADLINE_CLOCK=rollback bash $HOME/docker-migration/docker_store_check.sh"
+$CLK reset forward; $CLK reset rollback          # move any earlier clock aside: a clock is never restarted by accident
 ```
+
+| Forward step (runs on the forward clock) | Own limit | Notes |
+| --- | --- | --- |
+| stop | 45 s | `docker stop -t 30` plus 15 s |
+| write / validate the setting | 20 s / 30 s | |
+| restart Docker, then wait for it | 180 s, 120 s | `systemctl restart`, then `wait-docker` |
+| load the archive | 600 s | |
+| recreate, then wait for health | 300 s, 300 s | |
+| each Docker query inside a check | 20 s | `docker info`, `ps`, `inspect`, `image inspect` |
+
+The limits add up to more than 900 s on purpose: **the clock, not the sum, is the deadline**. Worst case for the whole forward
+procedure: **900 s (+ the 5 s kill grace)**, whatever the individual steps do.
 
 1. **Go/no-go checkpoint.** Both endpoints answer `/health` 200 from outside; `sudo docker ps` shows one container; the archive
    checksum still verifies: `(cd "$(cat ~/docker-migration/backup-dir)" && sudo sha256sum -c sandbox-api_latest.tar.sha256)`;
    no upload in flight: `sudo ss -tn state established '( sport = :8000 )' | tail -n +2 | wc -l` is 0 (an interrupted upload
-   is retried by its client; a retry of one that did complete returns 409, as the service never overwrites).
-2. **Stop the application by hand** (this is also what stops it restarting):
+   is retried by its client; a retry of one that did complete returns 409, as the service never overwrites). The clock has not started.
+2. **Start the forward clock and stop the application by hand** (this is also what stops it restarting):
    ```sh
-   sudo docker stop -t 30 document-storage-api && sudo docker inspect document-storage-api --format '{{.State.Status}} {{.State.ExitCode}}' && $CK guard running
-   # exited 0, then: PASS  guard running: no container (running) and nothing listening on 8000
+   $CLK start forward && $CLK run forward stop 45 sudo docker stop -t 30 document-storage-api \
+     && $CLK run forward stopped 20 sudo docker inspect document-storage-api --format '{{.State.Status}} {{.State.ExitCode}}' && $FW guard running
+   # CLOCK forward started: 900s, then: exited 0, then: PASS  guard running: no container (running) and nothing listening on 8000
    ```
-   The service is now down; Nginx answers 502. Note the time. **Do not continue unless the guard prints PASS.** (If the
-   stop itself fails, do not go on: see the rollback triggers.)
+   The service is now down; Nginx answers 502. **Do not continue unless the guard prints PASS.** If the stop times out or fails,
+   the clock is running: look at `sudo docker ps` first. A container that is still running means nothing was changed: leave it
+   (or `sudo docker start document-storage-api` if it exited) and stop here.
 3. **Write the one setting, validate it, never overwrite an existing file.** The text is the prepared, already validated file
    `~/docker-migration/forward-daemon.json`:
    ```sh
-   sudo test ! -e /etc/docker/daemon.json && sudo cp ~/docker-migration/forward-daemon.json /etc/docker/daemon.json \
-     && sudo dockerd --validate --config-file /etc/docker/daemon.json && $CK same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json
+   $CLK run forward write-setting 20 sudo sh -c "test ! -e /etc/docker/daemon.json && cp $HOME/docker-migration/forward-daemon.json /etc/docker/daemon.json" \
+     && $CLK run forward validate-setting 30 sudo dockerd --validate --config-file /etc/docker/daemon.json \
+     && $FW same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json
    # configuration OK, then: PASS  ... are identical.   If daemon.json already exists the chain stops: review it by hand and merge, never overwrite.
    ```
 4. **Restart Docker and confirm the classic store:**
    ```sh
-   sudo timeout 180 systemctl restart docker && $CK wait-docker 120 && sudo docker info -f '{{.Driver}} {{.DriverStatus}}' && $CK guard none
+   $CLK run forward restart-docker 180 sudo systemctl restart docker && $FW wait-docker 120 \
+     && $CLK run forward store-check 20 sudo docker info -f '{{.Driver}} {{.DriverStatus}}' && $FW guard none
    # PASS Docker answers; overlay2 [[Backing Filesystem extfs] ...] (no io.containerd.snapshotter); PASS guard none
-   sudo docker image ls -q | wc -l                                     # 0: the old store is invisible, not deleted
+   $CLK run forward images-visible 20 sudo docker image ls -q          # no output: the old store is invisible, not deleted
    ```
 5. **Load the verified archive and check its identity:**
    ```sh
-   sudo timeout 600 docker load -i "$(cat ~/docker-migration/backup-dir)/sandbox-api_latest.tar" \
-     && sudo docker image inspect sandbox-api:latest --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}}'
+   $CLK run forward load 600 sudo docker load -i "$(cat ~/docker-migration/backup-dir)/sandbox-api_latest.tar" \
+     && $CLK run forward image-id 20 sudo docker image inspect sandbox-api:latest --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}}'
    # sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77 linux/amd64 appuser
    ```
 6. **Recreate without building or pulling** (from the existing Compose project; the network `sandbox_default` is kept). The
    guard comes first: it refuses to start anything while any container exists or anything listens on 8000, and the wait for
-   health gives up after 5 minutes (the rollback trigger):
+   health gives up after 5 minutes of the clock (the rollback trigger):
    ```sh
-   $CK guard none && cd ~/sandbox && sudo timeout 300 docker compose up -d --no-build --pull never && $CK wait-health 300
+   $FW guard none && cd ~/sandbox && $CLK run forward recreate 300 sudo docker compose up -d --no-build --pull never \
+     && $FW wait-health 300 && $CLK stage forward healthy
    ```
-   **Never `--build`, never a bare `docker compose up` that could build.** Note the time: that is the interruption.
-7. **Verify** with the check script, which fails closed:
+   **Never `--build`, never a bare `docker compose up` that could build.** The `healthy` stage prints the interruption so far.
+7. **Verify** with the check script, which fails closed, and then close the forward clock. This is where the 900 s ends: the
+   application must be **healthy and verified inside it**, and `stage forward verified` exits nonzero if it is not:
    ```sh
-   bash ~/docker-migration/docker_store_check.sh verify ~/docker-migration/runtime-record.json \
-     sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77
-   sudo sha256sum -c --quiet /home/ubuntu/docker-migration/inputs.sha256 && echo "inputs unchanged"
+   $FW verify ~/docker-migration/runtime-record.json sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77 \
+     && $CLK run forward inputs 30 sudo sha256sum -c --quiet /home/ubuntu/docker-migration/inputs.sha256 && $CLK stage forward verified
    ```
-   It must end `ALL CHECKS PASSED`.
+   It must end `ALL CHECKS PASSED` and `STAGE  verified`.
 8. **Outside checks**, from the laptop, with certificate verification on (never `-k`): both names `GET /health` 200 and
    `GET /` 200; `http://` redirects (301); a protected route (`/health/provider`, `/files/download`) is 401 without the login
    and `/health/provider` is 200 with it; an announced 151 MiB + 1 body gets 413; port 8000 closed on both names; a TLS check
    of both certificates; the adoption checks `infra/terraform/scripts/adoption/health-check.ps1` and `host-check.sh post`.
-9. **Protect the rollback image** with a second reference (no effect on anything else):
-   `sudo docker tag sandbox-api:latest document-storage-rollback:m1-483e58c`. Stop the prober; record the interruption.
+   Every request in them has its own timeout (`scripts/production_external_checks.sh` at most about 5 minutes for both names). They
+   are outside the forward clock; if any fails, roll back (section 8, on its own clock).
+9. **Protect the rollback image** with a second reference (no effect on anything else), then print the record of the window
+   and stop the prober; record the interruption:
+   `sudo timeout 20 docker tag sandbox-api:latest document-storage-rollback:m1-483e58c; $CLK show forward`.
 
 ### 7.3 After the migration
 
@@ -304,38 +341,64 @@ CK="bash $HOME/docker-migration/docker_store_check.sh"
 active (`io.containerd.snapshotter` still reported); `docker load` fails or the archive's configuration digest is not
 `sha256:40a35438…`; the loaded `Id` is anything else; the container cannot be recreated or its runtime configuration differs
 from the record (`verify` fails); `/health` is not ok within 5 minutes of the recreate; a gateway check on either name fails;
-the input files' hashes changed; or the window's agreed limit (propose **15 minutes from the stop**) passes. Whoever is
-operating decides; nobody needs permission to roll back.
+the input files' hashes changed; **any forward command prints `timed out`, `deadline is spent` or `was not started`**, or the
+forward clock reaches **900 s** (15 minutes from the stop) before `STAGE verified` prints. Whoever is operating decides; nobody
+needs permission to roll back, and **a forward deadline never prevents it**: the rollback has its own clock and its own
+commands (`$RB`, `$CLK run rollback`), none of which reads the forward clock.
 
-1. **Stop the new container by hand**, if it exists, so it cannot restart on its own and no two instances can ever run
-   (`CK` is the helper set at the start of 7.2). If Docker is not answering, skip to step 2:
+**The rollback clock.** 1500 s (25 minutes) from `start rollback`. It is a budget and a report, not a gate: every step keeps its
+own limit whatever the clock says, so a host that is down is always worked on, and past the budget the output says OVER BUDGET
+(tell the owner; the boot-volume backup is the last resort). Elapsed time at every step is printed and kept in
+`~/docker-migration/clock/rollback.log`. If the helpers are not set in this shell, set them as in 7.2 (`CLK`, `RB`). If the
+rollback clock was forgotten, the first `run` starts it.
+
+| Rollback step | Own limit |
+| --- | --- |
+| stop the new container | 45 s |
+| write and validate the setting | 20 s, 30 s |
+| restart Docker, wait for it, check the store | 180 s, 120 s, 20 s |
+| list containers | 20 s |
+| each guard (one Docker query) | 20 s |
+| start the original, wait for health | 60 s, 300 s |
+| **fallback:** recreate, wait for health | 300 s, 300 s |
+
+**Worst case, added up:** the main path (steps 1 to 3) is at most **835 s** (about 14 minutes); with the fallback of step 5 it is at most
+**1455 s** (24 minutes), which fits the 1500 s budget. (Each limit is enforced to the second; a command that overruns can add
+its 5 s KILL grace.) Together with a forward procedure that ran to its 900 s deadline, the longest planned stretch is
+900 + 1455 = **2355 s (39 minutes)**, plus outside checks and the observer's checks: reserve a **45-minute window** (checklist).
+
+1. **Stop the new container by hand**, if it exists, so it cannot restart on its own and no two instances can ever run. If Docker
+   is not answering the stop times out after 45 s and the guard fails; go on to step 2 (the restart fixes the daemon):
    ```sh
-   sudo docker stop -t 30 document-storage-api; $CK guard running        # PASS: nothing running, nothing on 8000
+   $CLK reset rollback; $CLK start rollback
+   $CLK run rollback stop 45 sudo docker stop -t 30 document-storage-api; $RB guard running        # PASS: nothing running, nothing on 8000
    ```
 2. **Write the rollback setting. Do not just delete the file** (the engine would stay on overlay2). The chain first checks that
    `daemon.json` is still exactly the file this procedure wrote, so an unrelated setting is never overwritten:
    ```sh
-   $CK same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json && sudo cp ~/docker-migration/rollback-daemon.json /etc/docker/daemon.json \
-     && sudo dockerd --validate --config-file /etc/docker/daemon.json && sudo timeout 180 systemctl restart docker && $CK wait-docker 120 \
-     && sudo docker info -f '{{.Driver}} {{.DriverStatus}}'      # overlayfs [[driver-type io.containerd.snapshotter.v1]]
+   $RB same ~/docker-migration/forward-daemon.json /etc/docker/daemon.json \
+     && $CLK run rollback write-setting 20 sudo cp ~/docker-migration/rollback-daemon.json /etc/docker/daemon.json \
+     && $CLK run rollback validate-setting 30 sudo dockerd --validate --config-file /etc/docker/daemon.json \
+     && $CLK run rollback restart-docker 180 sudo systemctl restart docker && $RB wait-docker 120 \
+     && $CLK run rollback store-check 20 sudo docker info -f '{{.Driver}} {{.DriverStatus}}'      # overlayfs [[driver-type io.containerd.snapshotter.v1]]
    ```
    If `same` fails because `daemon.json` **does not exist**, the store was never switched: go to step 3. If it exists but
    **differs**, stop and review it by hand; do not overwrite it.
 3. **Check the original is back**, then start **the original container** (not a rebuild, not a pull), only if nothing is
    running and nothing listens on 8000:
    ```sh
-   sudo docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'   # document-storage-api Exited (0) ... sha256:8a6aa002949eb2f5...
-   $CK guard running && sudo docker start document-storage-api && $CK wait-health 300
+   $CLK run rollback list 20 sudo docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'   # document-storage-api Exited (0) ... sha256:8a6aa002949eb2f5...
+   $RB guard running && $CLK run rollback start-original 60 sudo docker start document-storage-api && $RB wait-health 300 && $CLK stage rollback healthy
    ```
 4. **Verify**: the container's image is `sha256:8a6aa002949eb2f51166af1089f092399469461a54e0357e7835093d8e9c2972` (the original
-   index digest), `docker_store_check.sh inventory` reports the containerd store and the same image, the outside checks of
-   step 7.2.8 pass, and `sudo docker ps -q | wc -l` is 1.
+   index digest), `$RB inventory` reports the containerd store and the same image, the outside checks of step 7.2.8 pass, and
+   `$CLK run rollback running 20 sudo docker ps -q` prints exactly one id; then `$CLK stage rollback verified`.
 5. **If the original container will not start**, recreate it from the original image, which is still in the containerd store:
-   `$CK guard running && cd ~/sandbox && sudo timeout 300 docker compose up -d --no-build --pull never && $CK wait-health 300`. If the Docker service itself cannot start with either
-   setting, read `sudo journalctl -u docker -n 80`; the last resort is restoring the boot volume backup taken in step 7.1.6,
-   which is the owner's decision (it replaces the disk).
-6. **Afterwards** leave `daemon.json` with the explicit `true` (a stable, valid state), keep the archive and every record, and
-   write down what failed before trying again.
+   `$RB guard running && cd ~/sandbox && $CLK run rollback recreate-original 300 sudo docker compose up -d --no-build --pull never && $RB wait-health 300`.
+   If the Docker service itself cannot start with either setting, read `sudo timeout 20 journalctl -u docker -n 80`; the last
+   resort is restoring the boot volume backup taken in step 7.1.6, which is the owner's decision (it replaces the disk).
+6. **Afterwards** leave `daemon.json` with the explicit `true` (a stable, valid state), keep the archive and every record
+   (including `$CLK show forward` and `$CLK show rollback`), and write down what failed before trying again.
 
 **Why two instances cannot run together.** Five independent guards, each checked by a command in the procedure:
 (1) one Docker daemon has one active store at a time and cannot see the other store's containers, so the old and new
