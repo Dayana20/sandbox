@@ -596,6 +596,181 @@ def test_production_dropbox_connection_is_user_and_session_bound(production_sett
         assert client.get("/v1/connections/dropbox").json()["status"] == "connected"
 
 
+def test_disconnect_with_cli_bearer_is_user_scoped(production_settings, monkeypatch):
+    from app.db.models import ProviderConnectionRecord
+
+    monkeypatch.setattr(settings, "production_user_dropbox_oauth", True)
+    monkeypatch.setattr(settings, "dropbox_app_key", "key")
+    monkeypatch.setattr(
+        settings, "dropbox_user_redirect_uri", "https://129.80.227.209/v1/auth/dropbox/callback"
+    )
+    revoked = Mock()
+    monkeypatch.setattr("app.providers.dropbox.user_oauth.revoke_dropbox", revoked)
+    app = create_app()
+    alice_cookie, alice = app.state.local_slack_store.create_session("T123", "alice")
+    _, bob = app.state.local_slack_store.create_session("T123", "bob")
+    for user in (alice, bob):
+        app.state.user_connection_store.save_connection(ProviderConnection(
+            user_id=user.user_id, provider="storage", account_id="account", account_name="Name",
+            scopes=("read",), refresh_token_encrypted="encrypted", status="connected",
+        ))
+    with TestClient(app, base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, alice_cookie)
+        assert client.post("/v1/connections/dropbox/disconnect").status_code == 403
+        token = client.post("/v1/auth/cli/credentials", headers={
+            "X-CSRF-Token": alice.csrf_token,
+        }).json()["token"]
+        response = client.post("/v1/connections/dropbox/disconnect", headers={
+            "Authorization": f"Bearer {token}",
+        })
+        assert response.status_code == 200
+        assert response.json() == {"status": "disconnected", "provider_revocation": "confirmed"}
+        assert app.state.user_connection_store.get_connection(alice.user_id, "storage") is None
+        assert app.state.user_connection_store.get_connection(bob.user_id, "storage") is not None
+        assert revoked.call_args.args[0].user_id == alice.user_id
+        with production_settings() as db:
+            row = db.query(ProviderConnectionRecord).filter_by(
+                user_id=alice.user_id, provider="storage"
+            ).one()
+            assert row.credentials_encrypted == ""
+            assert row.status == "disconnected"
+    with TestClient(create_app(), base_url="https://129.80.227.209") as client:
+        client.cookies.set(SESSION_COOKIE, alice_cookie)
+        assert client.get("/v1/connections/dropbox").json()["status"] == "not_connected"
+
+
+def test_disconnect_waits_for_inflight_calendar_refresh(production_settings, monkeypatch):
+    from app.auth.errors import ProviderNotConnected
+    from app.auth.database_connection_store import DatabaseConnectionStore
+
+    monkeypatch.setattr(settings, "google_client_id", "client")
+    monkeypatch.setattr(settings, "google_client_secret", "secret")
+    app = create_app()
+    _, alice = app.state.local_slack_store.create_session("T123", "alice")
+    store = DatabaseConnectionStore(production_settings)
+    store.save_connection(ProviderConnection(
+        user_id=alice.user_id, provider="calendar", account_id="account", account_name="Name",
+        scopes=("calendar",),
+        refresh_token_encrypted=TokenCipher().encrypt("refresh", alice.user_id),
+        status="connected",
+    ))
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def refresh(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return Mock(status_code=200, json=lambda: {"access_token": "access"})
+
+    def disconnect():
+        try:
+            return store.begin_disconnect(alice.user_id, "calendar", local_only=True)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr("app.auth.database_connection_store.requests.post", refresh)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        refreshing = pool.submit(store.refresh_calendar_access, alice.user_id)
+        assert started.wait(5)
+        disconnecting = pool.submit(disconnect)
+        try:
+            assert not finished.wait(0.2)
+        finally:
+            release.set()
+        assert refreshing.result(timeout=5) == "access"
+        assert disconnecting.result(timeout=5)[0] == "disconnected"
+    with pytest.raises(ProviderNotConnected):
+        store.refresh_calendar_access(alice.user_id)
+
+
+def test_revocation_failure_survives_restart_and_serializes_retry(production_settings):
+    from app.auth.database_connection_store import DatabaseConnectionStore
+    from app.auth.provider_disconnect import RevocationFailed
+    from app.db.models import ProviderConnectionRecord
+
+    app = create_app()
+    _, alice = app.state.local_slack_store.create_session("T123", "alice")
+    store = DatabaseConnectionStore(production_settings)
+    store.save_connection(ProviderConnection(
+        user_id=alice.user_id, provider="storage", account_id="account", account_name="Name",
+        scopes=("read",), refresh_token_encrypted="encrypted-secret", status="connected",
+    ))
+    status, generation = store.begin_disconnect(alice.user_id, "storage", False)
+    assert status == "revocation_pending"
+
+    def fail(_):
+        raise RevocationFailed()
+
+    with pytest.raises(RevocationFailed):
+        store.retry_revocation(alice.user_id, "storage", generation, fail)
+    store = DatabaseConnectionStore(production_settings)
+    assert store.revocation_pending(alice.user_id, "storage")
+    with production_settings() as db:
+        row = db.query(ProviderConnectionRecord).filter_by(
+            user_id=alice.user_id, provider="storage"
+        ).one()
+        assert row.credentials_encrypted == "encrypted-secret"
+        assert row.revoked_at is not None
+
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def revoke(connection):
+        calls.append(connection)
+        started.set()
+        assert release.wait(5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(store.retry_revocation, alice.user_id, "storage", generation, revoke)
+        assert started.wait(5)
+        second = pool.submit(store.retry_revocation, alice.user_id, "storage", generation, revoke)
+        try:
+            assert not second.done()
+        finally:
+            release.set()
+        first.result(timeout=5)
+        second.result(timeout=5)
+    assert len(calls) == 1
+    with production_settings() as db:
+        row = db.query(ProviderConnectionRecord).filter_by(
+            user_id=alice.user_id, provider="storage"
+        ).one()
+        assert row.credentials_encrypted == ""
+        assert row.status == "disconnected"
+
+
+@pytest.mark.parametrize("provider", ["storage", "calendar", "issues"])
+def test_disconnect_rejects_consumed_callback_and_inflight_start(production_settings, provider):
+    from app.auth.connection_store import OAuthTransaction
+    from app.auth.database_connection_store import DatabaseConnectionStore
+    from app.auth.errors import ProviderTransactionInvalidated
+
+    app = create_app()
+    cookie, alice = app.state.local_slack_store.create_session("T123", "alice")
+    store = DatabaseConnectionStore(production_settings)
+    state = OAuthTransaction(
+        state_hash="a" * 64, user_id=alice.user_id, provider=provider,
+        session_hash=hash_state(cookie), verifier_encrypted="encrypted",
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    generation = store.lifecycle_generation(alice.user_id, provider)
+    store.create_transaction(state, generation)
+    consumed = store.consume_transaction(
+        state.state_hash, provider, alice.user_id, state.session_hash, datetime.now(UTC)
+    )
+    assert consumed is not None
+    assert store.begin_disconnect(alice.user_id, provider, provider == "calendar")[0] == "not_connected"
+    conn = ProviderConnection(
+        user_id=alice.user_id, provider=provider, account_id="account", account_name="Name",
+        scopes=("read",), refresh_token_encrypted="encrypted", status="connected",
+    )
+    assert not store.save_connection_from_transaction(conn, consumed)
+    with pytest.raises(ProviderTransactionInvalidated):
+        store.create_transaction(state, generation)
+    assert store.get_connection(alice.user_id, provider) is None
+
+
 def test_production_trello_connection_is_user_and_session_bound(production_settings, monkeypatch):
     from app.integrations import trello_oauth
 

@@ -138,6 +138,22 @@ def run_id_for(user_id: str, client_request_id: str | None) -> str:
     return f"run_{digest[:32]}"
 
 
+def find_run(store: RunStore, api: ExecutionApi, client_request_id: str) -> dict[str, Any] | None:
+    """
+        The caller's existing run for this client_request_id, or None. Checked
+        before admission, so a retry of an accepted request gets its run back
+        even when every slot is busy or the agent is paused: it is a read, not
+        new work.
+    """
+    user_id = api.whoami()
+    run = store.get(run_id_for(user_id, client_request_id), user_id)
+    if run is None:
+        return None
+    catalog.AGENT_DUPLICATES.inc(entrypoint="new")
+    events.emit("agent", "run_retry_returned_existing", run_id=run.id)
+    return view(run)
+
+
 def start_run(
     store: RunStore, api: ExecutionApi, model: Model, message: str, limits: RunLimits,
     client_request_id: str | None = None,
@@ -253,5 +269,5 @@ def get_run(store: RunStore, api: ExecutionApi, run_id: str) -> dict[str, Any]:
     return view(run, proposal_status=status)
 
 
-__all__ = ["AWAITING_APPROVAL", "ApiError", "RunFinished", "RunNotFound", "RunNotOpen", "cancel_run", "continue_run",
+__all__ = ["AWAITING_APPROVAL", "ApiError", "RunFinished", "RunNotFound", "RunNotOpen", "cancel_run", "continue_run", "find_run",
            "get_run", "start_run", "view"]

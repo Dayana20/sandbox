@@ -118,6 +118,14 @@ class ProviderConnectionRecord(Base):
     )
 
 
+class ProviderLifecycle(Base):
+    __tablename__ = "provider_lifecycles"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    generation: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class ProviderOAuthTransaction(Base):
     __tablename__ = "provider_oauth_transactions"
     __table_args__ = (

@@ -7,6 +7,7 @@ they need Windows and TERRAFORM_OFFLINE_PLAN=1. Nothing contacts OCI.
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import os
@@ -29,6 +30,7 @@ sys.path[:0] = [str(FOLDER), str(SCRIPTS), str(SCRIPTS / "adoption")]
 
 import check_disposable_plan as guard  # type: ignore[import-not-found]  # noqa: E402
 import disposable_checks as checks  # type: ignore[import-not-found]  # noqa: E402
+import pinned_tls as pinned  # type: ignore[import-not-found]  # noqa: E402
 
 TENANCY = "ocid1.tenancy.oc1..synthetic"
 IMAGE = "ocid1.image.oc1.iad.synthetic"
@@ -473,6 +475,353 @@ def test_a_host_that_is_not_ready_is_rejected(old: str, new: str):
     assert host_failures("")
 
 
+# --- the deployed state ---------------------------------------------------------
+
+# The release the deployed host must run: the recorded rehearsal, read from the same evidence file the command defaults to.
+RELEASE_EVIDENCE = SCRIPTS.parents[2] / "docs" / "evidence" / "phase1-disposable-deployment.json"
+RELEASE = checks.load_release_expectation(RELEASE_EVIDENCE)
+APP_ENV = ("AUTH_MODE=session CALENDAR_IMPL=fake ENV=production LOCAL_AUTH_DATABASE=0 LOCAL_DROPBOX_OAUTH=0 "
+           f"LOCAL_SLACK_SIGN_IN=0 LOCAL_USER_CALENDAR_OAUTH=0 LOCAL_USER_DROPBOX_OAUTH=0 LOCAL_USER_TRELLO_OAUTH=0 "
+           f"RELEASE={RELEASE['commit']} TRACKER_IMPL=fake ")
+
+
+def deployed_values(**changes: str) -> dict[str, str]:
+    """What host-verify.sh prints on the deployed host: the bootstrap keys with the deployed values, and the rest."""
+    host = checks.parse_host_report(GOOD_HOST)
+    host |= {"docker_run": "skipped", "containers_running": "3", "env_file": "present", "listening": "22 80 111 443",
+             "state": "deployed", "docker_driver": "overlay2", "backend_network_internal": "true",
+             "containers_running_names": "document-storage-agent document-storage-api document-storage-db ",
+             "ctr_api_revision": RELEASE["commit"], "ctr_api_env": APP_ENV,
+             "ctr_agent_env": f"AUTH_MODE=session ENV=production EXECUTION_API_URL=http://api:8000 AGENT_MODEL_PROVIDER=fake "
+                              f"RELEASE={RELEASE['commit']} ",
+             "release_record": "readable", "release_deployment": "rehearsal-1", "release_status": "succeeded",
+             "release_kind": "registry_release", "release_rehearsal": "True", "release_commit": RELEASE["commit"],
+             "release_image_id": RELEASE["image_id"], "release_manifest_digest": RELEASE["manifest_digest"],
+             "release_compat": "sha256:" + "6f" * 32, "release_api_image": RELEASE["image_id"],
+             "release_agent_image": RELEASE["image_id"], "release_current_is_known_good": "yes",
+             "release_last_outcome": "succeeded", "release_checkout_commit": RELEASE["commit"],
+             "file_env": "ubuntu:600", "file_agent_env": "ubuntu:600", "file_db_env": "ubuntu:600",
+             "file_gateway_password": "ubuntu:600", "file_htpasswd": "root:www-data:640", "htpasswd_users": "1",
+             "file_tls_key": "root:600", "gateway_login_files": "1", "gateway_body_limit": "151m ", "gateway_agent_route": "1",
+             "gateway_proxy_targets": "127.0.0.1:8000 127.0.0.1:8001 ", "gateway_cert_valid_24h": "yes",
+             "gateway_cert_b64": "QUJD", "ready_api": '{"status":"ok","schema":"current"}',
+             "ready_agent": '{"status":"ok","model_provider":"fake"}', "loopback_listening": "53 8000 8001 ",
+             "firewall_private_rules": "0"}
+    for key, spec in checks.DEPLOYED_CONTAINERS.items():
+        host |= {f"ctr_{key}_state": "running", f"ctr_{key}_health": "healthy", f"ctr_{key}_restarts": "0",
+                 f"ctr_{key}_oom": "false", f"ctr_{key}_image": RELEASE["image_id"] if key != "db" else "sha256:" + "fa" * 32,
+                 f"ctr_{key}_user": spec["user"], f"ctr_{key}_memory": str(spec["memory"]), f"ctr_{key}_pids": str(spec["pids"]),
+                 f"ctr_{key}_restart_policy": "unless-stopped", f"ctr_{key}_published": " ".join(spec["published"]),
+                 f"ctr_{key}_networks": "docstore-backend document-storage-production_default",
+                 f"ctr_{key}_mounts": " ".join(spec["mounts"] if spec["mounts"] is not None else ["/var/lib/postgresql/data"])}
+    return host | changes
+
+
+def as_report(values: dict[str, str]) -> str:
+    return "".join(f"{key}={value}\n" for key, value in values.items()) + "end=reached\n"
+
+
+GOOD_DEPLOYED = as_report(deployed_values())
+
+
+def deployed_failures(values: dict[str, str]) -> list[str]:
+    report = checks.Report()
+    checks.judge_deployed(report, values, RELEASE)
+    return report.failures
+
+
+def test_a_host_with_the_release_deployed_is_accepted():
+    assert deployed_failures(deployed_values()) == []
+
+
+def test_every_value_the_deployed_judge_reads_is_printed_by_the_script():
+    script = (FOLDER / "host-verify.sh").read_text(encoding="utf-8")
+    emitted = set(re.findall(r'(?:say|directory) \(?"?([A-Za-z0-9_${}]+)', script)) | set(re.findall(r'put\("([a-z_]+)"', script))
+    emitted |= {f"{service}_service" for service in ("docker", "nginx", "cron")} | {"firewall_80", "firewall_443"}
+    emitted |= {name.replace("${key}", key) for name in emitted if "${key}" in name for key in ("api", "agent", "db")}
+    assert set(deployed_values()) - {"gateway_cert_b64"} <= emitted | {"gateway_cert_b64"}
+    assert "gateway_cert_b64" in script
+    # The checks only read: nothing in the deployed section starts, stops, writes or removes anything.
+    deployed = script[script.index('if [ "$state" = deployed ]; then\n  # Reads only.'):]
+    assert not re.search(r"\b(docker (run|rm|stop|start|restart|exec|compose|pull|kill)|systemctl|rm |mv |tee |chmod|chown|kill )", deployed)
+    assert deployed.count("sudo docker inspect") + deployed.count("inspect ") > 0
+
+
+DEPLOYED_DEFECTS = [
+    # the containers
+    ("containers_running_names", "document-storage-agent document-storage-api ", "exactly the three"),
+    ("containers_running_names", "document-storage-agent document-storage-api document-storage-db rehearsal-registry ", "exactly the three"),
+    ("docker_driver", "overlayfs", "classic image store"),
+    ("ctr_api_state", "restarting", "running and healthy"), ("ctr_agent_health", "unhealthy", "running and healthy"),
+    ("ctr_db_health", "starting", "running and healthy"), ("ctr_api_restarts", "1", "restarted"),
+    ("ctr_agent_oom", "true", "killed for memory"), ("ctr_api_user", "0:0", "runs as user"),
+    ("ctr_api_memory", str(1024 * 1024 * 1024), "memory limit"), ("ctr_agent_pids", "0", "memory limit"),
+    ("ctr_db_restart_policy", "no", "restarts unless stopped"),
+    ("ctr_api_published", "0.0.0.0:8000->8000/tcp", "publishes only"), ("ctr_db_published", "0.0.0.0:5432->5432/tcp", "publishes only"),
+    ("ctr_agent_published", "", "publishes only"),
+    ("ctr_api_mounts", "/app/secrets /app/tests", "no Docker socket"), ("ctr_agent_mounts", "/var/run/docker.sock", "no Docker socket"),
+    ("ctr_api_networks", "bridge", "internal backend network"), ("backend_network_internal", "false", "backend network is internal"),
+    # the release
+    ("release_record", "unreadable", "release record is readable"),
+    ("release_status", "failed", "successful rehearsal"), ("release_last_outcome", "rolled_back", "successful rehearsal"),
+    ("release_rehearsal", "False", "successful rehearsal"), ("release_current_is_known_good", "no", "known-good record is the current"),
+    ("release_commit", "0" * 40, "known-good commit"), ("release_checkout_commit", "0" * 40, "checkout"),
+    ("release_image_id", "sha256:" + "00" * 32, "known-good image"), ("release_manifest_digest", "sha256:" + "00" * 32, "registry digest"),
+    ("ctr_agent_image", "sha256:" + "00" * 32, "run that image"), ("release_api_image", "sha256:" + "00" * 32, "run that image"),
+    ("ctr_api_revision", "0" * 40, "revision label"),
+    # runtime configuration: the development switches that must never be on
+    ("ctr_api_env", APP_ENV.replace("ENV=production", "ENV=test"), "ENV=production"),
+    ("ctr_api_env", APP_ENV.replace("AUTH_MODE=session", "AUTH_MODE=dev"), "ENV=production"),
+    ("ctr_api_env", APP_ENV.replace("LOCAL_SLACK_SIGN_IN=0", "LOCAL_SLACK_SIGN_IN=1"), "local-only sign-in"),
+    ("ctr_api_env", APP_ENV.replace("CALENDAR_IMPL=fake", "CALENDAR_IMPL=real"), "controlled implementations"),
+    ("ctr_api_env", APP_ENV.replace(RELEASE["commit"], "0" * 40), "ENV=production"),
+    ("ctr_agent_env", "AUTH_MODE=dev ENV=production EXECUTION_API_URL=http://api:8000 AGENT_MODEL_PROVIDER=fake ", "the agent runs"),
+    ("ctr_agent_env", f"AUTH_MODE=session ENV=production EXECUTION_API_URL=http://api:8000 AGENT_MODEL_PROVIDER=anthropic RELEASE={RELEASE['commit']} ",
+     "controlled implementations"),
+    # secrets and the gateway login: modes only
+    ("file_env", "ubuntu:644", "runtime environment file"), ("file_agent_env", "root:600", "agent environment file"),
+    ("file_db_env", "missing", "database environment file"), ("file_gateway_password", "ubuntu:640", "gateway password file"),
+    ("file_htpasswd", "root:root:644", "gateway login file"), ("htpasswd_users", "0", "gateway login file"),
+    ("file_tls_key", "root:644", "TLS private key"),
+    ("gateway_login_files", "0", "loads a login file"), ("gateway_body_limit", "500m ", "upload limit"),
+    ("gateway_agent_route", "0", "agent route"), ("gateway_proxy_targets", "10.50.1.5:8000 127.0.0.1:8001 ", "agent route"),
+    ("gateway_cert_valid_24h", "no", "certificate is valid"),
+    # listeners and the firewall: the services must stay private, nothing unexpected may listen
+    ("listening", "22 80 111", "listen on every address"), ("listening", "22 80 443 8000", "listen on every address"),
+    ("listening", "22 80 443 5432", "listen on every address"), ("listening", "80 443", "listen on every address"),
+    ("loopback_listening", "53 8000 ", "listen on loopback only"), ("loopback_listening", "53 5000 8000 8001 ", "listen on loopback only"),
+    ("firewall_private_rules", "1", "no rule for 8000"), ("firewall_8000_rules", "1", "firewall_8000_rules"),
+    # readiness and the shared platform checks
+    ("ready_api", '{"status":"ok","schema":"behind"}', "API is ready"), ("ready_api", "", "API is ready"),
+    ("ready_agent", '{"status":"ok","model_provider":"anthropic"}', "agent is ready"),
+    ("password_authentication", "yes", "password_authentication"), ("swap_mib", "0", "swap_mib"),
+]
+
+
+@pytest.mark.parametrize("key, value, expected", DEPLOYED_DEFECTS, ids=[f"{k}-{n}" for n, (k, _, _) in enumerate(DEPLOYED_DEFECTS)])
+def test_a_deployed_host_that_drifts_from_the_intended_deployment_is_rejected(key: str, value: str, expected: str):
+    failures = deployed_failures(deployed_values(**{key: value}))
+    assert any(expected in failure for failure in failures), (expected, failures)
+
+
+def test_dropping_a_value_the_host_must_report_is_a_failure_not_a_pass():
+    for key in set(deployed_values()) - {"end", "gateway_cert_b64", "release_compat", "docker_run", "containers_running",
+                                        "env_file", "cloud_init_detail", "memory_available_mib", "permit_root_login"}:
+        values = deployed_values()
+        del values[key]
+        assert deployed_failures(values), key
+    # In particular an empty list is only an empty list when the host printed it.
+    values = deployed_values()
+    del values["ctr_agent_mounts"]
+    assert any("reported every value" in failure for failure in deployed_failures(values))
+    assert deployed_failures({})
+
+
+def test_an_empty_host_does_not_pass_as_deployed_and_a_deployed_host_does_not_pass_as_empty():
+    assert len(deployed_failures(checks.parse_host_report(GOOD_HOST))) > 20
+    deployed = checks.parse_host_report(GOOD_DEPLOYED)
+    # the original five failures of the empty-host check, on the deployed host, are why the state is named
+    wrong = checks.Report()
+    checks.judge_host(wrong, deployed)
+    assert any("containers_running = 0 (got 3)" in f for f in wrong.failures)
+    assert any("env_file = absent (got present)" in f for f in wrong.failures)
+    assert any("SSH listens; nothing listens on 80, 443 or 8000" in f for f in wrong.failures)
+    assert any("docker_run = ok (got skipped)" in f for f in wrong.failures)
+
+
+def test_the_bootstrap_checks_are_unchanged():
+    assert host_failures(GOOD_HOST) == []
+    exact = {"cloud_init=done", "docker_run=ok", "containers_running=0", "env_file=absent"}
+    assert exact <= set(GOOD_HOST.splitlines())
+    for old, new in (("containers_running=0", "containers_running=1"), ("env_file=absent", "env_file=present"),
+                     ("listening=22 111", "listening=22 80 111"), ("docker_run=ok", "docker_run=skipped")):
+        assert host_failures(GOOD_HOST.replace(old, new)), old
+
+
+def test_the_deployed_expectations_are_the_compose_files():
+    import yaml  # type: ignore[import-untyped]
+
+    root = SCRIPTS.parents[2]
+    production = yaml.safe_load((root / "compose.production.yaml").read_text(encoding="utf-8"))["services"]
+    database = yaml.safe_load((root / "compose.yaml").read_text(encoding="utf-8"))["services"]["db"]
+    units = {"m": 1024 * 1024}
+    memory = lambda text: int(text[:-1]) * units[text[-1]]  # noqa: E731
+    for key, service in (("api", production["api"]), ("agent", production["agent"]), ("db", database)):
+        spec = checks.DEPLOYED_CONTAINERS[key]
+        assert memory(str(service["mem_limit"])) == spec["memory"], key
+        assert int(service["pids_limit"]) == spec["pids"], key
+        assert service.get("user", "") == spec["user"], key
+        assert service["restart"] == "unless-stopped", key
+        published = [f"{m.group(1)}:{m.group(2)}->{m.group(3)}/tcp" for entry in service.get("ports", [])
+                     if (m := re.fullmatch(r"(127\.0\.0\.1):\$\{[A-Z_]+:-(\d+)\}:(\d+)", str(entry)))]
+        assert published == spec["published"], key
+        assert not [e for e in service.get("ports", []) if not str(e).startswith("127.0.0.1:")], key
+    assert production["api"]["container_name"].endswith("document-storage-api}") or "document-storage-api" in production["api"]["container_name"]
+    assert [spec["name"] for spec in checks.DEPLOYED_CONTAINERS.values()] == [
+        "document-storage-api", "document-storage-agent", "document-storage-db"]
+    assert production["api"]["volumes"][0]["target"] == "/app/secrets" and "volumes" not in production["agent"]
+    # The ports that must never be reachable are the services', the database's and the registry's.
+    assert {8000, 8001, 5432, 5000} <= set(checks.PRIVATE_PORTS) and 22 not in checks.PRIVATE_PORTS
+
+
+def test_the_expected_release_is_read_from_the_recorded_evidence(tmp_path: Path):
+    expect = checks.load_release_expectation(RELEASE_EVIDENCE)
+    assert expect == RELEASE and expect["commit"] == "cb35988e4aac6bb6d59120b11bbe496a2496e424"
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", expect["image_id"]) and re.fullmatch(r"sha256:[0-9a-f]{64}", expect["manifest_digest"])
+    for bad in ({}, {"release": {"git_commit_sha": "main"}}, {"release": {"git_commit_sha": "0" * 40, "image_id_config_digest": "x"}}):
+        path = tmp_path / "bad.json"
+        path.write_text(json.dumps(bad), encoding="utf-8")
+        with pytest.raises(checks.ConfigError):
+            checks.load_release_expectation(path)
+
+
+def test_the_deployed_state_needs_its_release_and_an_unknown_state_is_refused(settings: dict[str, Any]):
+    with pytest.raises(checks.ConfigError, match="release evidence"):
+        checks.verify_host(settings, "m2-lab", 0, "deployed", None)
+    with pytest.raises(checks.ConfigError, match="unknown state"):
+        checks.verify_host(settings, "m2-lab", 0, "running", None)
+
+
+# The outside of the deployed host: what a caller on the internet sees.
+def judge_outside(monkeypatch: pytest.MonkeyPatch, *, open_ports: set[int] | frozenset[int] = frozenset({22, 80, 443}), statuses: dict[str, int] | None = None,
+                  oversize: str = "HTTP/1.1 413 Request Entity Too Large", redirect: tuple[int, str] = (301, "https://x/health"),
+                  context: Any = object(), body: str = '{"status":"ok"}') -> list[str]:
+    statuses = {"/health": 200, "/health/provider": 401, "/agent/health": 401} | (statuses or {})
+    monkeypatch.setattr(checks, "reachable", lambda address, port, timeout=6: port in open_ports)
+    monkeypatch.setattr(pinned, "pinned_tls", lambda pem: context)
+    monkeypatch.setattr(pinned, "get", lambda address, ctx, path, port=443: (statuses[path], f"TLSv1.3, {body}"))
+    monkeypatch.setattr(pinned, "announced_oversize", lambda address, ctx, port=443: oversize)
+    monkeypatch.setattr(pinned, "redirects_to_https", lambda address, port=80: (redirect[0] == 301 and redirect[1].startswith("https://"), str(redirect[0])))
+    report = checks.Report()
+    checks.judge_gateway_from_outside(report, "203.0.113.5", "QUJD")
+    return report.failures
+
+
+def test_a_correctly_deployed_host_looks_right_from_outside(monkeypatch: pytest.MonkeyPatch):
+    assert judge_outside(monkeypatch) == []
+
+
+@pytest.mark.parametrize("changes, expected", [
+    ({"open_ports": {22, 443}}, "port 80 answers"), ({"open_ports": {22, 80}}, "port 443 answers"), ({"open_ports": {80, 443}}, "port 22 answers"),
+    ({"open_ports": {22, 80, 443, 8000}}, "nothing answers on 8000"), ({"open_ports": {22, 80, 443, 8001}}, "nothing answers on 8001"),
+    ({"open_ports": {22, 80, 443, 5432}}, "nothing answers on 5432"), ({"open_ports": {22, 80, 443, 5000}}, "nothing answers on 5000"),
+    ({"open_ports": {22, 80, 443, 111}}, "nothing answers on 111"),
+    ({"context": None}, "published a certificate"),
+    ({"statuses": {"/health": 502}}, "GET /health"), ({"body": '{"status":"degraded"}'}, "GET /health"),
+    ({"statuses": {"/health/provider": 200}}, "/health/provider without a login"),
+    ({"statuses": {"/agent/health": 200}}, "/agent/health without a login"),
+    ({"statuses": {"/agent/health": 403}}, "/agent/health without a login"),
+    ({"redirect": (200, "")}, "http redirects"), ({"redirect": (301, "http://x/")}, "http redirects"),
+    ({"oversize": "HTTP/1.1 201 Created"}, "413"), ({"oversize": "SSLError"}, "413"),
+])
+def test_a_host_that_looks_wrong_from_outside_is_rejected(monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], expected: str):
+    failures = judge_outside(monkeypatch, **changes)
+    assert any(expected in failure for failure in failures), (expected, failures)
+
+
+# Real TLS, on loopback: the gateway is checked against its own certificate, fully.
+def make_certificate(tmp_path: Path, name: str, san: str) -> tuple[Path, Path]:
+    git = shutil.which("git") or ""
+    openssl = next((str(p / "mingw64" / "bin" / "openssl.exe") for p in Path(git).parents
+                    if (p / "mingw64" / "bin" / "openssl.exe").is_file()), shutil.which("openssl"))
+    if not openssl:
+        pytest.skip("needs openssl")
+    key, certificate = tmp_path / f"{name}.key", tmp_path / f"{name}.pem"
+    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", f"/CN={name}",
+                    "-addext", f"subjectAltName={san}", "-keyout", str(key), "-out", str(certificate)],
+                   check=True, capture_output=True, env=os.environ | {"MSYS_NO_PATHCONV": "1"})
+    return key, certificate
+
+
+def serve(key: Path, certificate: Path) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_: object) -> None:
+            return None
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"status":"ok"}')
+
+        def do_POST(self) -> None:
+            self.send_response(413)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, *_: object) -> None:  # the client hangs up mid-handshake
+            return None
+
+    server = Server(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def pem_b64(certificate: Path) -> str:
+    return base64.b64encode(certificate.read_bytes()).decode("ascii")
+
+
+def test_the_pinned_verifier_cannot_switch_off_or_widen_certificate_checks():
+    source = (FOLDER / "pinned_tls.py").read_text(encoding="utf-8")
+    for forbidden in ("CERT_NONE", "_create_unverified_context", "check_hostname = False", "verify_mode =", "load_default_certs",
+                      "set_default_verify_paths", "load_verify_locations", "PROTOCOL_TLS_CLIENT", "verify_flags"):
+        assert forbidden not in source, forbidden
+    # Only the certificate the host published is trusted, never the operating system's store.
+    assert "create_default_context(cadata=pem)" in source and "minimum_version = ssl.TLSVersion.TLSv1_2" in source
+    # And the script that judges the host still does not import a TLS or HTTP client of its own.
+    assert not re.search(r"(?m)^\s*(import|from) (urllib|ssl|http)", (FOLDER / "disposable_checks.py").read_text(encoding="utf-8"))
+
+
+def test_the_gateway_is_verified_against_the_certificate_the_host_published(tmp_path: Path):
+    key, certificate = make_certificate(tmp_path, "gateway", "IP:127.0.0.1")
+    server = serve(key, certificate)
+    try:
+        port = server.server_address[1]
+        context = pinned.pinned_tls(pem_b64(certificate))
+        assert context is not None and context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+        assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+        status, detail = pinned.get("127.0.0.1", context, "/health", port)
+        assert status == 200 and '"status":"ok"' in detail and detail.startswith("TLSv1.")
+        assert " 413 " in pinned.announced_oversize("127.0.0.1", context, port)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_gateway_with_another_certificate_or_another_address_is_refused(tmp_path: Path):
+    key, certificate = make_certificate(tmp_path, "gateway", "IP:127.0.0.1")
+    other_key, other = make_certificate(tmp_path, "other", "IP:127.0.0.1")
+    foreign_key, foreign = make_certificate(tmp_path, "foreign", "IP:127.0.0.2")
+    trusted = pinned.pinned_tls(pem_b64(certificate))
+    assert trusted is not None
+    for served_key, served in ((other_key, other), (foreign_key, foreign)):
+        server = serve(served_key, served)
+        try:
+            status, detail = pinned.get("127.0.0.1", trusted, "/health", server.server_address[1])
+            assert status is None and "certificate not verified" in detail, detail
+            assert pinned.announced_oversize("127.0.0.1", trusted, server.server_address[1]) in ("SSLCertVerificationError", "SSLError")
+        finally:
+            server.shutdown()
+            server.server_close()
+    # Pinned to a certificate for another address: the served one is for 127.0.0.1 and must not be accepted.
+    server = serve(key, certificate)
+    try:
+        wrong_address = pinned.pinned_tls(pem_b64(foreign))
+        assert wrong_address is not None
+        assert pinned.get("127.0.0.1", wrong_address, "/health", server.server_address[1])[0] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+    # Python would take an empty certificate to mean "use the operating system's store"; here it must mean nothing.
+    fake_pem = base64.b64encode(b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n").decode()
+    for garbage in ("", "not base64!", "QUJD", fake_pem):
+        assert pinned.pinned_tls(garbage) is None, garbage
+    assert pinned.pinned_tls(pem_b64(certificate)) is not None
+
+
 def evidence_inputs(settings: dict[str, Any], observed: dict[str, str]) -> dict[str, str]:
     paths = checks.environment_paths(settings, "m2-lab")
     Path(paths["root"]).mkdir(parents=True, exist_ok=True)
@@ -777,9 +1126,9 @@ from pathlib import Path
 lab = json.loads(Path(os.environ["LAB"]).read_text())
 with open(lab["calls"], "a") as log:
     log.write("ssh " + sys.argv[-1] + "\n")
-if sys.argv[-1] == "sh -s":
+if sys.argv[-1] in ("sh -s", "sh -s -- deployed"):
     sys.stdin.buffer.read()
-    sys.stdout.write(lab["host"])
+    sys.stdout.write(lab["host_deployed"] if sys.argv[-1].endswith("deployed") else lab["host"])
 '''
 
 
@@ -832,6 +1181,7 @@ class Lab:
         self.lab.write_text(json.dumps({
             "terraform": terraform, "mirror": mirror, "calls": str(self.calls_file), "answers": str(self.answers),
             "apply_outcome": str(self.apply_outcome), "applied_state": str(self.applied_state), "host": GOOD_HOST,
+            "host_deployed": GOOD_DEPLOYED,
             "env": {"TF_HOME_OVERRIDE": str(home), "HTTP_PROXY": closed, "HTTPS_PROXY": closed,
                     "CLIENT_HOST_OVERRIDES": f"oci_core.ComputeClient={closed};oci_core.VirtualNetworkClient={closed}"}}))
         self.env_dir = self.store / "disposable" / "m2-lab"
@@ -977,6 +1327,28 @@ def test_the_apply_command_uses_the_approved_plan_once_and_then_verifies(tmp_pat
     assert list((lab.env_dir / "logs").glob("state-after-create-*.tfstate"))
     summary = (lab.env_dir / "evidence.json").read_text()
     assert "ocid1." not in summary and SOURCE_IP not in summary
+
+    # The deployed state is named, never guessed, and its record sits beside the bootstrap one.
+    wrong_command = lab.run("-Action plan -State deployed")
+    assert wrong_command.returncode != 0 and "applies to -Action verify only" in wrong_command.stdout, wrong_command.stdout
+    bootstrap_record = recorded["host"]
+    deployed = lab.run("-Action verify -State deployed")  # the release evidence is found by default
+    again = json.loads((lab.env_dir / "checks.json").read_text())
+    assert "ssh sh -s -- deployed" in lab.calls() and again["host"] == bootstrap_record, deployed.stdout
+    assert again["deployed"]["state"] == "deployed" and again["state"]["passed"] and again["cloud"]["passed"], deployed.stdout
+    # Every host-side check of the deployed state passes; only what needs the real machine and the internet fails here.
+    failures = again["deployed"]["failures"]
+    assert {"from outside: port 22 answers", "from outside: port 80 answers", "from outside: port 443 answers",
+            "the host published a certificate that can be used to verify its gateway",
+            "production /health answers over verified TLS (curl exit 7: could not connect)"} <= set(failures), deployed.stdout
+    # The stand-in host is a loopback address, so a service of the machine running the test can answer on a private port.
+    assert all(f.startswith("from outside: nothing answers on ") for f in failures if f not in {
+        "from outside: port 22 answers", "from outside: port 80 answers", "from outside: port 443 answers",
+        "the host published a certificate that can be used to verify its gateway",
+        "production /health answers over verified TLS (curl exit 7: could not connect)"}), failures
+    assert deployed.returncode != 0 and "Verification FAILED: verify-host" in deployed.stdout
+    summary = (lab.env_dir / "evidence.json").read_text()
+    assert '"deployed"' in summary and "ocid1." not in summary and SOURCE_IP not in summary and "gateway_cert_b64" not in summary
 
     # Teardown: a real provider destroy plan, then the stand-in apply.
     lab.run("-Action destroy-plan")

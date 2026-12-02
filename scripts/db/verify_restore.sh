@@ -9,7 +9,7 @@ expected=${2:?usage: verify_restore.sh <target> <expected.json>}
 case "$target" in docstore-restore-*) ;; *) die "not a restore target: $target" ;; esac
 DATABASE_URL="postgresql+psycopg://docstore_app:$(db_env DOCSTORE_APP_PASSWORD)@$target:5432/$(db_env DOCSTORE_DB)"
 export DATABASE_URL
-compose build -q api
+image=$(api_image)
 docker run --rm --network "$target-net" -e DATABASE_URL \
   -v "$(cd "$(dirname "$expected")" && pwd)/$(basename "$expected"):/tmp/expected.json:ro" \
-  --entrypoint python "$(compose config --images | grep api | head -n1)" -m app.db.recovery verify --expect /tmp/expected.json
+  --entrypoint python "$image" -m app.db.recovery verify --expect /tmp/expected.json

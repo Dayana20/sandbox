@@ -5,6 +5,12 @@
 [manual rehearsal release](#rehearsal-record-2026-12-01) of the API, agent and
 database on it. **Destroy it by 2026-12-08.**
 
+**Phase 2 capacity testing is complete** ([report](HW3-M2-CAPACITY.md)): the release was
+loaded and overloaded on this host, restored and re-verified, and the operator
+confirmed `-Action verify -State deployed` and `-Action destroy-plan`
+([record](evidence/capacity/operator-verification.json)). The VM still exists and
+the teardown has **not** been run.
+
 A disposable environment is a second VM with its own network and Terraform state,
 for deployment, rollback, database recovery and failure exercises. It holds no
 production data, state or application credentials.
@@ -62,8 +68,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action plan
 # 2. Only after approval: create exactly that plan, then verify it.
 powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action apply -ApprovedSha256 <hash>
 
-# Repeat the verification at any time.
-powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action verify
+# Repeat the verification at any time. The state is named, never guessed:
+powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action verify                    # a new, empty VM (what apply checks)
+powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action verify -State deployed    # the VM with a release on it
 
 # Teardown, in two steps.
 powershell -NoProfile -ExecutionPolicy Bypass -File $d -Action destroy-plan
@@ -143,10 +150,37 @@ Run by the script and recorded in `checks.json`:
 | --- | --- |
 | State | Six resources, own identity, a public address that is not production's |
 | OCI (read-only) | Instance `RUNNING`, shape, 50 GB volume, only the expected inbound rules; production instance `RUNNING` and its firewall rules unchanged |
-| Host, over SSH | cloud-init done, versions, Docker runs a container, services, Nginx configuration, swap, memory, disk, firewall, directories, no `.env`, SSH passwords off |
+| Host, over SSH (`bootstrap`) | cloud-init done, versions, Docker runs a container, services, Nginx configuration, swap, memory, disk, firewall, directories, no `.env`, SSH passwords off |
 | Outside | SSH answers; 80, 443 and 8000 do not; production `/health` is 200 with `status: ok` over verified TLS |
 
 The SSH host key is accepted on first use.
+
+### Two states: bootstrap and deployed
+
+`verify-host` judges the host against one of two states, chosen with `-State`
+(default `bootstrap`; `apply` always uses it). It is never detected, so a deployed
+host cannot pass as an empty one, and an empty one cannot pass as deployed.
+
+| | `bootstrap` (a new VM) | `deployed` (a release on it) |
+| --- | --- | --- |
+| Shared | cloud-init, versions, services, Nginx configuration, certbot, swap, memory, disk, firewall for 80 and 443 and none for 8000, directories, SSH passwords off | the same |
+| Containers | none running; Docker runs `hello-world` once | exactly `document-storage-api`, `-agent` and `-db`; each running and healthy, never restarted or killed for memory, with its user, memory and process limit, `unless-stopped`, published only where intended (API and agent on `127.0.0.1`, the database on nothing), on the internal backend network, with no Docker socket and no test directory mounted. Docker uses the classic image store. Nothing is started, stopped or run |
+| Release | | the host's known-good record equals its current record and names a successful rehearsal; its commit, image ID and registry digest equal those of the **release evidence file** (`-ReleaseEvidence`, default `docs/evidence/phase1-disposable-deployment.json`); the API and agent run that image; the image was built from that commit; the checkout is at it |
+| Configuration | no `.env` | production mode and session sign-in; every local-only sign-in switch off; the calendar, issue tracker and model are the controlled implementations; the three environment files and the gateway password are readable only by the deploy user; the login file is `root:www-data 640`; the TLS key `root:600` (modes, never contents) |
+| Listeners | SSH listens; 80, 443 and 8000 do not | SSH, 80 and 443 on every address; 8000 and 8001 on loopback only; nothing else but rpcbind and the resolver; no firewall rule for 8000, 8001, 5432 or 5000 |
+| Gateway | | Nginx loads a login file, the 151m upload limit and only the two loopback upstreams; the certificate is valid for another day; the API reports `schema: current` and the agent reports ready |
+| From outside | SSH answers; 80, 443 and 8000 do not | SSH, 80 and 443 answer; 8000, 8001, 5432, 5000 and 111 do not; TLS verifies against **the certificate the host published** (signature, validity, the address it names, TLS 1.2 or newer), `GET /health` is 200, `/health/provider` and `/agent/health` are 401 without a login, `http` redirects with 301, a body announced as 151 MiB + 1 byte gets 413 |
+| Production | `/health` is 200 over verified TLS | the same |
+
+Each value the deployed judge reads must be *printed* by the host; an absent
+value fails, so a silent script cannot pass an empty list of mounts. The
+deployed record is kept in `checks.json` as its own section, next to the
+bootstrap one, and in `evidence.json`.
+
+The gateway's certificate on a disposable host is a test certificate, so it is
+verified against itself and nothing else (`pinned_tls.py`): never `verify=False`
+and never the operating system's store. An empty or malformed certificate
+is refused, because Python would otherwise fall back to that store.
 
 `evidence.json` is a summary without identifiers, addresses or keys. It is the
 only file meant for the repository.
@@ -255,16 +289,66 @@ Sanitized evidence:
 Disk: 4.9 GB used before, 5.9 GB after, 42 GB free; database volume 48 MB. No
 container restarted by itself and nothing ran out of memory. **This is not a
 capacity result:** no load, large upload, overload or backup was run on this
-host. The stolen CPU time is the micro shape being throttled, and it is why
+host at that point. The capacity run came later, on the same release:
+[HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md); backup is still not covered. The stolen CPU time is the micro shape being throttled, and it is why
 startup is slow.
 
 **Limitations.** Providers and the model were not real. The released services
 have no sign-in, so through the gateway only health and readiness succeed.
 Rollback has not been exercised here. The certificate is a test certificate.
 
+## When your address changes (manual change, 2026-12-01)
+
+The firewall admits SSH (22) and the gateway (80, 443) from one `/32`: yours at
+creation. Between the rehearsal (about 15:10 UTC) and the capacity testing
+(about 20:20 UTC) the operator's public address changed, and SSH, 80 and 443 all
+timed out although the VM was fine. The plan guard accepts creation and
+teardown only, so the rule cannot be changed through Terraform.
+
+**What was done.** The operator edited the security list's three source-address
+rules (22, 80, 443) to the new address with the OCI CLI. Other rules and tags
+were not touched, by the operator's report. It was not read back through OCI by
+the assistant, which has no access to the key; what was checked is that SSH,
+80 and 443 answer from the new address and that the VM's public address and
+identity are the disposable ones. This is a **manual change outside Terraform**.
+
+**Reconciliation.**
+
+| What | State |
+| --- | --- |
+| `variables.tfvars.json` and `expect.json` in the environment folder (local, never committed) | Source address set to the new `/32` for both `ssh_source_cidr` and `gateway_source_cidr`. The previous files are kept next to them as `*.before-cidr-change-<time>`. `-Action verify` compares the live rules with `expect.json`, so without this it would report the change as a defect |
+| Terraform state | Still holds the old address. Not edited by hand. It refreshes at the next `destroy-plan`, which reads OCI before it plans |
+| The Terraform in the repository | Unchanged: the address is a variable, not code |
+
+**Why teardown stays valid.** `destroy-plan` plans with a refresh, so the changed
+rule appears as drift on the environment's own security list. The guard
+(`check_disposable_plan.py --destroy`) accepts drift on the six resources it
+knows, requires six `delete` actions and nothing else, and checks the
+resources' name, tags, compartment and that no production identifier appears.
+It does not look at source addresses at all. Drift on anything else is still
+refused. `test_teardown_still_passes_after_the_source_address_was_changed_by_hand`
+pins both facts. Teardown itself uses OCI, not SSH.
+
+**To confirm it yourself,** from your own window (each asks for the passphrase):
+`-Action verify -State deployed` must end with every check passing (plain `-Action verify`
+checks for a new, empty VM and fails five checks on this host, by design; see
+[Two states](#two-states-bootstrap-and-deployed)), and `-Action destroy-plan`
+must list six deletes and, at most, a drift note on the security list.
+
+**Next time.** Check your address first: `curl https://checkip.amazonaws.com`.
+If SSH times out, change the three rules to that address, then update the two
+local files as above.
+
 ## Teardown
 
-**Due by 2026-12-08.** Not yet run against OCI; it is tested offline only.
+**Due by 2026-12-08.** `destroy` has not been run; the VM still exists.
+
+**Teardown plan, made by the operator on 2026-12-01** (`-Action destroy-plan`, after the capacity
+testing): 0 to add, 0 to change, 6 to destroy; every guard check passed; the configuration, the
+provider lock file and the variables match the prepared plan; SHA-256
+`a99a9c8ef7a9d32ec88edb53db5397fa613d7b17339f44452d264b29968b8040`. The plan file stays in the
+operator's environment folder and is not committed; the hash approves nothing without it and the
+typed confirmation. If the plan is remade, the hash changes: use the new one.
 
 1. Save anything the exercises produced that is still on the host.
 2. `-Action destroy-plan`. It must list six `delete` actions and nothing else.

@@ -1,0 +1,767 @@
+"""The interactive terminal session, in the style of a coding agent's terminal.
+
+Run `documentagent` with no arguments to open it. Plain sentences go to the
+agent service; lines starting with / are commands. The one-shot commands in
+main.py call the same handlers, so there is one implementation of each.
+
+The shell only shows what the services report. Sign-in, authorization,
+approval checks and every change happen on the server.
+"""
+
+import random
+import re
+import shlex
+import time
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import httpx
+from rich import box
+from rich.console import Console, RenderableType
+from rich.markdown import Markdown
+from rich.markup import escape
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
+from documentagent.agent_client import RUN_TIMEOUT_SECONDS, AgentClient
+from documentagent.api_client import ApiClient
+from documentagent.config import Config
+from documentagent.errors import ApiError
+from documentagent.formatter import (
+    agent_step_line,
+    error_block,
+    failed_step_block,
+    files_table,
+    mood_for,
+    outcome_lines,
+    owl,
+    proposal_panel,
+    readiness_summary,
+    status_line,
+    step_line,
+)
+from documentagent.http import HttpService
+from documentagent.session import Session, SessionStore
+
+OWL = r"""
+  ,___,
+  (O,O)
+  /)__)
+ --"-"--
+"""
+
+TIPS = [
+    "Press Enter any time to see the menu again.",
+    "Nothing is saved until you approve the exact change.",
+    "Ctrl+C stops the agent mid-thought; finished steps are kept.",
+    "Type \"l\" at an approval to decide later; it waits for you.",
+    "You can also just ask, e.g. \"What's missing for ATLAS?\"",
+]
+
+# Menu label -> icon.
+ICONS = {
+    "Sign in": "🔑", "Check the services": "🔌", "Help": "📖", "What's missing?": "🔍",
+    "Prepare a review": "📝", "Ask in plain English": "💬", "Approve or reject": "✅",
+    "Check progress": "📊", "Browse files": "📂", "Sign out": "🚪",
+}
+
+DEV_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Final statuses that mean "it ended the way the user asked" (exit code 0).
+GOOD_ENDINGS = {"completed", "verified_completed", "rejected", "awaiting_approval", "awaiting_clarification"}
+
+
+class Ui:
+    """Console output plus a way to ask the user something. Swappable in tests."""
+
+    def __init__(self, console: Console | None = None, ask: Callable[[str], str] | None = None) -> None:
+        self.console = console or Console(highlight=False)
+        self._ask = ask
+
+    def print(self, *items: RenderableType | str) -> None:
+        self.console.print(*items)
+
+    def ask(self, prompt: str) -> str:
+        if self._ask is not None:
+            return self._ask(prompt)
+        return self.console.input(prompt)
+
+    @contextmanager
+    def working(self, message: str) -> Iterator[None]:
+        if self.console.is_terminal:
+            with self.console.status(message, spinner="dots"):
+                yield
+        else:
+            yield
+
+
+@dataclass(frozen=True)
+class Command:
+    handler: Callable[[list[str]], int]
+    usage: str
+    summary: str
+
+
+class Shell:
+    def __init__(
+        self,
+        config: Config,
+        store: SessionStore,
+        *,
+        ui: Ui | None = None,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        poll_interval: float = 1.0,
+        max_polls: int = 30,
+    ) -> None:
+        self.config = config
+        self.store = store
+        self.ui = ui or Ui()
+        self.sleep = sleep
+        self.poll_interval = poll_interval
+        self.max_polls = max_polls
+
+        self.session: Session | None = store.load(config.api_url)
+        self.clarifying_run: str | None = None
+        self.last_item: str | None = None
+        self.quit_requested = False
+        self.menu_shown = False
+
+        def token() -> str | None:
+            return self.session["token"] if self.session else None
+
+        self.api = ApiClient(HttpService(config.api_url, token=token, transport=transport))
+        self.agent = AgentClient(
+            HttpService(config.agent_url, token=token, transport=transport, timeout=RUN_TIMEOUT_SECONDS)
+        )
+
+        self.commands: dict[str, Command] = {
+            "menu": Command(self.cmd_menu, "/menu", "Show the main menu"),
+            "help": Command(self.cmd_help, "/help", "Show commands"),
+            "login": Command(self.cmd_login, "/login <name>", "Sign in (dev sign-in; --token to paste a token)"),
+            "logout": Command(self.cmd_logout, "/logout", "Sign out on this device"),
+            "whoami": Command(self.cmd_whoami, "/whoami", "Show who the server thinks you are"),
+            "readiness": Command(self.cmd_readiness, "/readiness <PROJECT>",
+                                 "What's missing for a review (no AI, saves nothing)"),
+            "review": Command(self.cmd_review, "/review <PROJECT> <YYYY-MM-DD> [start end]",
+                              "Prepare a review document (no AI); you approve before it's saved"),
+            "approve": Command(self.cmd_approve, "/approve <proposal_id>", "See a proposed change and decide"),
+            "reject": Command(self.cmd_reject, "/reject <proposal_id>", "Reject a proposed change"),
+            "runs": Command(self.cmd_runs, "/runs [id]", "Show a workflow (wf_), agent run (run_) or proposal (pr_)"),
+            "cancel": Command(self.cmd_cancel, "/cancel [id]", "Cancel an agent run or a workflow waiting for approval"),
+            "new": Command(self.cmd_new, "/new", "Forget the agent's open question and start over"),
+            "files": Command(self.cmd_files, "/files [folder]", "List files in your Dropbox"),
+            "meeting": Command(self.cmd_meeting, '/meeting "<title>" <start> <end>',
+                               "Milestone 1 workflow: event, notes, issue"),
+            "health": Command(self.cmd_health, "/health", "Check that the API and agent are reachable"),
+            "quit": Command(self.cmd_quit, "/quit", "Leave (also q or Ctrl+D)"),
+        }
+
+    # --- entry points -------------------------------------------------------
+
+    def repl(self) -> int:
+        self.print_banner()
+        self.show_menu()
+        _enable_line_editing(["/" + name for name in self.commands])
+        while not self.quit_requested:
+            try:
+                line = self.ui.ask(self.prompt_text()).strip()
+            except EOFError:
+                self.ui.print()
+                return 0
+            except KeyboardInterrupt:
+                self.ui.print("\n[dim]Type q to leave.[/]")
+                continue
+            if not line:
+                if not self.clarifying_run:
+                    self.show_menu()
+                continue
+            if line.lower() in {"/quit", "/exit", "exit", "quit", "q"}:
+                break
+            self.menu_shown = False
+            self.handle(line)
+            if not self.clarifying_run and not self.quit_requested and not self.menu_shown:
+                self.ui.print("[dim]Press Enter for the menu, or type a number, a /command or a question.[/]")
+        self.ui.print("[magenta]🦉 Bye! Good luck with the review.[/]")
+        return 0
+
+    def handle(self, line: str) -> int:
+        """Run one line: a /command or a message for the agent. Returns an exit code."""
+        try:
+            if line.startswith("/"):
+                return self.run_command(line[1:])
+            if not self.clarifying_run and (line.isdigit() or line.lower() in {"m", "menu"}):
+                return self.choose(line)
+            return self.ask(line)
+        except ApiError as error:
+            self.show_error(error)
+            return 1
+        except KeyboardInterrupt:
+            self.ui.print("\n[yellow]\\[stopped][/] Stopped waiting. The server may still finish what it started; "
+                          "check with /runs.")
+            return 130
+
+    def run_command(self, text: str) -> int:
+        try:
+            parts = shlex.split(text)
+        except ValueError as error:
+            self.ui.print(f"[red]Couldn't read that command:[/] {error}")
+            return 2
+        if not parts:
+            return self.cmd_help([])
+        name, args = parts[0].lower(), parts[1:]
+        if name == "exit":
+            name = "quit"
+        command = self.commands.get(name)
+        if command is None:
+            self.ui.print(Text(f"Unknown command /{name}. Type /help to see commands.", style="red"))
+            return 2
+        return command.handler(args)
+
+    def show_error(self, error: ApiError) -> None:
+        if error.code == "unauthenticated" and self.session:
+            self.store.clear(self.config.api_url)
+            self.session = None
+        url = self.config.agent_url if self.config.agent_url in error.message else self.config.api_url
+        self.ui.print(owl("worried", error_block(error, url)))
+
+    def usage(self, name: str) -> int:
+        self.ui.print(Text(f"Usage: {self.commands[name].usage}", style="yellow"))
+        return 2
+
+    # --- display --------------------------------------------------------------
+
+    def print_banner(self) -> None:
+        """The owl says hello, how the services are doing (a real check) and a tip."""
+        name = self.session["email"] if self.session and self.session["email"] else None
+        bubble = Text()
+        bubble.append(f"{part_of_day(datetime.now().hour)}, ", style="bold")
+        bubble.append(name or "there", style="bold green" if name else "bold")
+        bubble.append("!\n" if name else "! Sign in to get started.\n", style="bold")
+        bubble.append_text(self.service_mood())
+        bubble.append(f"\nTip: {random.choice(TIPS)}", style="dim italic")
+
+        scene = Table.grid(padding=(0, 1))
+        scene.add_column(style="bold yellow")
+        scene.add_column(vertical="middle")
+        scene.add_column()
+        scene.add_row(Text(OWL.strip("\n")), Text("<", style="dim"),
+                      Panel(bubble, box=box.ROUNDED, border_style="magenta", padding=(0, 1)))
+        self.ui.print()
+        self.ui.print(scene)
+        self.ui.print(Text.assemble(("\n  DocumentAgent", "bold magenta"), (" · your project review helper", "dim")))
+
+    def service_mood(self) -> Text:
+        """Check both services quickly and say how they are, in plain words."""
+        down: list[str] = []
+        services: tuple[tuple[str, ApiClient | AgentClient], ...] = (("the API", self.api), ("the agent", self.agent))
+        for label, service in services:
+            try:
+                service.health(timeout=3.0)
+            except ApiError as error:
+                down.append(f"{label} ({error.code})")
+        if not down:
+            return Text("Everything's awake and ready. ✨", style="green")
+        if len(down) == 1 and down[0].startswith("the agent"):
+            return Text(f"Heads up: {down[0]} isn't answering, but\n/readiness and /review still work.",
+                        style="yellow")
+        return Text(f"Hmm, I can't reach {' or '.join(down)}.\nIs local_stack.py running? (see README)", style="yellow")
+
+    def prompt_text(self) -> str:
+        if self.clarifying_run:
+            return "\n[bold yellow]answer ›[/] "
+        user = escape(self.session["email"]) if self.session and self.session["email"] else "guest"
+        colour = "green" if self.session else "dim"
+        return f"\n[bold {colour}]{user}[/] [magenta]✦[/] "
+
+    # --- the menu ---------------------------------------------------------------
+
+    def menu(self) -> list[tuple[str, str, Callable[[], int]]]:
+        """(label, what it does, action). Signed out, only sign-in makes sense."""
+        if not self.session:
+            return [
+                ("Sign in", "Start here", self.guided_login),
+                ("Check the services", "Are the API and the agent running?", lambda: self.cmd_health([])),
+                ("Help", "Every command, for people who like typing", lambda: self.cmd_help([])),
+            ]
+        return [
+            ("What's missing?", "Check a project's notes, issues and meetings. Saves nothing", self.guided_readiness),
+            ("Prepare a review", "Build the review document; you approve before it's saved", self.guided_review),
+            ("Ask in plain English", "Let the agent work it out, e.g. \"Prepare my Friday review\"", self.guided_ask),
+            ("Approve or reject", "Decide on a change that's waiting for you", self.guided_decide),
+            ("Check progress", "Where a review, run or change stands", self.guided_status),
+            ("Browse files", "See what's in your Dropbox", self.guided_files),
+            ("Check the services", "Are the API and the agent running?", lambda: self.cmd_health([])),
+            ("Sign out", f"Signed in as {self.session['email']}", self.guided_logout),
+            ("Help", "Every command, for people who like typing", lambda: self.cmd_help([])),
+        ]
+
+    def show_menu(self) -> None:
+        table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 2))
+        table.add_column(style="bold magenta", justify="right")
+        table.add_column()
+        table.add_column(style="bold")
+        table.add_column(style="dim")
+        for number, (label, description, _) in enumerate(self.menu(), start=1):
+            table.add_row(str(number), ICONS.get(label, "•"), label, description)
+        table.add_row("q", "👋", "Quit", "")
+        self.ui.print()
+        self.ui.print(Text("What would you like to do?", style="bold"))
+        self.ui.print(table)
+        self.ui.print(Text("\nType a number, or just ask a question.", style="dim"))
+        self.menu_shown = True
+
+    def cmd_menu(self, args: list[str]) -> int:
+        self.show_menu()
+        return 0
+
+    def choose(self, choice: str) -> int:
+        items = self.menu()
+        if choice.lower() in {"m", "menu"}:
+            self.show_menu()
+            return 0
+        index = int(choice) - 1
+        if not 0 <= index < len(items):
+            self.ui.print(Text(f"Pick a number from 1 to {len(items)}, or q to quit.", style="yellow"))
+            return 2
+        label, _, action = items[index]
+        self.ui.print(Text(f"\n{ICONS.get(label, '•')}  {label}", style="bold magenta"))
+        return action()
+
+    # --- guided actions: ask for what's needed, then run the same handlers ----------
+
+    def guided_logout(self) -> int:
+        code = self.cmd_logout([])
+        self.show_menu()
+        return code
+
+    def guided_login(self) -> int:
+        name = self.prompt("Your name (lowercase, e.g. alice): ")
+        code = self.cmd_login([name]) if name else 2
+        if self.session:
+            self.show_menu()
+        return code
+
+    def pick_project(self) -> str | None:
+        try:
+            projects = sorted(str(f["name"]) for f in self.api.list_files("/projects") if f.get("type") == "folder")
+        except ApiError:
+            projects = []
+        if projects:
+            self.ui.print("Your projects:")
+            for number, key in enumerate(projects, start=1):
+                self.ui.print(Text.assemble((f"  {number}  ", "bold cyan"), key))
+        answer = self.prompt("Which project? (number or name): ")
+        if answer.isdigit() and 0 < int(answer) <= len(projects):
+            return projects[int(answer) - 1]
+        return answer.upper() or None
+
+    def guided_readiness(self) -> int:
+        project = self.pick_project()
+        return self.cmd_readiness([project]) if project else 2
+
+    def guided_review(self) -> int:
+        project = self.pick_project()
+        if not project:
+            return 2
+        friday = next_friday(date.today()).isoformat()
+        day = self.prompt(f"Review date, YYYY-MM-DD (Enter for Friday {friday}): ") or friday
+        args = [project, day]
+        if self.prompt("Also put the review meeting on your calendar? \\[y/N]: ").lower() in {"y", "yes"}:
+            start_at = self.prompt("Start time, HH:MM (Enter for 10:00): ") or "10:00"
+            minutes = self.prompt("How many minutes? (Enter for 60): ") or "60"
+            try:
+                start = datetime.fromisoformat(f"{day}T{start_at}").astimezone()
+                end = start + timedelta(minutes=int(minutes))
+            except ValueError:
+                self.ui.print("[yellow]That date or time didn't look right; try again.[/]")
+                return 2
+            args += [start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")]
+        return self.cmd_review(args)
+
+    def guided_ask(self) -> int:
+        question = self.prompt("What would you like? ")
+        return self.ask(question) if question else 2
+
+    def guided_decide(self) -> int:
+        last = self.last_item if self.last_item and self.last_item.startswith("pr_") else ""
+        hint = f" (Enter for {last})" if last else ""
+        proposal = self.prompt(f"Proposal id, starts with pr_{hint}: ") or last
+        return self.cmd_approve([proposal]) if proposal else 2
+
+    def guided_status(self) -> int:
+        hint = f" (Enter for {self.last_item})" if self.last_item else ""
+        item = self.prompt(f"Id of a review (wf_), run (run_) or change (pr_){hint}: ") or self.last_item
+        return self.cmd_runs([item]) if item else 2
+
+    def guided_files(self) -> int:
+        folder = self.prompt("Folder (Enter for /projects): ") or "/projects"
+        return self.cmd_files([folder])
+
+    def cmd_help(self, args: list[str]) -> int:
+        self.ui.print("[bold]Easiest:[/] press Enter for the menu and type a number.\n")
+        self.ui.print("[bold]Ask in plain English[/] (uses the agent), for example:")
+        self.ui.print("  [cyan]What's missing for my ATLAS review?[/]")
+        self.ui.print("  [cyan]Prepare my Friday review for ATLAS[/]\n")
+        self.ui.print("[bold]Or use the fixed workflow[/] (no AI): [cyan]/readiness ATLAS[/], "
+                      "[cyan]/review ATLAS 2026-12-05[/]\n")
+        self.ui.print("[bold]Commands[/]")
+        for command in self.commands.values():
+            self.ui.print(Text.assemble(("  " + command.usage.ljust(44), "cyan"), command.summary))
+        self.ui.print(f"\n[dim]API {self.config.api_url} (DOCUMENTAGENT_API_URL), "
+                      f"agent {self.config.agent_url} (DOCUMENTAGENT_AGENT_URL)[/]")
+        return 0
+
+    # --- account ----------------------------------------------------------------
+
+    def cmd_login(self, args: list[str]) -> int:
+        if self.session:
+            self.ui.print(Text(f"Already signed in as {self.session['email']}. Use /logout to switch."))
+            return 0
+        if len(args) > 1:
+            return self.usage("login")
+        if args[:1] == ["--token"]:
+            token = self.prompt("Paste your session token: ")
+        else:
+            name = (args[0] if args else self.prompt("Name to sign in as (dev sign-in, e.g. alice): ")).lower()
+            if not DEV_NAME.fullmatch(name):
+                self.ui.print("[yellow]Use 1-32 lowercase letters, digits, - or _, starting with a letter.[/]")
+                return 2
+            token = f"dev:{name}"
+        if not token:
+            return 2
+
+        self.session = Session(token=token, email="")
+        try:
+            me = self.api.whoami()  # the server decides who this token is
+        except ApiError:
+            self.session = None
+            raise
+        self.session = Session(token=token, email=str(me.get("id", "")))
+        self.store.save(self.config.api_url, self.session)
+        self.ui.print(Text.assemble(("[done] ", "bold green"), f"Signed in as {self.session['email']}"))
+        return 0
+
+    def cmd_logout(self, args: list[str]) -> int:
+        if not self.session:
+            self.ui.print("You're not signed in.")
+            return 0
+        self.store.clear(self.config.api_url)
+        self.session = None
+        self.clarifying_run = None
+        self.ui.print("[green]\\[done][/] Signed out on this device.")
+        return 0
+
+    def cmd_whoami(self, args: list[str]) -> int:
+        if not self.require_login():
+            return 1
+        me = self.api.whoami()
+        self.ui.print(Text.assemble("The server says you are ", (str(me.get("id", "?")), "green")))
+        return 0
+
+    # --- fixed workflows (no AI) ---------------------------------------------------
+
+    def cmd_readiness(self, args: list[str]) -> int:
+        if len(args) != 1:
+            return self.usage("readiness")
+        if not self.require_login():
+            return 1
+        project = args[0].upper()
+        return self.run_workflow("review_readiness", {"project_key": project},
+                                 f"Checking what's missing for the {project} review")
+
+    def cmd_review(self, args: list[str]) -> int:
+        if len(args) not in (2, 4) or not DATE.fullmatch(args[1]):
+            self.ui.print(Text("Meeting times are optional, RFC 3339 with an offset, "
+                               "e.g. 2026-12-05T10:00:00-05:00", style="dim"))
+            return self.usage("review")
+        if not self.require_login():
+            return 1
+        project, date = args[0].upper(), args[1]
+        inputs: dict[str, Any] = {"project_key": project, "review_date": date}
+        if len(args) == 4:
+            inputs["schedule_meeting"] = {"start": args[2], "end": args[3]}
+        return self.run_workflow("prepare_project_review", inputs, f"Preparing the {project} review for {date}")
+
+    def run_workflow(self, scenario: str, inputs: dict[str, Any], title: str) -> int:
+        self.ui.print(Text.assemble((title, "bold"), (" (fixed workflow, no AI)", "dim")))
+        with self.ui.working("(-,-) reading notes, issues and meetings..."):
+            workflow = self.api.start_workflow(scenario, inputs, idempotency_key=f"cli:{uuid.uuid4()}")
+        return self.show_workflow(workflow, decide=True)
+
+    def show_workflow(self, workflow: dict[str, Any], *, decide: bool) -> int:
+        workflow_id = str(workflow.get("workflow_id"))
+        self.last_item = workflow_id
+        for step in workflow.get("steps") or []:
+            self.ui.print(step_line(step))
+        status = str(workflow.get("status"))
+
+        if status == "failed" and workflow.get("error"):
+            self.ui.print(owl("worried", failed_step_block(workflow)))
+            return 1
+        if workflow.get("scenario") == "review_readiness" and workflow.get("result"):
+            self.ui.print(readiness_summary(workflow["result"]))
+        if status == "awaiting_approval" and workflow.get("proposal_id"):
+            if decide:
+                return self.review_proposal(str(workflow["proposal_id"]))
+            self.ui.print(Text(f"Decide with /approve {workflow['proposal_id']} or /reject {workflow['proposal_id']}",
+                               style="yellow"))
+        self.ui.print(owl(self.workflow_mood(workflow), status_line(status, f"Workflow {workflow_id}")))
+        return 0 if status in GOOD_ENDINGS or status == "cancelled" else 1
+
+    # --- approvals ---------------------------------------------------------------
+
+    def review_proposal(self, proposal_id: str) -> int:
+        """Show the exact change and send the user's decision. The API enforces it."""
+        proposal = self.api.get_proposal(proposal_id)
+        self.last_item = proposal_id
+        if proposal.get("status") != "awaiting_approval":
+            return self.show_proposal_result(proposal)
+
+        self.ui.print()
+        self.ui.print(proposal_panel(proposal))
+        while True:
+            try:
+                answer = self.ui.ask("Approve this exact change? \\[a]pprove / \\[r]eject / \\[l]ater: ")
+            except EOFError:
+                answer = "l"
+            answer = answer.strip().lower()
+            if answer in {"a", "approve", "r", "reject", "l", "later"}:
+                break
+            self.ui.print("Please type a, r or l.")
+        if answer.startswith("l"):
+            self.ui.print(Text(f"Left waiting; nothing saved. Decide later with /approve {proposal_id} "
+                               f"or /reject {proposal_id}.", style="yellow"))
+            return 0
+        return self.decide(proposal, "approve" if answer.startswith("a") else "reject")
+
+    def decide(self, proposal: dict[str, Any], decision: str) -> int:
+        proposal_id = str(proposal["proposal_id"])
+        with self.ui.working("Saving, then reading it back to check..." if decision == "approve" else "Rejecting..."):
+            result = self.api.decide(proposal_id, decision, int(proposal["version"]), str(proposal["proposal_hash"]))
+        return self.show_proposal_result(result)
+
+    def show_proposal_result(self, proposal: dict[str, Any]) -> int:
+        for line in outcome_lines(proposal):
+            self.ui.print(line)
+        status = str(proposal.get("status"))
+        self.ui.print(owl(mood_for(status), status_line(status, f"Proposal {proposal.get('proposal_id')}")))
+        return 0 if status in GOOD_ENDINGS else 1
+
+    def cmd_approve(self, args: list[str]) -> int:
+        if len(args) != 1:
+            return self.usage("approve")
+        if not self.require_login():
+            return 1
+        return self.review_proposal(args[0])
+
+    def cmd_reject(self, args: list[str]) -> int:
+        if len(args) != 1:
+            return self.usage("reject")
+        if not self.require_login():
+            return 1
+        proposal = self.api.get_proposal(args[0])
+        if proposal.get("status") != "awaiting_approval":
+            return self.show_proposal_result(proposal)
+        return self.decide(proposal, "reject")
+
+    # --- the agent ---------------------------------------------------------------
+
+    def ask(self, message: str) -> int:
+        if not self.require_login():
+            return 1
+        client_request_id = f"cli:{uuid.uuid4()}"
+        answering = self.clarifying_run
+        try:
+            with self.ui.working("(-,-) the owl is thinking... (Ctrl+C to cancel)"):
+                if answering:
+                    run = self.agent.answer(answering, message)
+                else:
+                    run = self.agent.start_run(message, client_request_id)
+        except KeyboardInterrupt:
+            self.clarifying_run = None
+            return self.cancel_waiting(answering, client_request_id)
+        self.clarifying_run = None
+        return self.show_run(run, interactive=True)
+
+    def cancel_waiting(self, run_id: str | None, client_request_id: str) -> int:
+        """Ctrl+C while the agent was working: cancel on the server, then show where it stopped."""
+        self.ui.print("\n[yellow]\\[cancelling][/] Asking the agent to stop...")
+        run = self.agent.cancel_run(run_id) if run_id else self.agent.cancel_request(client_request_id)
+        for _ in range(self.max_polls):
+            if run.get("status") != "running":
+                break
+            self.sleep(self.poll_interval)
+            run = self.agent.get_run(str(run["run_id"]))
+        self.show_run(run, interactive=False)
+        return 130
+
+    def show_run(self, run: dict[str, Any], *, interactive: bool) -> int:
+        run_id = str(run.get("run_id"))
+        self.last_item = run_id
+        for step in run.get("steps") or []:
+            self.ui.print(agent_step_line(step))
+        if run.get("answer"):
+            self.ui.print()
+            self.ui.print(Markdown(str(run["answer"])))
+
+        status = str(run.get("status"))
+        if status == "awaiting_clarification":
+            if interactive:
+                self.clarifying_run = run_id
+                self.ui.print(Text("\nType your answer (or /new to start over).", style="yellow"))
+            else:
+                self.ui.print(Text(f"\nThe agent is waiting for your answer on {run_id}.", style="yellow"))
+            return 0
+        if status == "awaiting_approval" and run.get("proposal_id"):
+            if interactive:
+                return self.review_proposal(str(run["proposal_id"]))
+            self.ui.print(Text(f"Decide with /approve {run['proposal_id']}", style="yellow"))
+            return 0
+        said = status_line(status, f"Run {run_id}")
+        if status == "failed":
+            said.append("\nWhat to do: try again in a minute, or use the fixed workflow (/readiness, /review), "
+                        "which doesn't need the agent.", style="dim")
+        elif status == "stopped":
+            said.append("\nWhat to do: ask something narrower, or use /readiness or /review.", style="dim")
+        self.ui.print(owl(mood_for(status), said))
+        return 0 if status in GOOD_ENDINGS or status == "running" else 1
+
+    @staticmethod
+    def workflow_mood(workflow: dict[str, Any]) -> str:
+        """Readiness with something missing is a calm 'heads up', not a celebration."""
+        result = workflow.get("result") or {}
+        if workflow.get("status") == "completed" and isinstance(result, dict) and result.get("missing"):
+            return "calm"
+        return mood_for(str(workflow.get("status")))
+
+    def cmd_quit(self, args: list[str]) -> int:
+        self.quit_requested = True
+        return 0
+
+    def cmd_new(self, args: list[str]) -> int:
+        self.clarifying_run = None
+        self.ui.print("[dim]Started over. Your next message starts a new request.[/]")
+        return 0
+
+    # --- runs, cancel ---------------------------------------------------------------
+
+    def cmd_runs(self, args: list[str]) -> int:
+        item_id = args[0] if args else self.last_item
+        if not item_id:
+            self.ui.print("Nothing yet in this session. Usage: /runs <id>")
+            return 2
+        if not self.require_login():
+            return 1
+        if item_id.startswith("run_"):
+            return self.show_run(self.agent.get_run(item_id), interactive=False)
+        if item_id.startswith("pr_"):
+            return self.show_proposal_result(self.api.get_proposal(item_id))
+        return self.show_workflow(self.api.get_workflow(item_id), decide=False)
+
+    def cmd_cancel(self, args: list[str]) -> int:
+        item_id = args[0] if args else self.last_item
+        if not item_id:
+            self.ui.print("Nothing to cancel. Usage: /cancel <id>")
+            return 2
+        if not self.require_login():
+            return 1
+        if item_id.startswith("run_"):
+            self.clarifying_run = None
+            run = self.agent.cancel_run(item_id)
+            self.ui.print(owl("calm", status_line(str(run.get("status")), f"Run {item_id}")))
+            return 0
+        if item_id.startswith("pr_"):
+            self.ui.print("A proposal isn't cancelled; reject it instead: /reject " + item_id)
+            return 2
+        workflow = self.api.cancel_workflow(item_id)
+        self.ui.print(owl("calm", status_line(str(workflow.get("status")), f"Workflow {item_id}")))
+        return 0
+
+    # --- other ------------------------------------------------------------------------
+
+    def cmd_files(self, args: list[str]) -> int:
+        path = args[0] if args else "/"
+        with self.ui.working("Loading files..."):
+            files = self.api.list_files(path)
+        self.ui.print(files_table(path, files))
+        return 0
+
+    def cmd_meeting(self, args: list[str]) -> int:
+        if len(args) != 3:
+            self.ui.print(Text("Times are RFC 3339 with an offset, e.g. 2026-11-27T10:00:00-05:00", style="dim"))
+            return self.usage("meeting")
+        title, start, end = args
+        self.ui.print("  [cyan]\\[working][/] Create calendar event, save notes document, open follow-up issue")
+        with self.ui.working("Working..."):
+            result = self.api.create_meeting(title, start, end)
+        event, document, issue = result["event"], result["document"], result["issue"]
+        self.ui.print(Text.assemble(("  [done] ", "green"),
+                                    f"Calendar event: {event.get('title')} ({event.get('start')} to {event.get('end')})"))
+        self.ui.print(Text.assemble(("  [done] ", "green"), f"Notes document: {document.get('path')}"))
+        self.ui.print(Text.assemble(("  [done] ", "green"), f"Follow-up issue: {issue.get('title')}"))
+        return 0
+
+    def cmd_health(self, args: list[str]) -> int:
+        code = 0
+        services: tuple[tuple[str, ApiClient | AgentClient], ...] = (("API", self.api), ("Agent", self.agent))
+        for name, service in services:
+            try:
+                body = service.health()
+                self.ui.print(Text.assemble(("[done] ", "green"),
+                                            f"{name} is up: {body.get('status', 'ok')} ({service.base_url})"))
+            except ApiError as error:
+                code = 1
+                self.ui.print(Text.assemble(("[failed] ", "red"), f"{name} not reachable: {error.message}"))
+        return code
+
+    # --- helpers --------------------------------------------------------------------
+
+    def require_login(self) -> bool:
+        if self.session:
+            return True
+        self.ui.print("[yellow]You're not signed in.[/] Run /login <name> first.")
+        return False
+
+    def prompt(self, text: str) -> str:
+        try:
+            return self.ui.ask(text).strip()
+        except EOFError:
+            return ""
+
+
+def _enable_line_editing(words: list[str]) -> None:
+    """Arrow-key history and Tab completion for /commands, when readline exists."""
+    try:
+        import readline
+    except ImportError:
+        return
+
+    def complete(text: str, state: int) -> str | None:
+        matches = [w for w in words if w.startswith(text)]
+        return matches[state] if state < len(matches) else None
+
+    readline.set_completer(complete)
+    readline.set_completer_delims(" ")
+    if "libedit" in (readline.__doc__ or ""):
+        readline.parse_and_bind("bind ^I rl_complete")
+    else:
+        readline.parse_and_bind("tab: complete")
+
+
+def next_friday(today: date) -> date:
+    """The coming Friday (a week ahead if today is Friday)."""
+    return today + timedelta(days=(4 - today.weekday()) % 7 or 7)
+
+
+def part_of_day(hour: int) -> str:
+    if hour < 12:
+        return "Good morning"
+    if hour < 17:
+        return "Good afternoon"
+    return "Good evening"

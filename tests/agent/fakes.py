@@ -82,6 +82,10 @@ class FakeApi:
             raise self.error
         return {**PROPOSAL, "status": self.proposal_status}
 
+    def csrf_token(self) -> str:
+        self.calls.append(("csrf_token", None))
+        return f"csrf-{self.user}"
+
     def list_projects(self) -> list[str]:
         self.calls.append(("list_projects", None))
         if self.error:

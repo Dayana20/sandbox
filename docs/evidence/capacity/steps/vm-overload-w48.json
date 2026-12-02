@@ -1,0 +1,149 @@
+{
+ "meta": {
+  "scenario": "overload",
+  "commit": "cb35988",
+  "date": "2026-12-01T21:43:09+00:00",
+  "environment": "disposable OCI VM dsa-m2-lab (loopback, generator on the VM)",
+  "provider_mode": "controlled: in-memory storage (50 ms read), calendar and tracker",
+  "model_mode": "scripted, 300 ms per turn",
+  "elapsed_seconds": 119.8,
+  "seed": 7,
+  "timeout_seconds": 70,
+  "duration": 120,
+  "api_rps": 5.0,
+  "tasks_per_min": 0,
+  "users": 10
+ },
+ "counts": {
+  "api_attempted": 600,
+  "api_successful": 600,
+  "api_unexpected_errors": 0,
+  "api_no_answer": 0,
+  "api_4xx": 0,
+  "tasks_attempted": 289,
+  "tasks_accepted": 25,
+  "tasks_rejected_overloaded": 264,
+  "tasks_completed_correctly": 25,
+  "tasks_failed": 0,
+  "tasks_pending_at_cutoff": 0,
+  "isolation_checks": 25,
+  "isolation_failures": 0,
+  "duplicate_checks": 0,
+  "duplicate_failures": 0
+ },
+ "throughput": {
+  "api_offered_rps": 5.01,
+  "api_successful_rps": 5.01,
+  "tasks_started_per_min": 12.52,
+  "tasks_correct_per_min": 12.52
+ },
+ "latency": {
+  "ordinary_api_ms": {
+   "n": 600,
+   "p50": 13.5,
+   "p95": 610.5,
+   "p99": 1306.4,
+   "max": 1916.6
+  },
+  "provider_api_ms": {
+   "n": 0,
+   "p50": null,
+   "p95": null,
+   "p99": null,
+   "max": null
+  },
+  "agent_completion_ms": {
+   "n": 25,
+   "p50": 3319.3,
+   "p95": 11786.0,
+   "p99": 11816.6,
+   "max": 11816.6
+  },
+  "agent_rejection_ms": {
+   "n": 264,
+   "p50": 893.2,
+   "p95": 10490.9,
+   "p99": 10589.8,
+   "max": 10601.7
+  },
+  "schedule_lag_ms": {
+   "n": 889,
+   "p50": 0.4,
+   "p95": 87.3,
+   "p99": 197.9,
+   "max": 897.8
+  }
+ },
+ "capacity": {
+  "peak_memory_mib": null,
+  "max_cpu_pct": null,
+  "samples": 0
+ },
+ "server_side": {
+  "agent_runs_started": 25.0,
+  "agent_rejected": 264.0,
+  "agent_duplicates": 0.0,
+  "api_requests": 779.0,
+  "api_5xx": 0.0
+ },
+ "slo_results": [
+  {
+   "indicator": "Ordinary API p95",
+   "target": "< 500 ms",
+   "measured": 610.5,
+   "n": 600,
+   "result": "FAIL"
+  },
+  {
+   "indicator": "Ordinary API p99",
+   "target": "< 1000 ms",
+   "measured": 1306.4,
+   "n": 600,
+   "result": "FAIL (only 600 samples; not reliable)"
+  },
+  {
+   "indicator": "Unexpected API failures (5xx + no answer)",
+   "target": "< 1 %",
+   "measured": 0.0,
+   "n": 600,
+   "result": "pass"
+  },
+  {
+   "indicator": "First useful agent feedback p95 (backend: the run's answer)",
+   "target": "< 5000 ms",
+   "measured": 11786.0,
+   "n": 25,
+   "result": "FAIL"
+  },
+  {
+   "indicator": "Agent completion p95 (no approval wait in S2)",
+   "target": "< 60000 ms",
+   "measured": 11786.0,
+   "n": 25,
+   "result": "pass"
+  },
+  {
+   "indicator": "Correctly completed tasks (accepted only; overload)",
+   "target": ">= 95 %",
+   "measured": 100.0,
+   "n": 25,
+   "result": "pass"
+  },
+  {
+   "indicator": "Cross-user leaks and duplicate runs",
+   "target": "0 (hard gate)",
+   "measured": 0,
+   "n": 25,
+   "result": "pass"
+  }
+ ],
+ "task_failure_reasons": {
+  "run not accepted (429)": 264
+ },
+ "scenario_result": {
+  "waves": 6,
+  "concurrent_per_wave": 48,
+  "recovered_after_seconds": 1.51
+ },
+ "calls_omitted": 889
+}

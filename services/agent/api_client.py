@@ -3,6 +3,7 @@ from typing import Any, Protocol
 import requests
 
 from app.observability.events import current_request_id
+from services.agent.auth import SESSION_COOKIE, Credential
 
 
 class ApiError(Exception):
@@ -36,21 +37,33 @@ class ExecutionApi(Protocol):
 
     def cancel_workflow(self, workflow_id: str) -> dict[str, Any]: ...
 
+    def csrf_token(self) -> str: ...
+
 
 class HttpExecutionApi:
     """
         Calls the execution API as the signed-in user.
 
-        The user's Authorization header is forwarded unchanged. The agent has
-        no credentials of its own, so it can only do what that user could do
-        through the API, and the API decides who the user is.
+        The user's credential is forwarded unchanged: the Authorization
+        header, or only the API's session cookie with its CSRF token
+        (services/agent/auth.py). The agent has no credentials of its own, so
+        it can only do what that user could do through the API, and the API
+        decides who the user is.
     """
 
-    def __init__(self, base_url: str, authorization: str, timeout: int = 30):
+    def __init__(self, base_url: str, credential: "str | Credential", timeout: int = 30):
         self.base_url = base_url
         self.timeout = timeout
         self.session = requests.Session()
-        self.session.headers["Authorization"] = authorization
+        if isinstance(credential, str):
+            credential = Credential(authorization=credential)
+        if credential.authorization:
+            self.session.headers["Authorization"] = credential.authorization
+        elif credential.session_cookie:
+            # Only this one cookie, set as a header so no other cookie goes along.
+            self.session.headers["Cookie"] = f"{SESSION_COOKIE}={credential.session_cookie}"
+            if credential.csrf_token:
+                self.session.headers["X-CSRF-Token"] = credential.csrf_token
 
     def whoami(self) -> str:
         return str(self._call("GET", "/v1/whoami")["id"])
@@ -80,6 +93,13 @@ class HttpExecutionApi:
 
     def cancel_workflow(self, workflow_id: str) -> dict[str, Any]:
         return self._call("POST", f"/v1/workflows/{workflow_id}/cancel")
+
+    def csrf_token(self) -> str:
+        """The session's CSRF token, from GET /v1/me (cookie sessions only)."""
+        token = self._call("GET", "/v1/me").get("csrf_token")
+        if not isinstance(token, str) or not token:
+            raise ApiError(None, "bad_response", "The API did not return a CSRF token")
+        return token
 
     def _call(self, method: str, path: str, **kwargs: Any) -> Any:
         # The agent's request id goes along, so the API's access line for this

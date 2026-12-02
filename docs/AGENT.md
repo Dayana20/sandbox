@@ -25,6 +25,7 @@ uvicorn app.main:app --port 8000
 export DATABASE_URL=sqlite:///./local.db EXECUTION_API_URL=http://127.0.0.1:8000
 export AGENT_MODEL_PROVIDER=anthropic AGENT_MODEL_NAME=<model id> ANTHROPIC_API_KEY=...
 #   or: AGENT_MODEL_PROVIDER=openai AGENT_MODEL_NAME=<model id> OPENAI_API_KEY=...
+#   for an OpenAI reasoning model such as gpt-6-luna also: AGENT_OPENAI_REASONING_EFFORT=none
 uvicorn services.agent.app:create_app --factory --port 8001
 
 # 3. Ask it something
@@ -50,7 +51,12 @@ Without a model key, `AGENT_MODEL_PROVIDER=fake` (the default) starts the servic
 
 Run requests can also get `429 overloaded` (over the concurrency limit; retry with the same `client_request_id`) and `503 agent_paused` (the operator's stop switch).
 
-Every run route needs `Authorization`. The agent forwards it to the execution API and asks `GET /v1/whoami` who the caller is; it never takes a user id from the body or from the model. Another user's run id is `404`. Errors use the usual body `{"error": {"code", "message"}}`.
+Every run route needs a credential, and the agent never decides who the caller is: it forwards the credential to the execution API and asks `GET /v1/whoami` on every request, so a signed-out or revoked session fails at both services at once. It never takes a user id from the body or from the model.
+
+- **CLI:** `Authorization` header, forwarded unchanged.
+- **Browser:** the API's session cookie `local_slack_session`; only that cookie is forwarded, never the others. A POST with the cookie must also send `X-CSRF-Token`, the value `GET /v1/me` returns for the session; the agent checks it before any work (`403 csrf_failed` otherwise) and forwards it, so the API checks it again on each write. Reads need no token.
+
+If both are sent, `Authorization` is used. Code: `services/agent/auth.py`; tests: `tests/agent/test_cookie_auth.py`, `tests/agent/test_app_controls.py`. Another user's run id is `404`. Errors use the usual body `{"error": {"code", "message"}}`.
 
 A run looks like this:
 

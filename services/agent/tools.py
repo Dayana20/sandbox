@@ -143,8 +143,43 @@ def _api_error(exc: ApiError) -> ToolOutcome:
     )
 
 
+def check_project_key(api: ExecutionApi, key: str) -> ToolOutcome | None:
+    """
+        A key that names no project but is contained in several (EVX1 when only
+        EVX1-API and EVX1-WEB exist) is ambiguous: refuse before any workflow
+        runs, so the model has to ask. An exact key, or one that matches
+        nothing at all (a new project), goes ahead. One storage listing, not a
+        model turn. If the listing fails, the workflow runs and reports its own
+        errors.
+    """
+    try:
+        keys = api.list_projects()
+    except ApiError:
+        return None
+    if any(k.upper() == key.upper() for k in keys):
+        return None
+    candidates = matching_projects(keys, key)
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        message = (f"There is no project {key}; {candidates[0]} is the only close match. "
+                   "Ask the user whether they mean it before using it.")
+    else:
+        message = (f"There is no project {key}, but these all match: {', '.join(candidates)}. "
+                   "Ask the user which one they mean with ask_user.")
+    return ToolOutcome(
+        ok=False,
+        content=_content({"error": {"code": "ambiguous_project", "message": message, "matches": candidates}}),
+        error_code="ambiguous_project",
+        matches=tuple(candidates) if len(candidates) > 1 else (candidates[0], key),
+    )
+
+
 def run_review_readiness(api: ExecutionApi, args: ToolInput, idempotency_key: str) -> ToolOutcome:
     assert isinstance(args, ReviewReadinessInput)
+    refused = check_project_key(api, args.project_key)
+    if refused is not None:
+        return refused
     try:
         workflow = api.start_workflow("review_readiness", {"project_key": args.project_key}, idempotency_key)
     except ApiError as exc:
@@ -161,6 +196,9 @@ def run_prepare_review(api: ExecutionApi, args: ToolInput, idempotency_key: str)
                                         "message": "Give both meeting_start and meeting_end, or neither"}}),
             error_code="invalid_arguments",
         )
+    refused = check_project_key(api, args.project_key)
+    if refused is not None:
+        return refused
     inputs: dict[str, Any] = {"project_key": args.project_key, "review_date": args.review_date}
     if args.meeting_start is not None:
         inputs["schedule_meeting"] = {"start": args.meeting_start, "end": args.meeting_end}
@@ -259,10 +297,11 @@ TOOLS: dict[str, Tool] = {
         Tool(
             name="find_projects",
             description=(
-                "Find which project keys match the name the user used (the folders under /projects "
-                "in storage). Call it before the other tools whenever the user did not give an exact "
-                "key. If more than one key matches, you must ask the user which one with ask_user; "
-                "the other tools refuse an ambiguous key until the user has answered. Changes nothing."
+                "Find which project keys match a name the user used (the folders under /projects "
+                "in storage). Only for a name that is not a key, such as 'the website'. If the user "
+                "gave a key such as ATLAS or EVX8AA6Y, skip this tool and use the key directly. If more "
+                "than one key matches, you must ask the user which one with ask_user; the other tools "
+                "refuse an ambiguous key until the user has answered. Changes nothing."
             ),
             input_model=FindProjectsInput,
             side_effects="none",

@@ -121,6 +121,28 @@ def test_connection_and_replay(client):
     assert c.get("/v1/connections/trello").json() == {"status": "not_connected"}
 
 
+def test_trello_disconnect_uses_signed_request_and_retries(client, monkeypatch):
+    c, _, _, _, _ = client
+    alice = sign_in(c)
+    assert finish(c, start(c, alice)).status_code == 200
+    upstream = Mock(status_code=503)
+    signed = Mock()
+    signed.delete.return_value = upstream
+    factory = Mock(return_value=signed)
+    monkeypatch.setattr(oauth, "client", factory)
+    headers = {"X-CSRF-Token": alice.csrf_token}
+    response = c.post("/v1/connections/trello/disconnect", headers=headers)
+    assert response.status_code == 502
+    assert c.get("/v1/connections/trello").json() == {"status": "revocation_pending"}
+    assert factory.call_args.kwargs["resource_owner_key"] == "private-token"
+    assert signed.delete.call_args.kwargs["allow_redirects"] is False
+    upstream.status_code = 200
+    response = c.post("/v1/connections/trello/disconnect", headers=headers)
+    assert response.json() == {"status": "disconnected", "provider_revocation": "confirmed"}
+    assert c.app.state.user_connection_store._connections[(alice.user_id, "issues")].refresh_token_encrypted == ""
+    assert c.get("/v1/connections/trello").json() == {"status": "not_connected"}
+
+
 def test_local_picker_uses_the_connected_users_lists(client, monkeypatch):
     c, _, _, _, _ = client
     session = sign_in(c)

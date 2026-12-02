@@ -104,6 +104,24 @@ def test_connection_and_replay(client):
     assert c.get("/v1/connections/calendar").json() == {"status": "not_connected"}
 
 
+def test_calendar_disconnect_is_local_only(client, monkeypatch):
+    c, _, claims, _ = client
+    alice = sign_in(c)
+    state = start(c, alice, claims)
+    assert finish(c, state).status_code == 200
+    pending_state = start(c, alice, claims)
+    assert c.post("/v1/connections/calendar/disconnect").status_code == 403
+    result = c.post(
+        "/v1/connections/calendar/disconnect", headers={"X-CSRF-Token": alice.csrf_token}
+    )
+    assert result.status_code == 200
+    assert result.json()["provider_revocation"] == "manual"
+    assert c.get("/v1/connections/calendar").json()["status"] == "not_connected"
+    assert finish(c, pending_state).status_code == 400
+    assert c.app.state.user_connection_store._connections[(alice.user_id, "calendar")].refresh_token_encrypted == ""
+    assert finish(c, start(c, alice, claims)).status_code == 200
+
+
 @pytest.mark.parametrize("bad_claims", [
     {"nonce": "wrong"}, {"sub": ""}, {"email_verified": False}, {"email": ""},
 ])

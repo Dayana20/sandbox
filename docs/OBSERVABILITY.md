@@ -17,7 +17,7 @@ This answers four questions for the two services (execution API on 8000, agent o
 
 ### Why not Prometheus, Grafana and Loki on the VM
 
-The VM has 1 GB of RAM (about 952 MiB usable) and already runs the API (container limit 650 MiB) and Nginx, and is about to take PostgreSQL and the agent. A Prometheus + Grafana + Loki stack needs several hundred MB on its own. So production uses only what the services already run: counters in each process, `/metrics` on the loopback ports, structured lines in `docker compose logs`, and two small scripts that read them. They cost no extra process unless the alert checker runs (about 30 MB of Python, one request pair every 30 s).
+The VM has 1 GB of RAM (about 952 MiB usable) and runs the API (production container limit 512 MiB, `compose.production.yaml`), the agent (192 MiB), PostgreSQL and Nginx. A Prometheus + Grafana + Loki stack needs several hundred MB on its own. So production uses only what the services already run: counters in each process, `/metrics` on the loopback ports, structured lines in `docker logs`, and two small scripts that read them. They cost no extra process unless the alert checker runs (about 30 MB of Python, one request pair every 30 s).
 
 `/metrics` is in the Prometheus text format on purpose. If the team later wants graphs, a Prometheus or Grafana Agent running on a laptop, through an SSH tunnel, can scrape it unchanged. Nothing is sent to a third-party service and nothing costs money.
 
@@ -75,14 +75,14 @@ The API runs one uvicorn worker (`--workers 1` in the Dockerfile), so one proces
 
 | What | Command (on the VM, in `~/sandbox`) |
 | --- | --- |
-| API access, failure and internal-error lines | `sudo docker compose logs api` (grep `request_id=<id>`) |
-| Agent events (JSON, one per line) | `sudo docker compose logs agent` once Yashwanth adds the service (section 9) |
+| API access, failure and internal-error lines | `sudo docker logs document-storage-api 2>&1` (grep `request_id=<id>`) |
+| Agent events (JSON, one per line) | `sudo docker logs document-storage-agent 2>&1` |
 | API metrics | `curl -s http://127.0.0.1:8000/metrics` |
 | Agent metrics | `curl -s http://127.0.0.1:8001/metrics` |
 | Nginx | `/var/log/nginx/access.log`, `/var/log/nginx/error.log` |
 | Alert history | `docs/evidence/observability/alerts.jsonl` where the checker runs |
 
-Docker keeps container logs in its json-file driver. To bound disk use on the VM, set rotation in `compose.yaml` (`logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}`); this is in Yashwanth's checklist.
+Docker keeps container logs in its json-file driver. Disk use on the VM is bounded by log rotation in `compose.production.yaml` (json-file, 10 MB × 3 files per container, PR #68).
 
 ## 5. The operations view
 
@@ -95,7 +95,7 @@ It shows: health and release of both services; API requests, rate, 5xx rate and 
 
 Rules it follows: no traffic shows "no traffic", not 100 %. A service that does not answer shows UNKNOWN, not healthy. Its data source is the two `/metrics` routes and nothing else, so anyone with the repo and access to the ports gets the same view.
 
-If it cannot run, the runbook's [fallback](runbooks/observability.md#if-the-operations-view-or-alerts-are-down) uses `curl`, `grep` and `docker compose ps`.
+If it cannot run, the runbook's [fallback](runbooks/observability.md#if-the-operations-view-or-alerts-are-down) uses `curl`, `grep` and `docker ps`.
 
 ## 6. Alerts
 
@@ -119,8 +119,8 @@ Testing delivery end to end is in the runbook: [Alert drill](runbooks/observabil
 | Control | Where it is enforced | Turn on | Turn off | While on |
 | --- | --- | --- | --- | --- |
 | Admission limit | agent, before any model or API call (`services/agent/admission.py`) | always; `AGENT_MAX_CONCURRENT_RUNS` (default 4) | — | A run request over the limit gets `429 overloaded` with `Retry-After: 5`. No queue. The refused request did no work, so a retry with the same `client_request_id` is safe |
-| Agent stop switch | agent, `POST /v1/agent/runs` and `.../messages` | `docker compose exec agent touch /tmp/docstore-agent.paused`, or `AGENT_PAUSED=1` + restart | remove the file, or set 0 + restart | New runs and follow-ups get `503 agent_paused`; nothing reaches the model or the API. Reading runs still works. A run already in progress finishes (at most 60 s) |
-| Write stop switch | execution API, `POST /v1/proposals/{id}/decision` with `approve` (`app/api/routes/v1_workflows.py`) | `docker compose exec api touch /tmp/docstore-writes.paused`, or `WRITES_PAUSED=1` + restart | remove the file, or set 0 + restart | Approvals get `503 writes_paused` before any write; the proposal stays `awaiting_approval` and can be approved after resuming, once. Rejecting, starting workflows and all reads still work. An approval already executing completes; nothing already written is rolled back |
+| Agent stop switch | agent, `POST /v1/agent/runs` and `.../messages` | `sudo docker exec document-storage-agent touch /tmp/docstore-agent.paused`, or `AGENT_PAUSED=1` + restart | remove the file, or set 0 + restart | New runs and follow-ups get `503 agent_paused`; nothing reaches the model or the API. Reading runs still works. A run already in progress finishes (at most 60 s) |
+| Write stop switch | execution API, `POST /v1/proposals/{id}/decision` with `approve` (`app/api/routes/v1_workflows.py`) | `sudo docker exec document-storage-api touch /tmp/docstore-writes.paused`, or `WRITES_PAUSED=1` + restart | remove the file, or set 0 + restart | Approvals get `503 writes_paused` before any write; the proposal stays `awaiting_approval` and can be approved after resuming, once. Rejecting, starting workflows and all reads still work. An approval already executing completes; nothing already written is rolled back |
 
 Only an operator with shell access to the VM can flip a switch. No request, user text or model output can. The pause file lives in the container's `/tmp`, so it is gone after a restart; for a pause that must survive a restart, use the environment variable.
 
@@ -158,20 +158,20 @@ The same policy applies to the unexpected API failure SLO: more than 1 % over a 
 No new code is needed from you. These are configuration steps; every change goes through a PR into `hw3-milestone2`, not straight onto the VM.
 
 1. **Commit:** deploy the commit that merges this PR. Pass `RELEASE=<git short sha>` to both containers (for example `RELEASE=$(git rev-parse --short HEAD)` in the deploy step), then check: `curl -s http://127.0.0.1:8000/metrics | grep build_info` shows that sha.
-2. **Agent container:** add an `agent` service to `compose.yaml` with the same image, `command: python -m uvicorn services.agent.app:create_app --factory --host 0.0.0.0 --port 8001 --no-access-log`, `ports: ["127.0.0.1:8001:8001"]`, `EXECUTION_API_URL=http://api:8000`, `mem_limit: 200m`. The infra tests count `ports:` entries and will need updating in the same PR.
+2. **Agent container:** done in PR #68 (`compose.production.yaml`: the same image digest, port `127.0.0.1:8001`, its own env file, `mem_limit: 192m`).
 3. **No public metrics:** `/metrics` on 8000 and 8001 is read from the VM's loopback. Through Nginx it needs the gateway login like every protected route; to block it from outside entirely, add `location = /metrics { return 404; }` to `infra/nginx/document-storage.conf` (its test will need that location too).
 4. **Settings (names only, values in the VM's `.env`):** `RELEASE`, `AGENT_MAX_CONCURRENT_RUNS=4`, `AGENT_PRICE_INPUT_PER_MTOK`, `AGENT_PRICE_OUTPUT_PER_MTOK` (from the model's price page; note the date in SLO-RESULTS.md), and on whichever machine runs the checker `ALERT_SLACK_WEBHOOK_URL`. Leave `WRITES_PAUSED` and `AGENT_PAUSED` unset.
-5. **Log rotation:** add the `logging` block from section 4 to both services.
+5. **Log rotation:** done in PR #68 for both services.
 6. **Verify after deploy:**
    ```bash
    curl -s http://127.0.0.1:8000/metrics | grep -E 'build_info|requests_total' | head
    curl -s http://127.0.0.1:8001/metrics | grep -E 'build_info|concurrency_limit'
-   sudo docker compose exec api python -m scripts.observability.status --agent http://agent:8001 --window 30
+   sudo docker exec document-storage-api python -m scripts.observability.status --agent http://agent:8001 --window 30
    ```
-7. **Smoke journey (no write, no model spend with the fake model):** one `GET /v1/whoami` and one agent readiness run with `X-Request-ID: smoke-<date>`; then `sudo docker compose logs api agent | grep smoke-<date>` shows the agent's events and the API's access lines with the same id.
-8. **Alert checker:** run on the VM: `sudo docker compose exec -d api python -m scripts.observability.alerts --agent http://agent:8001` (it needs `ALERT_SLACK_WEBHOOK_URL` in the API container's environment), or from a laptop through an SSH tunnel to 8000 and 8001. Then do the [alert drill](runbooks/observability.md#alert-drill).
+7. **Smoke journey (no write, no model spend with the fake model):** one `GET /v1/whoami` and one agent readiness run with `X-Request-ID: smoke-<date>`; then `sudo docker logs document-storage-agent 2>&1 | grep smoke-<date>` and `sudo docker logs document-storage-api 2>&1 | grep smoke-<date>` show the agent's events and the API's access lines with the same id.
+8. **Alert checker:** run on the VM: `sudo docker exec -d document-storage-api python -m scripts.observability.alerts --agent http://agent:8001` (it needs `ALERT_SLACK_WEBHOOK_URL` in the API container's environment), or from a laptop through an SSH tunnel to 8000 and 8001. Then do the [alert drill](runbooks/observability.md#alert-drill).
 9. **Production load measurement:** start from a laptop, not the VM, through the gateway, with `--allow-remote`, `baseline` first, read-only scenarios only, and stop at the first 5xx burst. Never run `overload` against the VM.
-10. **Rollback of this change:** redeploy the previous tag. Nothing in this change alters the database or volumes; turning everything off means not running the checker. If a switch file was left on, `docker compose restart api agent` clears it.
+10. **Rollback of this change:** redeploy the previous image digest with `scripts/deploy_release.py` (PR #68). Nothing in this change alters the database or volumes; turning everything off means not running the checker. If a switch file was left on, `sudo docker restart document-storage-api document-storage-agent` clears it.
 
 ## 10. Not done here, and who owns it
 

@@ -13,6 +13,8 @@
 """
 
 import json
+import os
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -74,6 +76,21 @@ class FakeModel:
         return step(messages) if callable(step) else step
 
 
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.\[\]-]{1,80}$")
+
+
+def _error_detail(response: requests.Response) -> str:
+    try:
+        error = response.json().get("error") or {}
+    except (ValueError, AttributeError):
+        return ""
+    if not isinstance(error, dict):
+        return ""
+    parts = [f"{name}={error[name]}" for name in ("type", "code", "param")
+             if isinstance(error.get(name), str) and _IDENTIFIER.fullmatch(error[name])]
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def _post(url: str, headers: dict[str, str], body: dict[str, Any], timeout: int) -> dict[str, Any]:
     try:
         response = requests.post(url, headers=headers, json=body, timeout=timeout)
@@ -82,8 +99,10 @@ def _post(url: str, headers: dict[str, str], body: dict[str, Any], timeout: int)
     if response.status_code == 429:
         raise ModelError("model rate limited (429)")
     if response.status_code >= 400:
-        # Status only: the body can echo parts of the request.
-        raise ModelError(f"model returned HTTP {response.status_code}")
+        # The status, plus the provider's error type, code and the parameter
+        # it names, when they are short identifiers. Never its message, which
+        # can echo parts of the request.
+        raise ModelError(f"model returned HTTP {response.status_code}{_error_detail(response)}")
     try:
         data = response.json()
     except ValueError:
@@ -98,14 +117,19 @@ class AnthropicModel:
 
     URL = "https://api.anthropic.com/v1/messages"
 
-    def __init__(self, api_key: str, model_name: str, timeout: int = 30, max_output_tokens: int = 1024):
+    def __init__(self, api_key: str, model_name: str, timeout: int = 30, max_output_tokens: int = 1024,
+                 reasoning_effort: str | None = None):
         self.api_key = api_key
         self.name = model_name
         self.timeout = timeout
         self.max_output_tokens = max_output_tokens
+        # Reasoning models refuse function tools in Chat Completions unless
+        # this is set (to "none"); older models refuse the parameter itself,
+        # so it is sent only when configured (AGENT_OPENAI_REASONING_EFFORT).
+        self.reasoning_effort = reasoning_effort
 
     def next_turn(self, system: str, messages: Sequence[dict[str, Any]], tools: Sequence[Tool]) -> ModelTurn:
-        body = {
+        body: dict[str, Any] = {
             "model": self.name,
             "max_tokens": self.max_output_tokens,
             "system": system,
@@ -169,14 +193,19 @@ class OpenAIModel:
 
     URL = "https://api.openai.com/v1/chat/completions"
 
-    def __init__(self, api_key: str, model_name: str, timeout: int = 30, max_output_tokens: int = 1024):
+    def __init__(self, api_key: str, model_name: str, timeout: int = 30, max_output_tokens: int = 1024,
+                 reasoning_effort: str | None = None):
         self.api_key = api_key
         self.name = model_name
         self.timeout = timeout
         self.max_output_tokens = max_output_tokens
+        # Reasoning models refuse function tools in Chat Completions unless
+        # this is set (to "none"); older models refuse the parameter itself,
+        # so it is sent only when configured (AGENT_OPENAI_REASONING_EFFORT).
+        self.reasoning_effort = reasoning_effort
 
     def next_turn(self, system: str, messages: Sequence[dict[str, Any]], tools: Sequence[Tool]) -> ModelTurn:
-        body = {
+        body: dict[str, Any] = {
             "model": self.name,
             "max_completion_tokens": self.max_output_tokens,
             "messages": [{"role": "system", "content": system}, *self._messages(messages)],
@@ -185,6 +214,8 @@ class OpenAIModel:
                 for t in tools
             ],
         }
+        if self.reasoning_effort:
+            body["reasoning_effort"] = self.reasoning_effort
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         data = _post(self.URL, headers, body, self.timeout)
 
@@ -243,7 +274,8 @@ def build_model(provider: str, model_name: str | None, anthropic_key: str | None
     if provider == "openai":
         if not openai_key or not model_name:
             raise ValueError("AGENT_MODEL_PROVIDER=openai needs OPENAI_API_KEY and AGENT_MODEL_NAME")
-        return OpenAIModel(openai_key, model_name, timeout)
+        return OpenAIModel(openai_key, model_name, timeout,
+                           reasoning_effort=os.getenv("AGENT_OPENAI_REASONING_EFFORT") or None)
     if provider == "fake":
         # A deployment without a model key still starts and answers honestly.
         return FakeModel([ModelTurn(text="The agent is running without a language model (AGENT_MODEL_PROVIDER=fake).")])
