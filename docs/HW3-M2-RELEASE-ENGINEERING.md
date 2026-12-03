@@ -21,6 +21,7 @@ here has been published or deployed. Evidence is in
 | Part | File | Changes with a release |
 | --- | --- | --- |
 | API and agent: one image digest, two containers | `compose.production.yaml` | Yes, together |
+| Optional Slack bot: the same digest, a third container (only with `--slack-env`; [details](HW3-M2-SLACK-BOT-DEPLOYMENT.md#3-release-tool-scriptsdeploy_releasepy)) | `compose.production.yaml`, profile `slack` | Yes, together, when on |
 | PostgreSQL, database tools | `compose.data.yaml` (reuses Shini's `compose.yaml` services) | No: long-lived |
 | Schema | `migrations/`, applied by `scripts/release_data.sh` | Only forward, before the release |
 

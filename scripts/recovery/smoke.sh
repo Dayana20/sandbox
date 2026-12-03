@@ -19,6 +19,11 @@ sudo docker run --rm --memory 256m "$ref" python -c "import calendar_contract, c
 sudo docker run --rm --memory 256m "$ref" python -c "import json; p=json.load(open('/usr/local/share/partner-provenance.json')); assert len(p)==5" || fail "partner provenance"
 sudo docker run --rm --memory 256m "$ref" alembic heads | grep -q '(head)' || fail "migrations"
 sudo docker run --rm --memory 256m "$ref" python -c "import services.agent.app, scripts.observability.status, scripts.observability.alerts" || fail "agent and operations modules"
+# An image that says it contains the Slack bot must really contain it (the release tool trusts the label). Older images
+# without the label are still registrable; the release tool will not start the bot from them.
+if [ "$(inspect '{{index .Config.Labels "org.docstore.slack-bot"}}')" = 1 ]; then
+  sudo docker run --rm --memory 128m "$ref" python -c "import docbot.app, documentagent.http" || fail "slack bot modules"
+fi
 sudo docker run -d --rm --memory 256m --name rec-smoke-api --env CALENDAR_IMPL=fake --env TRACKER_IMPL=fake --env REDIS_URL= -p 127.0.0.1::8000 "$ref" > /dev/null || fail "api start"
 sudo docker run -d --rm --memory 192m --name rec-smoke-agent --env AGENT_MODEL_PROVIDER=fake -p 127.0.0.1::8001 "$ref" \
   python -m uvicorn services.agent.app:create_app --factory --host 0.0.0.0 --port 8001 --no-access-log > /dev/null || fail "agent start"

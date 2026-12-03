@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.gateway_routes import PROTECTED_ROUTES, PUBLIC_ROUTES
+from tests.gateway_routes import GATEWAY_BLOCKED_ROUTES, PROTECTED_ROUTES, PUBLIC_ROUTES
 
 
 CONFIG = Path(__file__).parent.parent / "infra" / "nginx" / "document-storage.conf"
@@ -378,6 +378,14 @@ def test_protected_routes_work_with_a_valid_login(gateway, method, path):
 
     assert reply.status == 200
     assert [(s.method, s.target) for s in gateway.upstream.requests] == [(method, path)]
+
+
+@pytest.mark.parametrize(("method", "path"), sorted(GATEWAY_BLOCKED_ROUTES))
+def test_blocked_routes_are_never_forwarded_even_with_a_valid_login(gateway, method, path):
+    for headers in ({}, gateway.login()):
+        reply = gateway.send(method, path, headers=headers)
+        assert reply.status == 404, headers
+    assert gateway.upstream.requests == []
 
 
 @pytest.mark.parametrize(

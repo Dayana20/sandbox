@@ -595,6 +595,32 @@ def create_app() -> FastAPI:
             response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
+    # The Slack bot calls the API directly only for its token exchange; everything
+    # else it sends goes through the HTTPS gateway. A request from its internal
+    # address to any other route is refused before routing, so that connection
+    # cannot reach a route only the gateway's login protects (e.g. /files).
+    # Exact addresses only; uvicorn trusts no forwarded header from them.
+    token_exchange_peers: set[str] = set()
+    for item in settings.slack_bot_peer_addresses.split(","):
+        if item.strip():
+            try:
+                token_exchange_peers.add(str(ipaddress.ip_address(item.strip())))
+            except ValueError:
+                raise RuntimeError("SLACK_BOT_PEER_ADDRESSES must list exact IP addresses.") from None
+    if token_exchange_peers:
+        @app.middleware("http")
+        async def token_exchange_only(request: Request, call_next):
+            client = request.client.host if request.client else None
+            if client in token_exchange_peers and not (
+                request.method == "POST" and request.url.path == "/v1/auth/slack/bot-token"
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"code": "forbidden",
+                                       "message": "This address may only exchange Slack requests for tokens."}},
+                )
+            return await call_next(request)
+
     # Give every request an id so a failure in the logs can be matched to
     # the response the caller got. A caller can send its own X-Request-ID.
     @app.middleware("http")

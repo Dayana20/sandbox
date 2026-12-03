@@ -24,6 +24,7 @@ from tests.gateway_routes import (
     ALL_APP_AUTH_ROUTES,
     APP_AUTH_ROUTES,
     BEARER_ROUTES,
+    GATEWAY_BLOCKED_ROUTES,
     PROTECTED_ROUTES,
     PUBLIC_ROUTES,
     concrete,
@@ -83,7 +84,7 @@ def test_the_walk_finds_the_routes_we_know_exist(production):
 
 
 def test_every_route_is_classified(production):
-    unclassified = walk(production[0]) - PUBLIC_ROUTES - APP_AUTH_ROUTES - PROTECTED_ROUTES
+    unclassified = walk(production[0]) - PUBLIC_ROUTES - APP_AUTH_ROUTES - PROTECTED_ROUTES - GATEWAY_BLOCKED_ROUTES
 
     assert not unclassified, (
         f"Add {sorted(unclassified)} to PUBLIC_ROUTES, APP_AUTH_ROUTES or PROTECTED_ROUTES in "
@@ -100,7 +101,7 @@ def test_every_agent_route_is_classified(agent_app):
 
 
 def test_the_lists_only_name_routes_that_exist(production, agent_app):
-    stale = (PUBLIC_ROUTES | APP_AUTH_ROUTES | PROTECTED_ROUTES) - walk(production[0])
+    stale = (PUBLIC_ROUTES | APP_AUTH_ROUTES | PROTECTED_ROUTES | GATEWAY_BLOCKED_ROUTES) - walk(production[0])
     assert not stale, f"Remove routes the app no longer serves: {sorted(stale)}"
 
     agent_served = {(method, "/agent" + path) for method, path in walk(agent_app)}
@@ -109,7 +110,8 @@ def test_the_lists_only_name_routes_that_exist(production, agent_app):
 
 
 def test_no_route_has_two_classes():
-    classes = [PUBLIC_ROUTES, APP_AUTH_ROUTES, PROTECTED_ROUTES, AGENT_APP_AUTH_ROUTES, AGENT_PROTECTED_ROUTES]
+    classes = [PUBLIC_ROUTES, APP_AUTH_ROUTES, PROTECTED_ROUTES, AGENT_APP_AUTH_ROUTES, AGENT_PROTECTED_ROUTES,
+               GATEWAY_BLOCKED_ROUTES]
     for index, first in enumerate(classes):
         for second in classes[index + 1:]:
             assert first.isdisjoint(second)

@@ -141,6 +141,11 @@ class DeploymentConfig:
     agent_service_name: str = "agent"
     agent_container_name: str = "document-storage-agent"
     agent_port: int = 8001
+    # The optional Slack bot (clients/slack): its own env file, or None when it is off.
+    slack_env_path: Path | None = None
+    slack_service_name: str = "slack"
+    slack_container_name: str = "document-storage-slack"
+    slack_port: int = 8002
     # A manual rehearsal with a registry on this host (release_manifest.py).
     rehearsal: bool = False
     # Who ran the external checks (public HTTPS, gateway, closed ports) before this finalization. The tool cannot see
@@ -168,11 +173,27 @@ class Service:
     host_port: int
     container_port: int
     mem_limit_bytes: int
+    pids_limit: int = 128
 
 
 # These must equal the limits in compose.production.yaml.
 API_MEMORY_BYTES = 512 * 1024 * 1024
 AGENT_MEMORY_BYTES = 192 * 1024 * 1024
+SLACK_MEMORY_BYTES = 128 * 1024 * 1024
+# An image that contains the Slack bot says so (Dockerfile); no other image may run it.
+SLACK_IMAGE_LABEL = "org.docstore.slack-bot"
+# The bot's only route to the API (compose.production.yaml, network slack-api).
+SLACK_TOKEN_URL = "http://execution-api:8000"
+SLACK_NETWORKS = {"slack-api", "slack-egress"}
+# The bot's fixed address on slack-api (compose.slack.yaml): the only address the API lets reach the token
+# exchange directly, and one the API must never trust for forwarded headers.
+SLACK_BOT_ADDRESS = "10.254.254.11"
+# Read only with --slack-env, as a second --file next to compose.production.yaml.
+SLACK_COMPOSE_NAME = "compose.slack.yaml"
+
+
+def slack_compose_path(config: "DeploymentConfig") -> Path:
+    return config.compose_path.with_name(SLACK_COMPOSE_NAME)
 
 
 def api_service(config: DeploymentConfig) -> Service:
@@ -205,15 +226,37 @@ def require_same_kind(config: DeploymentConfig, known_good: Mapping[str, Any]) -
         )
 
 
+def slack_service(config: DeploymentConfig) -> Service:
+    return Service(
+        config.slack_service_name, config.slack_container_name, config.slack_port, 8002, SLACK_MEMORY_BYTES,
+        pids_limit=64,
+    )
+
+
 def release_services(config: DeploymentConfig) -> tuple[Service, ...]:
+    """What this configuration runs: the API and the agent, and the Slack bot when it has an env file."""
+    if config.slack_env_path is not None:
+        return (api_service(config), agent_service(config), slack_service(config))
     return (api_service(config), agent_service(config))
 
 
+def every_service(config: DeploymentConfig) -> tuple[Service, ...]:
+    """Every service a release may have run. A replacement or rollback removes the ones its target does not run."""
+    return (api_service(config), agent_service(config), slack_service(config))
+
+
 def target_services(config: DeploymentConfig, target: Mapping[str, Any]) -> tuple[Service, ...]:
-    """The Milestone 1 baseline is the API alone."""
+    """What a recorded release runs. The Milestone 1 baseline is the API alone; a release recorded without the
+    Slack bot never gets one back on rollback, whatever the current configuration says."""
     if target.get("kind") == "legacy_compose_baseline":
         return (api_service(config),)
-    return release_services(config)
+    recorded = object_dict(target.get("compatibility")).get("services")
+    if not isinstance(recorded, list):
+        return release_services(config)
+    known = {spec.name: spec for spec in every_service(config)}
+    if any(name not in known for name in recorded):
+        raise DeploymentError("recorded release lists an unknown service")
+    return tuple(known[name] for name in recorded)
 
 
 DEPLOYMENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -241,6 +284,8 @@ CREDENTIAL_KEYS = {
     "GOOGLE_CLIENT_SECRET",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
+    "SLACK_SIGNING_SECRET",
+    "SLACK_BOT_API_SECRET",
 }
 LOCAL_ONLY_FLAGS = (
     "LOCAL_DROPBOX_OAUTH",
@@ -474,6 +519,52 @@ def validate_agent_runtime(config: DeploymentConfig) -> dict[str, str]:
     return values
 
 
+# Never in the Slack bot's file: it holds Slack's signing secret, its own secret and the gateway's URLs, nothing else.
+SLACK_FORBIDDEN_PREFIXES = (
+    "DROPBOX_", "TRELLO_", "TEAM5_", "GOOGLE_", "TOKEN_ENCRYPTION_KEY", "ANTHROPIC_", "OPENAI_", "AGENT_",
+)
+SLACK_OWN_SECRETS = ("SLACK_SIGNING_SECRET", "SLACK_BOT_API_SECRET")
+
+
+def validate_slack_runtime(config: DeploymentConfig, runtime: Mapping[str, str]) -> dict[str, str]:
+    """The bot's env file, checked against the API's. Values are never quoted in the messages."""
+    if config.slack_env_path is None:
+        return {}
+    values = parse_env_file(config.slack_env_path)
+    refuse_unsafe_settings(values, "slack")
+    leaked = sorted(
+        name for name in values
+        if name == "DATABASE_URL" or name.startswith(SLACK_FORBIDDEN_PREFIXES)
+        or (name.startswith("SLACK_") and name not in SLACK_OWN_SECRETS)
+    )
+    if leaked:
+        raise DeploymentError(f"slack environment holds settings that are not the bot's: {', '.join(leaked)}")
+    for name in ("DOCBOT_TOKEN_URL", "DOCBOT_DEV_SIGN_IN"):
+        if name in values:
+            raise DeploymentError(f"slack environment sets {name}, which compose.production.yaml sets")
+    if len(values.get("SLACK_SIGNING_SECRET", "")) < 16:
+        raise DeploymentError("slack environment needs SLACK_SIGNING_SECRET")
+    if len(values.get("SLACK_BOT_API_SECRET", "")) < 32:
+        raise DeploymentError("slack environment needs SLACK_BOT_API_SECRET of at least 32 characters")
+    for name in SLACK_OWN_SECRETS:
+        if not hmac.compare_digest(values[name].encode(), runtime.get(name, "").encode()):
+            raise DeploymentError(f"the API's runtime environment does not hold the same {name} as the bot's")
+    if runtime.get("PRODUCTION_SLACK_SIGN_IN") != "1":
+        raise DeploymentError("the Slack bot needs production sign-in in the API's runtime environment")
+    if "SLACK_BOT_PEER_ADDRESSES" in runtime:
+        raise DeploymentError("the API's runtime environment sets SLACK_BOT_PEER_ADDRESSES, which compose.slack.yaml sets")
+    if SLACK_BOT_ADDRESS in [item.strip() for item in runtime.get("FORWARDED_ALLOW_IPS", "").split(",")]:
+        raise DeploymentError("the API's FORWARDED_ALLOW_IPS trusts the Slack bot's address; it must not")
+    origin = runtime.get("PRODUCTION_AUTH_ORIGIN", "").rstrip("/")
+    api_url = values.get("DOCBOT_API_URL", "").rstrip("/")
+    parts = urllib.parse.urlsplit(api_url)
+    if not origin or api_url != origin or parts.scheme != "https" or parts.path or parts.query:
+        raise DeploymentError("slack environment's DOCBOT_API_URL must be the API's production origin (the HTTPS gateway)")
+    if values.get("DOCBOT_AGENT_URL", "").rstrip("/") != api_url + "/agent":
+        raise DeploymentError("slack environment's DOCBOT_AGENT_URL must be the gateway's /agent")
+    return values
+
+
 def validate_runtime(config: DeploymentConfig) -> dict[str, str]:
     values = parse_env_file(config.runtime_env_path)
     access_token = values.get("DROPBOX_ACCESS_TOKEN")
@@ -646,6 +737,19 @@ def compatibility_record(
         "database_revisions": list(database.get("database_revisions", [])) if database else [],
         "services": [service.name for service in release_services(config)],
     }
+    if config.slack_env_path is not None:
+        # Only with the bot: without it the record is exactly what it was before the bot existed, so releases
+        # recorded then stay compatible.
+        slack = validate_slack_runtime(config, runtime)
+        validate_slack_compose_source(slack_compose_path(config))
+        record.update({
+            "slack_compose_file_sha256": sha256_file(slack_compose_path(config)),
+            "slack_environment_path": str(config.slack_env_path.resolve()),
+            "slack_variable_names": sorted(slack),
+            "slack_configuration_fingerprint": runtime_fingerprint(config, slack, config.slack_env_path),
+            "slack_container_name": config.slack_container_name,
+            "slack_port": config.slack_port,
+        })
     record["compatibility_id"] = compatibility_id(record)
     return record
 
@@ -693,6 +797,23 @@ def environment_map(value: Any) -> dict[str, str]:
     ):
         raise DeploymentError("Docker returned an invalid environment listing")
     return dict(item.split("=", 1) for item in value)
+
+
+def validate_slack_compose_source(path: Path) -> None:
+    """The overlay that adds the bot: no build, the release digest, uid 10001, its own env file, the API's restriction."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise DeploymentError("the Slack bot's Compose file is missing or unreadable") from exc
+    code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+    if re.search(r"^\s*build\s*:", code, re.MULTILINE):
+        raise DeploymentError("the Slack bot's Compose file must not contain a build configuration")
+    required = (
+        "${DOCSTORE_IMAGE:?", "pull_policy: never", 'user: "10001:10001"', "${DOCSTORE_SLACK_ENV_FILE:?",
+        f"SLACK_BOT_PEER_ADDRESSES: {SLACK_BOT_ADDRESS}", "read_only: true",
+    )
+    if any(item not in text for item in required):
+        raise DeploymentError("the Slack bot's Compose file is missing a required safety control")
 
 
 def validate_compose_source(path: Path) -> None:
@@ -900,16 +1021,35 @@ def write_compose_interpolation(
         "DOCSTORE_AGENT_CONTAINER_NAME": config.agent_container_name,
         "DOCSTORE_RELEASE": release,
     }
+    if config.slack_env_path is not None:
+        values.update({
+            "DOCSTORE_SLACK_ENV_FILE": str(config.slack_env_path.resolve()),
+            "DOCSTORE_SLACK_PORT": str(config.slack_port),
+            "DOCSTORE_SLACK_CONTAINER_NAME": config.slack_container_name,
+        })
     if any("\n" in value or "\r" in value or "\x00" in value for value in values.values()):
         raise DeploymentError("Compose interpolation value is malformed")
     write_text_atomic(path, "".join(f"{key}={value}\n" for key, value in values.items()))
 
 
 def compose_args(config: DeploymentConfig, interpolation_path: Path) -> list[str]:
+    overlay = ["--file", str(slack_compose_path(config))] if config.slack_env_path is not None else []
     return [
-        "compose", "--project-name", config.project_name, "--file", str(config.compose_path),
+        "compose", "--project-name", config.project_name, "--file", str(config.compose_path), *overlay,
         "--env-file", str(interpolation_path),
     ]
+
+
+def require_slack_image(docker: Docker, config: DeploymentConfig, reference: str) -> None:
+    """The Slack bot runs only from an image that contains it, so a rollback to an older image never starts it."""
+    if config.slack_env_path is None:
+        return
+    image = docker_json(docker.run("image", "inspect", reference), "image inspection")
+    labels = object_dict(object_dict(image.get("Config")).get("Labels"))
+    if labels.get(SLACK_IMAGE_LABEL) != "1":
+        raise DeploymentError(
+            "this release's image does not contain the Slack bot: remove the Slack env file, or deploy a release that has it"
+        )
 
 
 def sanitized_compose_process_environment() -> dict[str, str]:
@@ -944,7 +1084,7 @@ def validate_rendered_compose(
         if environment.get("ENV") != "production" or environment.get("AUTH_MODE") != "session":
             raise DeploymentError("rendered Compose does not force production sign-in settings")
         limit = spec.mem_limit_bytes
-        if service.get("pids_limit") != 128 or service.get("mem_limit") not in {limit, str(limit)}:
+        if service.get("pids_limit") != spec.pids_limit or service.get("mem_limit") not in {limit, str(limit)}:
             raise DeploymentError("rendered Compose resource limits are missing")
     volumes = object_dict(services.get(config.service_name)).get("volumes")
     expected_source = str(config.secrets_dir.resolve())
@@ -959,6 +1099,28 @@ def validate_rendered_compose(
         raise DeploymentError("rendered Compose secret mount is not read-only")
     if object_dict(services.get(config.agent_service_name)).get("volumes"):
         raise DeploymentError("rendered Compose gives the agent a volume")
+    slack = object_dict(services.get(config.slack_service_name))
+    api_environment = object_dict(object_dict(services.get(config.service_name)).get("environment"))
+    if config.slack_env_path is None:
+        # Without --slack-env the overlay is not read: two services, as before.
+        if slack or "SLACK_BOT_PEER_ADDRESSES" in api_environment:
+            raise DeploymentError("rendered Compose contains the Slack bot although it is off")
+        return
+    slack_networks = object_dict(slack.get("networks"))
+    if (
+        api_environment.get("SLACK_BOT_PEER_ADDRESSES") != SLACK_BOT_ADDRESS
+        or object_dict(slack_networks.get("slack-api")).get("ipv4_address") != SLACK_BOT_ADDRESS
+    ):
+        raise DeploymentError("rendered Compose does not restrict the Slack bot's address at the API")
+    if slack.get("volumes"):
+        raise DeploymentError("rendered Compose gives the Slack bot a volume")
+    if set(object_dict(slack.get("networks"))) != SLACK_NETWORKS:
+        raise DeploymentError("rendered Compose puts the Slack bot on a network other than slack-api and slack-egress")
+    environment = object_dict(slack.get("environment"))
+    if environment.get("DOCBOT_TOKEN_URL") != SLACK_TOKEN_URL or environment.get("DOCBOT_DEV_SIGN_IN") != "0":
+        raise DeploymentError("rendered Compose does not fix the Slack bot's token address and sign-in")
+    if slack.get("read_only") is not True:
+        raise DeploymentError("rendered Compose gives the Slack bot a writable root file system")
 
 
 def verify_running_target(
@@ -1258,10 +1420,10 @@ def verify_observed_companions(
     companions: Mapping[str, Mapping[str, Any]],
     known_good: Mapping[str, Any] | None,
 ) -> None:
-    """The agent must be exactly what the recorded known-good release runs."""
-    expected = bool(known_good) and len(target_services(config, known_good or {})) > 1
+    """The agent (and the Slack bot) must be exactly what the recorded known-good release runs."""
+    expected_names = {spec.name for spec in target_services(config, known_good)} if known_good else set()
     for name, observed in companions.items():
-        if not expected:
+        if name not in expected_names:
             if observed.get("present"):
                 raise DeploymentError(f"a {name} container exists that no known-good release recorded")
             continue
@@ -1758,7 +1920,7 @@ def perform_rollback(
                 require_database_at(database_report(docker, config, base), ("current", "ahead"))
             wanted = target_services(config, target)
             pending: list[Service] = []
-            for spec in release_services(config):
+            for spec in every_service(config):
                 current = capture_container(docker, spec.container_name, spec.container_port)
                 keep = spec in wanted
                 already_target = False
@@ -1894,16 +2056,19 @@ def deploy_release(
                 observed = capture_container(docker, config.container_name)
                 ownership = validate_container_ownership(config, observed)
                 observed.update({"ownership": ownership, "recorded_at": utc_now()})
-                companion = agent_service(config)
+                # Every companion, the Slack bot included even when this release does not run it: one left from
+                # an earlier release is removed with the rest, never left running against a newer API.
                 companions = {
                     companion.name: capture_container(
                         docker, companion.container_name, companion.container_port
                     )
+                    for companion in every_service(config)[1:]
                 }
-                if companions[companion.name].get("present") and validate_container_ownership(
-                    config, companions[companion.name], service_name=companion.name
-                ) != "production":
-                    raise DeploymentError("existing agent container has unexpected Compose project ownership")
+                for name, found in companions.items():
+                    if found.get("present") and validate_container_ownership(
+                        config, found, service_name=name
+                    ) != "production":
+                        raise DeploymentError(f"existing {name} container has unexpected Compose project ownership")
                 observed["companions"] = companions
                 write_json_atomic(history_dir(config) / "observed-before.json", observed)
                 write_json_atomic(config.state_dir / "observed.json", observed)
@@ -1917,6 +2082,7 @@ def deploy_release(
                 docker.run("pull", manifest.image_reference)
                 phase = "image_verification"
                 verify_image(docker, manifest)
+                require_slack_image(docker, config, manifest.image_reference)
 
                 interpolation = history_dir(config) / "compose.interpolation.env"
                 write_compose_interpolation(
@@ -2001,7 +2167,7 @@ def deploy_release(
                 write_json_atomic(attempt_path, attempt)
                 update_reservation(config, reservation, "replacement_started")
                 existing = {config.service_name: observed, **companions}
-                for spec in release_services(config):
+                for spec in every_service(config):
                     before = existing[spec.name]
                     if not before.get("present"):
                         continue
@@ -2429,13 +2595,24 @@ def rebaseline_release(
                 require_database_at(report, ("current", "ahead"))
                 database = database_of(report)
             compatibility = compatibility_record(config, runtime, database)
-            wanted = target_services(config, known_good)
-            for spec in wanted:
+            if legacy:
+                if config.slack_env_path is not None:
+                    raise DeploymentError("the Milestone 1 baseline cannot run the Slack bot; remove the Slack env file")
+                wanted = target_services(config, known_good)
+            else:
+                # Re-baselining records the current configuration, so it also decides what runs: turning the
+                # Slack bot on or off is a configuration change like any other.
+                require_slack_image(docker, config, reference)
+                wanted = release_services(config)
+            for spec in every_service(config):
                 current = capture_container(docker, spec.container_name, spec.container_port)
                 if current.get("present"):
                     validate_container_ownership(config, current, require_running=False, service_name=spec.name)
                     if current.get("compose_project") != config.project_name:
                         raise DeploymentError("re-baselining applies only to containers a release created")
+                    if spec not in wanted:
+                        docker.run("container", "stop", "--time", "30", str(current["container_id"]))
+                        docker.run("container", "rm", str(current["container_id"]))
             write_json_once(
                 history_dir(config) / "rebaseline.json",
                 {
@@ -2476,6 +2653,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--agent-env", type=Path, required=True)
     parser.add_argument("--agent-container-name", default="document-storage-agent")
     parser.add_argument("--agent-port", type=int, default=8001)
+    parser.add_argument("--slack-env", type=Path,
+                        help="the optional Slack bot's env file; without it the bot does not run and is removed")
+    parser.add_argument("--slack-container-name", default="document-storage-slack")
+    parser.add_argument("--slack-port", type=int, default=8002)
     parser.add_argument("--confirm", help="rebaseline: the compatibility id being replaced")
     parser.add_argument(
         "--rehearsal", action="store_true",
@@ -2507,16 +2688,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
     auth = read_registry_auth_stdin() if args.registry_auth_stdin else None
-    if any(port < 1 or port > 65535 for port in (args.host_port, args.agent_port)):
+    if any(port < 1 or port > 65535 for port in (args.host_port, args.agent_port, args.slack_port)):
         raise DeploymentError("host port is invalid")
-    if args.host_port == args.agent_port:
-        raise DeploymentError("the API and agent need different ports")
+    if len({args.host_port, args.agent_port, args.slack_port}) != 3:
+        raise DeploymentError("the API, agent and Slack bot need different ports")
     if args.rehearsal and args.external_checks_source == "protected_workflow":
         raise DeploymentError("a manual rehearsal has no protected workflow; use --external-checks-source operator_manual")
     if args.mode != "rebaseline" and not (args.manifest and args.trusted_origin):
         raise DeploymentError(f"{args.mode} needs --manifest and --trusted-origin")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.agent_container_name):
-        raise DeploymentError("container name is invalid")
+    for name in (args.agent_container_name, args.slack_container_name):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+            raise DeploymentError("container name is invalid")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.container_name):
         raise DeploymentError("container name is invalid")
     for attribute in ("project_name", "legacy_project_name"):
@@ -2529,6 +2711,7 @@ def config_from_args(args: argparse.Namespace) -> DeploymentConfig:
         manifest_path=args.manifest or Path(), origin_path=args.trusted_origin or Path(),
         compose_path=args.compose_file, agent_env_path=args.agent_env,
         agent_container_name=args.agent_container_name, agent_port=args.agent_port,
+        slack_env_path=args.slack_env, slack_container_name=args.slack_container_name, slack_port=args.slack_port,
         runtime_env_path=args.runtime_env, secrets_dir=args.secrets_dir, state_dir=args.state_dir,
         authorized_repository=args.authorized_image_repository, deployment_id=args.deployment_id,
         project_name=args.project_name, legacy_project_name=args.legacy_project_name,
