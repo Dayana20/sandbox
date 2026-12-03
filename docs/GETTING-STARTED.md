@@ -7,8 +7,8 @@ exact document.** About 15 minutes the first time.
 
 Address: **https://syncflow.duckdns.org**
 
-**Quick path (course staff and classmates):** join our Slack workspace (step 1), sign in, connect
-your three accounts (step 2), add one project folder and one Trello card (step 3), install the CLI
+**Quick path (course staff and classmates):** join our Slack workspace (see "What you need"), sign in (step 1),
+connect your three accounts (step 2), add one project folder and one Trello card (step 3), install the CLI
 (step 4), then try the sample task: *Prepare my Friday review for ATLAS* (step 5). Approve it and
 open the saved document in your Dropbox.
 
@@ -56,7 +56,7 @@ The agent reviews one project at a time, named by a short key such as `ATLAS`.
 ## 4. Install and open the terminal client
 
 ```bash
-git clone https://github.com/Dayana20/sandbox.git && cd sandbox
+git clone -b hw3-milestone2 https://github.com/Dayana20/sandbox.git && cd sandbox
 python3.14 -m venv .venv && source .venv/bin/activate
 pip install ./clients/cli
 export DOCUMENTAGENT_API_URL=https://syncflow.duckdns.org
