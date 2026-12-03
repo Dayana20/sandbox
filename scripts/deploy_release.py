@@ -652,6 +652,33 @@ def load_fingerprint_key(config: DeploymentConfig) -> bytes:
     return key
 
 
+def secret_file_sha256(config: DeploymentConfig, path: Path) -> str:
+    """The digest of a secret file the environment names, without reading it into this process if it is not ours.
+
+    Secret files belong to the container user (10001, mode 0400, in a root-owned 0711 directory: docs/DEPLOYMENT.md),
+    so the operator account running this tool cannot open them. Production's first digest deployment (run
+    47035316589) stopped here with "required compatibility file is unreadable". With --docker-sudo the tool already
+    acts through non-interactive sudo, so it asks `sudo -n sha256sum` for the digest only; the contents are never read
+    here or printed.
+    """
+    try:
+        return sha256_file(path)
+    except DeploymentError:
+        if not config.docker_sudo:
+            raise
+    try:
+        result = subprocess.run(
+            ["sudo", "-n", "sha256sum", "--", str(path)],
+            capture_output=True, text=True, timeout=config.command_timeout, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DeploymentError("required compatibility file is unreadable") from exc
+    fields = result.stdout.split()
+    if result.returncode != 0 or not fields or not re.fullmatch(r"[0-9a-f]{64}", fields[0]):
+        raise DeploymentError("required compatibility file is unreadable")
+    return fields[0]
+
+
 def runtime_fingerprint(
     config: DeploymentConfig, runtime: Mapping[str, str], path: Path | None = None
 ) -> str:
@@ -672,7 +699,7 @@ def runtime_fingerprint(
         relative = Path(value.removeprefix("/app/secrets/"))
         if relative.is_absolute() or ".." in relative.parts or not relative.parts:
             raise DeploymentError("runtime secret file reference is malformed")
-        referenced[value] = sha256_file(config.secrets_dir.joinpath(*relative.parts))
+        referenced[value] = secret_file_sha256(config, config.secrets_dir.joinpath(*relative.parts))
     canonical = json.dumps(
         {
             "environment": [line for line in stripped if line and not line.startswith("#")],
