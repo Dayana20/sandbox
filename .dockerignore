@@ -15,6 +15,13 @@
 !alembic.ini
 !migrations/
 !migrations/**
+!clients/
+!clients/cli/
+!clients/cli/documentagent/
+!clients/cli/documentagent/**
+!clients/slack/
+!clients/slack/docbot/
+!clients/slack/docbot/**
 
 # Explicit defense in depth for credentials, even if the allowlist changes.
 .git

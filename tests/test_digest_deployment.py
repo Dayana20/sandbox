@@ -72,6 +72,13 @@ class FakeDockerRunner:
         ]
         # The agent container, absent until a release starts it.
         self.agent_reference: str | None = None
+        # The optional Slack bot's container: absent unless a test starts one.
+        self.slack_reference: str | None = None
+        self.slack_rendered_changes: dict[str, object] = {}
+        # Whether release images carry the Slack bot's label (Dockerfile).
+        self.slack_capable = False
+        # The address compose.slack.yaml gives the API's restriction (SLACK_BOT_PEER_ADDRESSES).
+        self.slack_peer_address = "10.254.254.11"
         self.agent_changes: dict[str, object] = {}
         self.schema_state = "current"
         self.schema_revisions = list(REVISIONS)
@@ -189,7 +196,8 @@ class FakeDockerRunner:
             "RepoDigests": [reference],
             "Config": {
                 "User": "appuser",
-                "Labels": {"org.opencontainers.image.revision": revision},
+                "Labels": {"org.opencontainers.image.revision": revision,
+                           **({"org.docstore.slack-bot": "1"} if self.slack_capable else {})},
                 "ExposedPorts": {"8000/tcp": {}},
             },
         }
@@ -234,6 +242,46 @@ class FakeDockerRunner:
         }
         service.update(self.rendered_changes)
         return {"services": {"api": service, "agent": agent}}
+
+    def _slack_rendered(self) -> dict[str, object]:
+        slack: dict[str, object] = {
+            "image": self.compose_image,
+            "pull_policy": "never",
+            "container_name": "document-storage-slack",
+            "user": "10001:10001",
+            "ports": [{
+                "mode": "ingress", "target": 8002, "published": "18002",
+                "protocol": "tcp", "host_ip": "127.0.0.1",
+            }],
+            "environment": {"ENV": "production", "AUTH_MODE": "session",
+                            "DOCBOT_TOKEN_URL": "http://execution-api:8000", "DOCBOT_DEV_SIGN_IN": "0"},
+            "networks": {"slack-api": {"ipv4_address": "10.254.254.11"}, "slack-egress": None},
+            "read_only": True,
+            "mem_limit": 134217728,
+            "pids_limit": 64,
+        }
+        slack.update(self.slack_rendered_changes)
+        return slack
+
+    def _slack(self) -> dict[str, object]:
+        reference = self.slack_reference
+        image_id, revision = (B_IMAGE_ID, B_SHA) if reference == B_REFERENCE else (IMAGE_ID, SHA)
+        return {
+            "Id": f"slack-{image_id[-8:]}",
+            "Image": image_id,
+            "Config": {
+                "Image": reference,
+                "User": "10001:10001",
+                "Labels": {
+                    "com.docker.compose.project": "document-storage-production",
+                    "com.docker.compose.service": "slack",
+                    "com.docker.compose.oneoff": "False",
+                    "org.opencontainers.image.revision": revision,
+                },
+            },
+            "State": {"Running": True},
+            "NetworkSettings": {"Ports": {"8002/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18002"}]}},
+        }
 
     def run(
         self,
@@ -300,6 +348,12 @@ class FakeDockerRunner:
             service = rendered["services"]["api"]  # type: ignore[index]
             service["image"] = self.compose_image  # type: ignore[index]
             rendered["services"]["agent"]["image"] = self.compose_image  # type: ignore[index]
+            if any(part.endswith("compose.slack.yaml") for part in command):
+                # What Compose renders with the overlay: the bot, and the API's restriction on its address.
+                rendered["services"]["slack"] = self._slack_rendered()  # type: ignore[index]
+                service["environment"] = {  # type: ignore[index]
+                    **service["environment"], "SLACK_BOT_PEER_ADDRESSES": self.slack_peer_address,  # type: ignore[index]
+                }
             service["volumes"][0]["source"] = next(  # type: ignore[index]
                 line.split("=", 1)[1]
                 for line in self.interpolation_contents.splitlines()
@@ -335,15 +389,23 @@ class FakeDockerRunner:
                 self.running_image_reference = self.compose_image
             if "agent" in started:
                 self.agent_reference = self.compose_image
+            if "slack" in started:
+                self.slack_reference = self.compose_image
             return CommandResult(0, "started", "")
         if "container" in command and "stop" in command:
             return CommandResult(0, "", "")
         if "container" in command and "rm" in command:
             if command[-1].startswith("agent-"):
                 self.agent_reference = None
+            elif command[-1].startswith("slack-"):
+                self.slack_reference = None
             else:
                 self.container_kind = "absent"
             return CommandResult(0, "", "")
+        if "container" in command and "inspect" in command and command[-1] == "document-storage-slack":
+            if self.slack_reference is None:
+                return CommandResult(1, "", f"Error response from daemon: No such container: {command[-1]}")
+            return CommandResult(0, json.dumps([self._slack()]), "")
         if "container" in command and "inspect" in command and command[-1] == "document-storage-agent":
             if self.agent_reference is None:
                 return CommandResult(1, "", f"Error response from daemon: No such container: {command[-1]}")

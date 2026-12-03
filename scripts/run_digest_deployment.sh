@@ -38,6 +38,12 @@ else
   set -- --registry-auth-stdin
 fi
 
+# The optional Slack bot runs only when its env file exists on the host (infra/lab/slack.env.example). Every mode
+# gets the same answer, so a deployment, its finalization and its rollback agree on which services the release has.
+if [ -f "$HOME/sandbox/slack.env" ]; then
+  set -- "$@" --slack-env "$HOME/sandbox/slack.env"
+fi
+
 exec python3 -m scripts.deploy_release "$mode" \
   --manifest release-manifest.json \
   --trusted-origin trusted-origin.json \

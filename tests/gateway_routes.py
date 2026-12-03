@@ -87,12 +87,15 @@ BEARER_ROUTES = {
 }
 
 # Everything else needs the gateway login.
-PROTECTED_ROUTES = {
-    # The Slack bot exchanges Slack's signed request for a 5-minute token here.
-    # The API checks the bot's secret and Slack's signature itself, but the bot
-    # calls it on the VM's loopback port, so the gateway keeps it closed to the
-    # internet (clients/slack/README.md).
+# Never reachable through the gateway, with or without its login: both 443 servers answer
+# 404 before checking the login (infra/nginx/document-storage.conf). The Slack bot
+# exchanges Slack's signed request for a 5-minute token here on its own internal
+# network (compose.slack.yaml), where the API lets its address reach nothing else.
+GATEWAY_BLOCKED_ROUTES = {
     ("POST", "/v1/auth/slack/bot-token"),
+}
+
+PROTECTED_ROUTES = {
     # Storage
     ("POST", "/files"),
     ("GET", "/files"),
