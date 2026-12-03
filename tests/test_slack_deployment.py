@@ -331,3 +331,15 @@ def test_the_deployment_workflow_carries_the_overlay_to_the_host():
     assert "compose.production.yaml" in transfer and "compose.slack.yaml" in transfer
     wrapper = (ROOT / "scripts" / "run_digest_deployment.sh").read_text(encoding="utf-8")
     assert '[ -f "$HOME/sandbox/slack.env" ]' in wrapper and '--slack-env "$HOME/sandbox/slack.env"' in wrapper
+
+
+def test_the_bot_accepts_the_token_address_compose_gives_it():
+    # The overlay's DOCBOT_TOKEN_URL and the bot's own check (clients/slack/docbot/config.py) must agree, or the
+    # containerised bot refuses to start.
+    pytest.importorskip("docbot")
+    from docbot.config import BotConfig
+
+    environment = compose()["services"]["slack"]["environment"]
+    BotConfig(api_url=LAB, agent_url=LAB + "/agent", signing_secret=SIGNING, bot_api_secret=BOT_SECRET,
+              token_url=environment["DOCBOT_TOKEN_URL"]).check()
+    assert environment["DOCBOT_TOKEN_URL"] == release.SLACK_TOKEN_URL
