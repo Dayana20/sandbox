@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import threading
@@ -1098,16 +1099,13 @@ def test_production_workflow_uses_session_users_trello_and_selected_list(product
         ))
     seen = []
 
-    def oauth(**kwargs):
-        user_token = kwargs["resource_owner_key"]
-        session = Mock()
-        session.get.side_effect = lambda url, **opts: (
-            seen.append((user_token, url))
-            or Mock(status_code=200, json=lambda: [{"id": user_token, "name": "[ATLAS] Task"}])
-        )
-        return session
+    def team4_urlopen(request, timeout=None):
+        # Team 4's implementation sends the user's token in the header, never in the URL.
+        token = request.get_header("Authorization").split('oauth_token="')[1].rstrip('"')
+        seen.append((token, request.full_url.split("?")[0]))
+        return io.BytesIO(json.dumps([{"id": "5" * 24, "name": "[ATLAS] Task"}]).encode())
 
-    monkeypatch.setattr("app.integrations.user_trello.OAuth1Session", oauth)
+    monkeypatch.setattr("team_4_issue_tracker_trello.provider.urlopen", team4_urlopen)
     with TestClient(app, base_url="https://129.80.227.209") as client:
         for token, session, list_id in ((alice_token, alice, "a" * 24), (bob_token, bob, "b" * 24)):
             client.cookies.set(SESSION_COOKIE, token)

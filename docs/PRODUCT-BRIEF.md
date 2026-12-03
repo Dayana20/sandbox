@@ -1,8 +1,8 @@
 # Product brief: Project Review Agent
 
 **Team 1, Document Storage (Dropbox).** Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni.
-**Status:** draft for team review, Dec 1, 2026. Sections marked **TO FILL** need the team's own evidence before submission.
-**Related:** design [DESIGN.md](../DESIGN.md), agent [AGENT.md](AGENT.md), evaluations [evals/README.md](evals/README.md), readiness [LAUNCH-READINESS.md](LAUNCH-READINESS.md), tracker **TO FILL: link to the Milestone 2 project board**.
+**Status:** for team review, Dec 2, 2026. The evidence in sections 1 and 3 is our own team's experience; nothing in it is invented or estimated.
+**Related:** design [DESIGN.md](../DESIGN.md), agent [AGENT.md](AGENT.md), evaluations [evals/README.md](evals/README.md), readiness [LAUNCH-READINESS.md](LAUNCH-READINESS.md), tracker [Milestone 2 project board](https://github.com/users/Dayana20/projects/3) (milestone "HW3 M2: Build and Ship").
 
 **Format.** A one-pager in the style of a product requirements document: goals, user, scenarios, scope and metrics stated explicitly. We chose it because the product's value depends on a few strict requirements interacting (one job, three providers, nothing saved without approval), and a list of explicit requirements is easier to test against than a press release.
 
@@ -10,7 +10,7 @@
 
 Every week a student project lead has to answer two questions before the team's review: *what is the state of the project?* and *what is still missing for the review?* The answer is spread over three places. Meeting notes live in Dropbox, the open work is in Trello, and the review meeting is in Google Calendar.
 
-A concrete case, from our own course project. **TO FILL with the real story, in one paragraph: who prepared which review, what they had to open and copy, how long it took, and what went wrong; for example a stale issue list pasted into the doc, a missing set of notes noticed during the meeting, or no meeting booked.** The current way fails in the same three places each time: the lead copies by hand from three tools, nothing checks that the inputs are complete before the meeting, and the result is a document nobody can trace back to its sources.
+A concrete case, from our own course project. For HW3 our team of five met once at the start, agreed how to split the work, and then each of us worked on our own part. Day to day, the project's state lived in three places: our WhatsApp group (internal discussion), Slack (other teams) and the GitHub project board (tasks and pull requests). Nobody could see in one place what was finished and what was still missing. On Dec 1, Annie asked in the group chat for "someone please keep track of our progress, whats remaining and whats done", and two of us then assembled checklists by hand from pull requests and chat messages. The board was not kept up to date with that work, and because we were rarely online at the same time, reviews and approvals waited for hours. We did not measure the time this took. The current way fails in the same three places each time: the lead copies by hand from three tools, nothing checks that the inputs are complete before the meeting, and the result is a document nobody can trace back to its sources.
 
 What the agent changes is not the interface but the order of work: the lead asks one question and gets back a complete, sourced review pack *as a proposal*. The lead's job becomes checking and approving one document instead of assembling it.
 
@@ -22,11 +22,15 @@ What the agent changes is not the interface but the order of work: the lead asks
 
 ## 3. Evidence
 
-**Team discussion.** **TO FILL: when the team discussed the problem (the Nov 24 design proposal is a natural source), what each member said about how they prepare reviews today, in their own words where possible, and a link to the notes.** Keep three kinds of statement apart: what someone told us, what we observed, and what we are assuming.
+**Team discussion.** The five of us met around Nov 24, 2026, before writing the design proposal, to agree on the problem, our preferences and how to split the work. We did not take notes of individual answers at that meeting, so the evidence below comes from afterwards. Our discussion happened in a private WhatsApp group, which we do not link.
 
-**Outside conversations (optional).** **TO FILL if any took place: who (role only, no private details), what they said, link to notes. If none took place, say so plainly.**
+- *What someone told us.* Shini, on Dec 2, in her own words: "Before a team review I start with our notes and docs, then open the task board and the calendar to see what's done and when we're meeting. The slow part is collecting everything from different places and copying it into one summary. Once I presented a task based on old information: the notes said one thing, but the board had already changed, so what I said in the meeting was out of date."
+- *What we observed.* The project's state was spread over the WhatsApp group, Slack and the GitHub board. On Dec 1 Annie asked the group for someone to track "whats remaining and whats done", and two members compiled checklists by hand. Reviews and approvals often waited because we were online at different times.
+- *What we are assuming.* That other student teams prepare reviews in the same way, from several tools, by hand.
 
-**Is this only our team's problem?** **TO FILL with the honest answer.** If the only evidence is our own team, write that the problem is confirmed for us and *assumed* for other student teams, and that launch week (section 6) is how we will find out.
+**Outside conversations.** We talked with the two partner teams whose services we use (Team 4, issue tracker; Team 5, calendar) on Slack and in meetings, but about integration issues: their contracts cannot list calendar events or tell which project an issue belongs to, which is why the agent reads only meetings it scheduled and issues whose title names the project. 
+
+**Is this only our team's problem?** We do not know yet. The problem is confirmed for our team and *assumed* for other student teams. Launch week (section 6) is how we will find out.
 
 ## 4. Key scenarios
 

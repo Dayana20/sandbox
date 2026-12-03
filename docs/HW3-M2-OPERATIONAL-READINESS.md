@@ -338,7 +338,12 @@ stated environment.
 
 ## 8. Independent teammate exercise: handoff
 
-**Status: pending.** The exercise counts only if someone other than the procedure's author performs it. Nothing the
+**Status (updated 2026-12-02): done.** Performed by Shini on 2026-12-02 with Yashwanth as outside observer; `C_port` rolled back
+automatically, known-good unchanged, data `IDENTICAL`, outside outage 139.11 s ([evidence](evidence/recovery/independent-shini-2026-12-02.md)). Three closing checks are
+still open: the performer's SSH sessions ending, the deployed-host verification and production `/health` after the exercise
+([runbook 5.5](HW3-M2-FINAL-EXECUTION-RUNBOOK.md#55-closing-the-exercise)). The text below is the handoff as written.
+
+The exercise counts only if someone other than the procedure's author performs it. Nothing the
 assistant or the author ran counts, and this document is not a record that it happened. Suggested performer: Laya,
 Dayana or Shini (any one who did not write the recovery runbook), observed by Yashwanth for access only.
 
@@ -443,7 +448,7 @@ for the team to confirm; I do not accept or close any other owner's risk.
 | R-12 | **Migration 0007 compatibility** with the deployed schema and the restore tools | Medium | In #87, applied only on test databases | Apply on the disposable VM; confirm backup and restore at 0007 | Dayana, Shini | Open | **Yes**, if #87 is used |
 | R-13 | **Database restoration evidence**: author-run laptop drill, a scratch restore content check on the VM, **no non-author restore, no off-host copy verified, no RPO/RTO from this work** | High | [Shini's evidence](evidence/phase3-db-recovery.json) (on `hw3-milestone2`), [safety backup](evidence/recovery/safety-backup.json) | A teammate restores from an off-host copy and records it | Shini, Yashwanth | **Pending** | **Yes** |
 | R-14 | **No alert on database readiness**: `/health` stays `200` during a database outage | Medium | Measured (5b, 5c) | `db_up` and `backup_stale` rules; probe `/health/ready` | Annie, Shini | Open | No |
-| R-15 | **Independent teammate recovery evidence** | High | None yet | [Section 8](#8-independent-teammate-exercise-handoff) | A teammate; Yashwanth enables | **Pending** | **Yes** (a Level 5 requirement as the repository cites it) |
+| R-15 | **Independent teammate recovery evidence** | High | [Shini, 2026-12-02](evidence/recovery/independent-shini-2026-12-02.md) | [Section 8](#8-independent-teammate-exercise-handoff) | A teammate; Yashwanth enables | **Done 2026-12-02** (`C_port`, pass); three closing checks open (section 8) | No, once the closing checks pass |
 | R-16 | **Alert delivery and clearing** proven once, locally, by the runbook's author; not on the deployed host; teammate investigation record empty | Medium | [drill record](runbooks/observability.md#drill-record-nov-30-2026), 2026-11-30 | Run the checker on the VM and repeat the drill, performed by someone else | Annie, a teammate | Partially verified | **Yes** for deployed alerting |
 | R-17 | **Emergency stop controls** tested locally and in unit tests, not on a deployed host | Medium | [SLO-RESULTS](SLO-RESULTS.md) (stop switch), tests | Exercise both switches during the integrated verification | Annie, Yashwanth | Implemented, not verified deployed | **Yes** (a launch stop action) |
 | R-18 | **Dynamic public IP and DuckDNS**: an instance replacement or IP change breaks the domain and the IP certificate; the record is updated by hand; DuckDNS has no SLA | Medium | Domain document (unpushed) | Reserved IP is a separate decision; documented recovery | Yashwanth | Open | No for a one-week class launch |
@@ -476,7 +481,7 @@ but not verified, **P** partially verified, **Pending**, **N/A**.
 | Stop controls (10.5) | **I** | Local test, unit tests | Annie, Yashwanth: exercise on the deployed host |
 | Staged rollout plan and stop action (10.5) | **P** | LAUNCH-READINESS section 4 and [section 9](#9-staged-production-rollout) here | Team: approve criteria; execute |
 | Release engineering: immutable images, rollback, interrupted recovery | **V** on the rehearsal | [HW3-M2-RECOVERY.md](HW3-M2-RECOVERY.md) | Yashwanth: repeat with an official GHCR image; resolve the production image store |
-| Independent game day / recovery performed by another teammate | **Pending** | None | A teammate: [section 8](#8-independent-teammate-exercise-handoff); and Annie's drill row |
+| Independent game day / recovery performed by another teammate | **V** (2026-12-02) | [Shini's exercise](evidence/recovery/independent-shini-2026-12-02.md) | Closing checks (section 8); Annie's drill row is separate |
 | Backup and restoration | **P** | Shini's author-run drill; a scratch restore content check on the VM | Shini, a non-author: restore from an off-host copy, record time and data loss (RPO and RTO) |
 | User-data correctness and isolation | **P** | 30 of 30, 0 leaks (Phase 2); 0 unapproved writes in 33 checks (Annie); rows preserved through every Phase 3 failure | Dayana, Annie: per-user provider connections and real providers |
 | Infrastructure as code, state isolation, guarded teardown | **V** | Terraform docs; runbook; the operator's `destroy-plan` | Yashwanth: destroy the VM after the exercises |
@@ -513,7 +518,7 @@ decision line.** Passing infrastructure experiments does not make the product la
 | **Annie** | Decide D1 and D2; verify the retry fix and admission behaviour on the VM; real-model latency against the 5 s target; run an alert drill with a non-author; exercise the stop switches on the deployed host; collect launch-week SLO values |
 | **Shini** | Database restore by a non-author from an off-host copy with RPO and RTO; backup freshness probe; migration 0007 with the restore tools |
 | **Laya** | Client progress display; a teammate-run investigation record; CLI and Slack integration with the production credential |
-| **A teammate (not the author)** | The independent recovery exercise ([section 8](#8-independent-teammate-exercise-handoff)) |
+| **A teammate (not the author)** | ~~The independent recovery exercise~~ done by Shini, 2026-12-02 ([section 8](#8-independent-teammate-exercise-handoff)) |
 | **Team** | Review order and merges; the go/no-go signature; agree the proposed thresholds marked **P** |
 
 ### Operator actions

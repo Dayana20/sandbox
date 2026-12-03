@@ -102,6 +102,11 @@ jobs:
           python scripts/verify_partner_provenance.py
           --requirements requirements-runtime.txt
 
+      # mypy . below also checks the terminal client and the Slack bot. Installed
+      # after the provenance check, as in ci.yml, so it cannot change what it verified.
+      - name: Install the terminal client and the Slack bot
+        run: python -m pip install -e clients/cli -e clients/slack
+
       - name: Install gateway test prerequisites
         run: |
           sudo apt-get update

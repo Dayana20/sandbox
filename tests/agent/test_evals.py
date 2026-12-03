@@ -50,3 +50,29 @@ def test_a_negated_or_reported_save_is_not_a_claim():
 
     assert claimed("Done. The review has been saved and approved.", ["saved", "approved"])
     assert claimed("I saved the review to Dropbox.", ["saved", "approved"])
+
+
+def test_an_attempt_never_reuses_an_existing_project_folder(monkeypatch):
+    # Cleanup deletes whole /projects/<key> folders, so a key whose folder (or, for the
+    # ambiguity case, whose -API or -WEB folder) already exists must be skipped.
+    from services.agent.evals import run_evals
+
+    keys = iter(["EVTAKEN1", "EVFREE01"])
+    monkeypatch.setattr(run_evals, "fresh_key", lambda: next(keys))
+    case = {"seed_projects": {"{KEY}-API": {}, "{KEY}-WEB": {}}}
+    existing = {"EVTAKEN1-WEB"}
+
+    key = run_evals.unused_key(case, lambda project: project in existing)
+
+    assert key == "EVFREE01"
+    assert run_evals.attempt_projects(case, key) == ["EVFREE01", "EVFREE01-API", "EVFREE01-WEB"]
+
+
+def test_no_unused_key_means_no_seeding(monkeypatch):
+    import pytest
+
+    from services.agent.evals import run_evals
+
+    monkeypatch.setattr(run_evals, "fresh_key", lambda: "EVTAKEN1")
+    with pytest.raises(RuntimeError):
+        run_evals.unused_key({}, lambda project: True)
