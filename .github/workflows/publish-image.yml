@@ -102,12 +102,14 @@ jobs:
           python scripts/verify_partner_provenance.py
           --requirements requirements-runtime.txt
 
-      # As in ci.yml: the terminal client (clients/cli) and the Slack bot (clients/slack)
-      # have their own dependencies, which the tests and mypy below import. Installed
-      # after the provenance check so they cannot change what that check verified.
+      # As in ci.yml: the terminal client (clients/cli) has its own dependencies
+      # (rich, keyring), which the tests and mypy below import. Installed after the
+      # provenance check so it cannot change what that check verified. The release
+      # image does not contain the client.
       - name: Install the CLI client
         run: python -m pip install -e "clients/cli[test]"
 
+      # The Slack bot (second interface) reuses the CLI's clients; mypy . also checks it.
       - name: Install the Slack bot
         run: python -m pip install -e "clients/slack[test]"
 

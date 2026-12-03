@@ -3,7 +3,8 @@
 Two kinds of address:
 - DOCBOT_TOKEN_URL: where the bot exchanges Slack's signed request for a
   user token (POST /v1/auth/slack/bot-token). On the server's loopback port,
-  never through the gateway.
+  or, in the containerized deployment, exactly http://execution-api:8000 (the
+  API's name on the internal Docker network); never through the gateway.
 - DOCBOT_API_URL and DOCBOT_AGENT_URL: where the bot then calls the API and
   the agent as that user. These must be the canonical HTTPS gateway (lab or
   production domain), because production checks that signed-in requests come
@@ -15,6 +16,9 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+# The API on the deployment's internal Docker network (compose.production.yaml).
+# Only this exact address is allowed over plain HTTP besides loopback.
+INTERNAL_TOKEN_URL = "http://execution-api:8000"
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,10 @@ class BotConfig:
         for name, url in (("DOCBOT_API_URL", self.api_url), ("DOCBOT_AGENT_URL", self.agent_url)):
             if urlsplit(url).scheme != "https":
                 raise ValueError(f"{name} must be the HTTPS gateway (lab or production domain), not {url}")
+        if self.exchange_url == INTERNAL_TOKEN_URL:
+            return
         token = urlsplit(self.exchange_url)
         if token.scheme != "https" and token.hostname not in LOOPBACK:
-            raise ValueError("DOCBOT_TOKEN_URL must be the API's loopback address or HTTPS")
+            raise ValueError(
+                f"DOCBOT_TOKEN_URL must be the API's loopback address, {INTERNAL_TOKEN_URL} or HTTPS"
+            )
