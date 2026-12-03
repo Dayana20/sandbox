@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docbot"
+version = "0.1.0"
+description = "Slack client for the Project Review Agent (second interface; reuses the documentagent CLI's clients)"
+requires-python = ">=3.14"
+# Also needs the CLI package: pip install -e clients/cli -e clients/slack
+dependencies = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "ruff>=0.4", "mypy>=1.10"]
+
+[tool.setuptools]
+packages = ["docbot"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "../.."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["docbot", "documentagent", "dev", "app", "services", "tests"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["docbot"]
+mypy_path = "../cli"

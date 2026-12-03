@@ -74,6 +74,10 @@ jobs:
       - name: Install the CLI client
         run: python -m pip install -e "clients/cli[test]"
 
+      # The Slack bot (second interface) reuses the CLI's clients.
+      - name: Install the Slack bot
+        run: python -m pip install -e "clients/slack[test]"
+
       # The gateway tests start the real infra/nginx config in a real Nginx on
       # random loopback ports. Nginx is installed only for that and not left
       # running as a service. Without it those tests would skip silently, so
@@ -107,6 +111,13 @@ jobs:
         working-directory: clients/cli
         env:
           DOCUMENTAGENT_SESSION_STORE: file
+        run: |
+          python -m pytest -q
+          mypy
+
+      # Slack -> bot -> real API and agent in-process; requests signed like Slack's.
+      - name: Run Slack bot tests
+        working-directory: clients/slack
         run: |
           python -m pytest -q
           mypy

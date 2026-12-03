@@ -87,6 +87,11 @@ BEARER_ROUTES = {
 
 # Everything else needs the gateway login.
 PROTECTED_ROUTES = {
+    # The Slack bot exchanges Slack's signed request for a 5-minute token here.
+    # The API checks the bot's secret and Slack's signature itself, but the bot
+    # calls it on the VM's loopback port, so the gateway keeps it closed to the
+    # internet (clients/slack/README.md).
+    ("POST", "/v1/auth/slack/bot-token"),
     # Storage
     ("POST", "/files"),
     ("GET", "/files"),

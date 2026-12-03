@@ -109,6 +109,10 @@ jobs:
       - name: Install the CLI client
         run: python -m pip install -e "clients/cli[test]"
 
+      # The Slack bot (second interface) reuses the CLI's clients; mypy . also checks it.
+      - name: Install the Slack bot
+        run: python -m pip install -e "clients/slack[test]"
+
       - name: Install gateway test prerequisites
         run: |
           sudo apt-get update
