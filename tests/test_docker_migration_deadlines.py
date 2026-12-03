@@ -272,7 +272,8 @@ def test_a_wait_is_cut_to_the_time_left_on_the_forward_clock(host):
     done, took = run(CHECK, host, "wait-health", "300", FAKE_HEALTH="down", DEADLINE_CLOCK="forward")
 
     assert done.returncode == 1 and took < 10                      # 300 s asked for, 3 s left
-    assert "within 3s" in done.stderr
+    # Whole seconds of uptime: if a second ticks over between starting the clock and the check, 2 s are left.
+    assert "within 3s" in done.stderr or "within 2s" in done.stderr
 
 
 def test_without_a_forward_clock_a_forward_guard_fails_closed(host):
