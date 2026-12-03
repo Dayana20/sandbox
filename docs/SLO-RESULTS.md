@@ -87,6 +87,86 @@ Reading: most of the used memory is the operating system and Nginx, not the API.
 | Post-release VM measurements: the baseline commands above (`docker stats`, `free -m`, swap) and the operations view, on the deployed integrated release | Yashwanth and Annie | **pending: after deployment.** On Dec 2 the integrated release was not yet live on the production VM (the agent route answered with the gateway's login page) |
 | Smoke test on the deployed product (rollout stage 3: a readiness question and a review preparation, approved and verified in the user's own Dropbox) | Annie | **pending: after deployment** |
 
+## Rapid live-result insertion
+
+Use this section only after an authorized integrated deployment. Keep the earlier controlled and pre-release results above; do not
+replace them. Record UTC times, immutable release SHA/image identity, aggregate counts and timings, HTTP status codes, verdicts and
+repository-relative evidence paths only. Do not paste hosts, credentials, cookies, tokens, user identifiers, provider content, file
+paths from requests, or unsanitized logs. A transition-only `alerts.jsonl` proves alert firing and clearing, **not** availability.
+
+### Deployment measurement context
+
+| Field | Live result |
+| --- | --- |
+| Environment and UTC interval | **PENDING LIVE RESULT** |
+| Release commit / image identity / manifest evidence | **PENDING LIVE RESULT** |
+| API and agent `build_info` match the authorized manifest | **PENDING LIVE RESULT** |
+| Status snapshot | **PENDING LIVE RESULT:** `docs/evidence/observability/status-<environment>-<UTC>.md` |
+| Operator / independent verifier | **PENDING LIVE RESULT** |
+
+### OCI VM after the integrated release
+
+Capture with runbook step 14.1. Verdict is **fail/stop** if a required container is unhealthy, an image identity differs from the
+manifest, available host memory is below 200 MiB, swap use is above 1 GiB, or a container exceeds its limit.
+
+| What | Live value | Pass condition | Verdict |
+| --- | --- | --- | --- |
+| Containers and health | **PENDING** | API, agent and database running and healthy | **PENDING** |
+| API memory / limit and CPU | **PENDING** | memory below 512 MiB; CPU recorded | **PENDING** |
+| Agent memory / limit and CPU | **PENDING** | memory below 192 MiB; CPU recorded | **PENDING** |
+| Database memory / limit and CPU | **PENDING** | memory below 192 MiB; CPU recorded | **PENDING** |
+| Host memory | **PENDING** | at least 200 MiB available | **PENDING** |
+| Swap | **PENDING** | no more than 1 GiB used | **PENDING** |
+| Disk and load average | **PENDING** | values recorded; no resource alarm | **PENDING** |
+| API health and release identity | **PENDING** | health `200`; identity equals manifest | **PENDING** |
+| Agent health/readiness and release identity | **PENDING** | health/readiness `200`; identity equals manifest | **PENDING** |
+| Sanitized command output | **PENDING:** `docs/evidence/observability/resources-<environment>-<UTC>.md` | committed evidence exists | **PENDING** |
+
+### Deployed SLO sample and operational gates
+
+Do not infer a percentile from an undersized sample: at least 100 observations for p95, 1,000 for p99, and 20 accepted agent tasks.
+Do not rerun an expensive load scenario when an existing authorized deployed sample covers the gate. Production permits baseline and
+read-only checks only; never run overload, dependency injection, stop-switch, D1 or D2 exercises there.
+
+| Measurement or gate | Eligible sample / live result | Target | Evidence | Verdict |
+| --- | --- | --- | --- | --- |
+| Unexpected API failures | **PENDING:** `<failures>/<eligible requests>` | < 1%; 4xx reported separately | **PENDING** | **PENDING** |
+| Ordinary API latency | **PENDING:** `p95=<...> ms; p99=<...> ms; n=<...>` | p95 < 500 ms; p99 < 1 s | **PENDING** | **PENDING** |
+| First useful agent feedback | **PENDING:** `p95=<...> s; n=<...>` | p95 < 5 s | **PENDING** | **PENDING** |
+| Agent completion | **PENDING:** `p95=<...> s; n=<...>` | p95 < 60 s | **PENDING** | **PENDING** |
+| Correct task completion | **PENDING:** `<correct>/<attempted>` | at least 95% | **PENDING** | **PENDING** |
+| Security gate | **PENDING:** unapproved writes / cross-user reads | exactly 0 / 0 | matrix evidence | **PENDING** |
+| Request correlation and sanitization (`OBS-01`) | **PENDING** | same request ID in API and agent; no prohibited data | masked log lines | **PENDING** |
+| Release identity (`OBS-02`) | **PENDING** | API, agent, manifest and known-good identity agree | identity lines | **PENDING** |
+| Status view (`OBS-03`) | **PENDING** | both healthy; correct release; nothing `UNKNOWN` | status snapshot above | **PENDING** |
+| Lab alert fire, delivery and clear (`OBS-04`) | **PENDING** | fired; non-author confirmed delivery; cleared after recovery | drill record and sanitized JSONL | **PENDING** |
+| Lab stop switches (`OBS-05`) | **PENDING** | expected `503`s before effects; reject/read remain safe; resume succeeds once | matrix row | **PENDING** |
+| Production deployment health (`OBS-09`) | **PENDING** | internal and external smoke checks all pass | workflow summary and sanitized outputs | **PENDING** |
+| D1 interrupted-run settlement (lab only) | **PENDING** | run becomes `interrupted`, is not re-run, and leaves no approved proposal | matrix `AGT-03` | **PENDING** |
+| D2 database-outage settlement (lab only) | **PENDING** | JSON `503 database_unavailable`; run settles `interrupted` | matrix `AGT-04` | **PENDING** |
+| Production signed-in smoke | **PENDING** | readiness question and approved review complete in the correct user's account | matrix/runbook evidence | **PENDING** |
+
+### Launch-week aggregate and error budget
+
+Populate availability only from a committed per-probe record that treats missing probes as failures and records any announced
+maintenance exclusions. Until that source exists, availability and its error budget remain **unmeasured**.
+
+| SLI | Window / eligible events | Result | Budget consumed / remaining | Evidence | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| API availability | **PENDING** | **UNMEASURED until per-probe evidence exists** | **UNMEASURED** | **PENDING** | **PENDING** |
+| Agent availability | **PENDING** | **UNMEASURED until per-probe evidence exists** | **UNMEASURED** | **PENDING** | **PENDING** |
+| Unexpected API failures | **PENDING** | **PENDING** | **PENDING** | **PENDING** | **PENDING** |
+| Ordinary API latency | **PENDING** | **PENDING** | n/a | **PENDING** | **PENDING** |
+| First useful agent feedback | **PENDING** | **PENDING** | n/a | **PENDING** | **PENDING** |
+| Agent completion | **PENDING** | **PENDING** | n/a | **PENDING** | **PENDING** |
+| Correct task completion | **PENDING** | **PENDING** | n/a | **PENDING** | **PENDING** |
+| Security gate | **PENDING** | **PENDING** | zero-tolerance | **PENDING** | **PENDING** |
+
+For a complete five-day window at 30-second cadence, each service has 14,400 eligible probes and a 99% SLO allows 144 failures
+(72 minutes). For a partial window, record raw successes, failures and missing probes; calculate `availability = successes /
+eligible probes`, and calculate the proportional budget explicitly. The final recommendation below stays **not ready** until all
+mandatory gates have attributable passing evidence and the team records a new signed decision.
+
 ## Launch recommendation
 
 **Deadline status: not ready for launch** (Dec 2, 2026). The publication workflow built, smoke-tested and pushed an image, but
