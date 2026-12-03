@@ -4,11 +4,17 @@ Merged into `hw3-milestone2` with PR #137 (stacked on PR #105, the Slack bot, al
 here is deployed.** The bot stays optional: a release without its env file is exactly the two-service release it was before, and the
 core CLI release does not depend on any of this.
 
+**Not in the core image (Dec 3).** Publication run 47015776035 failed on the bot's smoke test: `docbot.blocks` imports
+`documentagent.formatter`, which needs `rich`, which the image does not install. The core release ships without the bot; the release
+tool refuses `--slack-env` for an image without the label, so nothing below can turn it on by mistake. To package it again: remove
+`rich` from what the bot imports (or pin it in `requirements-runtime.txt`), then restore the `Dockerfile` copy, the label and the
+publication smoke test; `tests/test_slack_deployment.py::test_what_the_bot_would_need_to_join_the_image` follows the imports.
+
 ## 1. Architecture
 
 | Decision | Choice | Why |
 | --- | --- | --- |
-| Packaging | **The same immutable image** as the API and the agent: `clients/slack/docbot` and the CLI's HTTP clients (`clients/cli/documentagent`) are copied in (`Dockerfile`, `.dockerignore`); label `org.docstore.slack-bot=1` | One digest is one release: identity, publication, rollback and evidence stay as they are. The bot imports only `httpx`, `fastapi` and `uvicorn`, already pinned runtime dependencies (`tests/test_slack_deployment.py` checks it), so no dependency or provenance change. The earlier separate-image option assumed a new dependency (`rich`) and a release tool that knew two services; neither holds now |
+| Packaging | **Planned:** the same immutable image as the API and the agent, labelled `org.docstore.slack-bot=1`. **Not packaged today** (see above) | One digest is one release. The earlier claim that the bot imports only pinned packages was wrong: through `documentagent.formatter` it needs `rich` |
 | Service | `slack` in **`compose.slack.yaml`**, an overlay the release tool passes as a second `--file` only with `--slack-env` | `compose.production.yaml` is unchanged, so two-service deployments and their known-good records are byte-for-byte as before; uid 10001, `127.0.0.1:8002`, 128 MiB (65.5 MiB measured at idle), 0.25 CPU, 64 processes, read-only root, no capabilities, no volumes, health check on `/health` |
 | Token exchange | Network `slack-api` (internal, `10.254.254.8/29`): the API at `.10` under the name `execution-api`, the bot at `.11`. `DOCBOT_TOKEN_URL=http://execution-api:8000` is set by Compose | `POST /v1/auth/slack/bot-token` is outside the API's HTTPS-origin check and verifies the bot's secret and Slack's signature itself. **From the bot's address the API serves nothing else** (`SLACK_BOT_PEER_ADDRESSES`, set by the overlay; `403` before routing), so this connection cannot reach `/files` or any other route only the gateway's login protects. The gateway answers the token route `404`, even with a valid login |
 | User calls | `DOCBOT_API_URL` / `DOCBOT_AGENT_URL` = the production origin and `/agent` (the HTTPS gateway), over the bot's own network `slack-egress` | The API's origin check and the gateway's Bearer forwarding apply exactly as for the CLI. No new trusted address: `FORWARDED_ALLOW_IPS` is unchanged on both services |
@@ -55,7 +61,7 @@ unsigned request acceptable. `scripts/lab_gateway_checks.sh` with `CHECK_SLACK_B
 | Rendered Compose | Bot on `slack-api` and `slack-egress` only, no volumes, read-only root, fixed token URL, dev sign-in `0`; the API's `SLACK_BOT_PEER_ADDRESSES` equals the bot's address; when off, neither the bot nor the restriction may be rendered |
 | Rollback | Replacement and rollback remove every release container the target does not run. Rolling back the **first** release to Milestone 1 removes the agent and the bot. A rollback target recorded without the bot never gets it back. A leftover bot that no release recorded stops a release before anything changes |
 | Turning it on or off later | A configuration change: `rebaseline`. It records the current configuration and runs what it says (it removes the bot when turned off) |
-| Publication | `publish-image.yml`'s smoke test checks the label, imports the bot, starts it as uid 10001 (local sign-in, throwaway secret) and requires `/health`; `scripts/recovery/smoke.sh` checks the import when the label is present |
+| Publication | Removed from `publish-image.yml` with the packaging; restore it with the packaging. `scripts/recovery/smoke.sh` checks the import only when the label is present |
 
 ## 4. Lab deployment (after #105 is final and a Slack-capable image is published; not before)
 
