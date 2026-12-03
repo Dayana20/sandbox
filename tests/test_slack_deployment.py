@@ -68,30 +68,63 @@ def known_good(config: DeploymentConfig) -> dict:
 # --- packaging ------------------------------------------------------------------------------------------------------
 
 
-def test_the_image_carries_the_bot_and_says_so():
+def test_the_core_image_does_not_carry_the_bot():
+    # Publication run 47015776035 failed: the bot imports documentagent.formatter, which needs `rich`, which the image
+    # does not install. The core release ships without the bot (runbook section 3.5: the bot is a separate release after
+    # the core one). Without the label the release tool refuses --slack-env (the unlabelled-image test below).
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY clients/slack/docbot ./docbot" in dockerfile
-    assert "COPY clients/cli/documentagent ./documentagent" in dockerfile
-    assert f'LABEL {release.SLACK_IMAGE_LABEL}="1"' in dockerfile
+    assert "clients/" not in dockerfile and release.SLACK_IMAGE_LABEL not in dockerfile
     ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
-    assert "!clients/slack/docbot/**" in ignore and "!clients/cli/documentagent/**" in ignore
-    assert not any(line.startswith("!clients/") and "tests" in line for line in ignore)  # tests stay out of the image
+    assert not any(line.startswith("!clients") for line in ignore)
 
 
-def test_the_bot_needs_no_dependency_the_image_does_not_already_pin():
-    # docbot and the CLI modules it imports: only the standard library, each other, and pinned runtime packages.
-    modules = list((ROOT / "clients" / "slack" / "docbot").glob("*.py")) + [
-        ROOT / "clients" / "cli" / "documentagent" / f"{name}.py" for name in ("http", "api_client", "agent_client", "errors")
-    ]
+def _bot_import_closure() -> tuple[set[str], set[str]]:
+    """Every docbot/documentagent module the bot reaches, followed import by import, and the third-party packages
+    those modules import that requirements-runtime.txt does not pin."""
+    roots = {"docbot": ROOT / "clients" / "slack" / "docbot", "documentagent": ROOT / "clients" / "cli" / "documentagent"}
     pinned = {line.split("==")[0].split("[")[0].strip().lower() for line in
               (ROOT / "requirements-runtime.txt").read_text().splitlines() if "==" in line}
-    for path in modules:
+
+    def path_of(module: str) -> Path | None:
+        package, _, rest = module.partition(".")
+        base = roots[package]
+        for candidate in ((base / (rest.replace(".", "/") + ".py")) if rest else None, base / rest.replace(".", "/") / "__init__.py"):
+            if candidate is not None and candidate.is_file():
+                return candidate
+        return None
+
+    todo = ["docbot." + path.stem for path in roots["docbot"].glob("*.py") if path.stem != "__init__"]
+    seen: set[str] = set()
+    missing: set[str] = set()
+    while todo:
+        module = todo.pop()
+        path = path_of(module)
+        if module in seen or path is None:
+            continue
+        seen.add(module)
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            names = [a.name for a in node.names] if isinstance(node, ast.Import) else (
-                [node.module] if isinstance(node, ast.ImportFrom) and node.module and node.level == 0 else [])
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                names = [node.module] + [f"{node.module}.{alias.name}" for alias in node.names]
+            else:
+                continue
             for name in names:
                 top = name.split(".")[0]
-                assert top in sys.stdlib_module_names or top in {"docbot", "documentagent"} or top in pinned, (path, top)
+                if top in roots:
+                    todo.append(name)
+                elif top not in sys.stdlib_module_names and top.lower() not in pinned:
+                    missing.add(top)
+    return seen, missing
+
+
+def test_what_the_bot_would_need_to_join_the_image():
+    # An earlier version of this test listed four CLI modules by hand and missed documentagent.formatter. The closure
+    # is now followed import by import. Packaging the bot again needs this set empty: drop `rich` from what the bot
+    # imports, or pin it in requirements-runtime.txt; then restore the Dockerfile copy, the label and the smoke test.
+    seen, missing = _bot_import_closure()
+    assert "documentagent.formatter" in seen
+    assert missing == {"rich"}
 
 
 # --- Compose --------------------------------------------------------------------------------------------------------
