@@ -488,6 +488,15 @@ def create_app() -> FastAPI:
         app.state.trello_user_redirect_uri = settings.trello_user_redirect_uri
         app.include_router(trello_oauth_router)
 
+    if (
+        settings.local_user_dropbox_oauth or settings.production_user_dropbox_oauth
+        or settings.local_user_calendar_oauth or settings.production_user_calendar_oauth
+        or settings.local_user_trello_oauth or settings.production_user_trello_oauth
+    ):
+        from app.integrations.connections_page import router as connections_page_router
+
+        app.include_router(connections_page_router)
+
     if app.state.user_trello_workflows:
         from app.integrations.trello_picker import router as trello_picker_router
 

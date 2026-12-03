@@ -25,34 +25,20 @@ open the saved document in your Dropbox.
 
 Open **https://syncflow.duckdns.org/v1/auth/slack/start**, choose our workspace and allow it.
 You land on a page that shows your Slack ids and a `csrf_token` in JSON: that page means you are
-signed in. Keep this tab open for step 2. (Don't share the token.)
+signed in. Keep using this browser for step 2. (Don't share the token.)
 
 ## 2. Connect Dropbox, Google Calendar and Trello (browser)
 
-There is no "Connect" button yet: each connection is started from the browser's developer console.
-In the signed-in tab from step 1 (the page at `https://syncflow.duckdns.org/v1/me`), open the
-developer console (Chrome: View → Developer → JavaScript Console; Safari: enable the Develop
-menu first), paste this and press Enter:
+In the same browser, open **https://syncflow.duckdns.org/v1/connections**. It lists Dropbox,
+Google Calendar and Trello, each with its status and a **Connect** button.
 
-```javascript
-(async () => {
-  const provider = "dropbox"; // then run it again with "calendar", then "trello"
-  const me = await fetch("/v1/me").then(r => r.json());
-  const r = await fetch(`/v1/connections/${provider}/start`, {
-    method: "POST", headers: { "X-CSRF-Token": me.csrf_token },
-  });
-  if (!r.ok) { console.error("Could not start:", r.status, (await r.json()).error?.message); return; }
-  window.location.assign((await r.json()).authorization_url);
-})();
-```
+1. Click **Connect** next to Dropbox. Dropbox asks you to sign in and allow access.
+2. You land on a short page showing `"status": "connected"`. Go back to
+   **https://syncflow.duckdns.org/v1/connections**: Dropbox now shows *Connected*.
+3. Do the same for Google Calendar, then Trello.
 
-The provider asks you to sign in and allow access; you then land on
-`https://syncflow.duckdns.org/v1/connections/<provider>` showing `"status": "connected"`.
-Go back to `https://syncflow.duckdns.org/v1/me` and repeat with `"calendar"` and `"trello"`.
-
-Check all three at any time:
-`/v1/connections/dropbox`, `/v1/connections/calendar`, `/v1/connections/trello`.
-Trello access lasts one day; after that its status is `reauth_required`: run the snippet again.
+Come back to this page at any time to check all three. Trello access lasts one day; after that
+Trello shows *Needs reconnecting*: click **Reconnect**.
 
 ## 3. Give it a project to review (Dropbox and Trello)
 
@@ -120,13 +106,13 @@ Type `/help` for the rest.
 | --- | --- | --- |
 | `Slack workspace is not allowed` | You signed in to another workspace | Join ours (invite in the submission) and sign in again |
 | Google says the app is blocked or unverified | Your Google address is not a test user | Ask Team 1 to add it |
-| `"status": "reauth_required"` for Trello | Trello access lasts a day | Run the step 2 snippet with `"trello"` again |
+| Trello shows *Needs reconnecting* (or `"status": "reauth_required"`) | Trello access lasts a day | Open `/v1/connections` and click **Reconnect** next to Trello |
 | The CLI says you need to sign in again | Your sign-in expired or was revoked | Menu option 1 |
 | A step shows `[failed]` with a provider name | That provider did not answer | Nothing was saved; the line under it says what to do. Try again in a minute |
 | `[unknown]` after approving | The save may have happened but could not be confirmed | Check the file in Dropbox before trying again |
 | `503 writes_paused` or `agent_paused` | The team paused saving or the agent | Try later; reading still works |
 | The agent says you have no open Trello lists | Your Trello account has no open list it can read | Create a list with a card that names the project, then ask again |
-| The agent says Dropbox or Trello is not connected | That connection is missing or was disconnected | Run the step 2 snippet for that provider again |
+| The agent says Dropbox or Trello is not connected | That connection is missing or was disconnected | Open `/v1/connections` and click **Connect** for that provider |
 
 ## Limits of this first version
 
