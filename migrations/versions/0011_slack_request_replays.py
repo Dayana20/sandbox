@@ -18,6 +18,18 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+def _for_app_role(statement: str) -> str:
+    """Run `statement` only where the docstore_app role exists, as 0010 does."""
+    return f"""
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'docstore_app') THEN
+    {statement}
+  END IF;
+END $$;
+"""
+
+
 def upgrade() -> None:
     op.create_table(
         "slack_request_replays",
@@ -27,9 +39,11 @@ def upgrade() -> None:
     op.create_index("ix_slack_request_replays_expires_at", "slack_request_replays", ["expires_at"])
     # remember() deletes expired rows; docstore_app has no DELETE by default (see 0010).
     if op.get_bind().dialect.name == "postgresql":
-        op.execute("GRANT DELETE ON slack_request_replays TO docstore_app")
+        op.execute(_for_app_role("GRANT DELETE ON slack_request_replays TO docstore_app;"))
 
 
 def downgrade() -> None:
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute(_for_app_role("REVOKE DELETE ON slack_request_replays FROM docstore_app;"))
     op.drop_index("ix_slack_request_replays_expires_at", table_name="slack_request_replays")
     op.drop_table("slack_request_replays")

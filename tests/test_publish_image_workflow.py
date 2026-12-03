@@ -518,3 +518,11 @@ def test_publication_smoke_tests_the_slack_bot_in_the_same_image():
     assert '[ "$(docker exec "$slack" id -u)" = "10001" ]' in smoke
     assert 'json.load(open("slack-health.json")) == {"status": "ok"}' in smoke
     assert smoke.index("slack-health.json") < smoke.index("Image ID changed during smoke testing")
+
+
+def test_publication_installs_the_slack_bot_exactly_as_ci_does():
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    ci_step = next(s for s in ci["jobs"]["test"]["steps"] if s.get("name") == "Install the Slack bot")
+    names = step_names("validate")
+    assert named_steps("validate")["Install the Slack bot"]["run"] == ci_step["run"]
+    assert names.index("Verify partner dependency provenance") < names.index("Install the Slack bot") < names.index("Check types")
