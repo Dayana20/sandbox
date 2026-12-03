@@ -501,13 +501,17 @@ exercise and the official-image rehearsal there before production.
 
 ### Final production launch readiness: not ready (no-go for now)
 
-Not because an infrastructure experiment failed, but because these are unresolved: production still runs M1 and
-has not yet taken an official release (its image store was migrated on 2026-12-02); authentication and the shared Dropbox account (#87, #88 are drafts);
-D1 awaits Annie's decision; no non-author database restore or off-host backup evidence; alerting and stop controls
-unproven on a deployed host; no official GHCR image; no independent recovery exercise; the real model misses the
-5 s feedback target; renewal of the short-lived certificate is unverified; and the PRs are unreviewed. **This turns
-into "ready with restrictions" only when the blockers in the next section are closed and the team signs the
-decision line.** Passing infrastructure experiments does not make the product launch-ready.
+Not because an infrastructure experiment failed, but because the mandatory release and live gates remain unresolved.
+The publication run built, smoke-tested and pushed an image but failed its final registry identity check, so there is
+no validated manifest or official release; production therefore still runs M1. Per-user provider isolation is
+implemented and simulated, but the two-user live matrix has not run. D1 and D2 settlement code has not been exercised
+on the integrated lab. Alerting and stop controls remain unproven on a deployed host. Shini completed the independent
+recovery exercise with three closing checks outstanding; separately, Laya restored and verified a database snapshot,
+but promotion failed safely, the required off-host-copy evidence is absent, and the corrected promotion path still
+needs a non-author rerun for full recovery RTO. The latest real-model rerun met the 5 s target, but the earlier 20.6 s
+p95 remains the planning figure until a deployed sample exists. Certificate renewal is unverified. **This turns into
+"ready with restrictions" only when the blockers in the next section are closed and the team signs a new decision
+line.** Passing infrastructure experiments does not make the product launch-ready.
 
 ## 13. Remaining production blockers, by owner
 
@@ -547,6 +551,38 @@ These need the owner's own terminal; the assistant cannot supply credentials and
    `200`, and `401` without `-u`. **Pending.**
 4. **Push the domain branch** (`yashwanth-hw3-m2-domain`, one commit) as its own PR into `hw3-milestone2`, after you
    review it. Nothing was pushed from this branch.
+
+### Rapid operational-readiness evidence insertion
+
+Populate this table only from sanitized, committed evidence after an authorized deployment. Do not replace the
+deadline evidence or mark a gate passed from a verbal report. Every mandatory row needs the exact immutable release
+identity, UTC interval, named operator, repository-relative evidence path and—where specified—an independent verifier.
+Never record hosts, credentials, cookies, tokens, user identifiers, provider content, request file paths or raw logs.
+The executable commands, expected results, failure stops and capture locations are in
+[HW3-M2-CRITICAL-PATH.md](HW3-M2-CRITICAL-PATH.md), the [final execution runbook](HW3-M2-FINAL-EXECUTION-RUNBOOK.md)
+and the [validation matrix](HW3-M2-FINAL-VALIDATION-MATRIX.md). SLO values and resource measurements go in the
+[rapid SLO insertion block](SLO-RESULTS.md#rapid-live-result-insertion), not in this table.
+
+| Mandatory gate | Current evidence | Live result to insert | Evidence / independent check | State |
+| --- | --- | --- | --- | --- |
+| Authorized candidate and approval | Frozen deadline SHA recorded; conditional team decision did not open launch | `commit=<full SHA>; approval=<run/check>; UTC=<...>` | Publication summary; approver was not the change author | **PENDING NEW RELEASE** |
+| Official publication identity | Build, smoke and push succeeded; final configuration-digest identity check failed | `manifest=<path>; registry digest=<...>; image ID=<...>; config identity=pass` | Successful protected publication run and committed manifest | **BLOCKING** |
+| Lab preflight and immutable deployment | Lab was prepared, but no validated published digest was deployed | `preflight=pass; deployed identity=<...>; known-good=<...>` | Deploy summary; API and agent `build_info`; manifest equality | **BLOCKING** |
+| Lab health, readiness and gateway | Not run on the integrated release | `health=<codes>; readiness=<codes>; gateway checks=<pass/fail>` | Sanitized command output and matrix rows | **BLOCKING** |
+| Authentication and two-user isolation | Implemented and simulated; live matrix pending | `AUTH=<rows>; ISO-01..05=<verdicts>; ISO-07=<verdict>; PROV-08=<verdict>` | Two-user matrix; zero cross-user reads/writes; independent reviewer | **SECURITY STOP UNTIL PASS** |
+| Approval boundary and correct provider effect | Local/deterministic evidence only | `unapproved effects=0; approved effect count=<...>; correct account=<pass/fail>` | Proposal/workflow evidence plus sanitized account-level verification | **SECURITY STOP UNTIL PASS** |
+| Observability and operator controls | Local tests and earlier local drill; deployed evidence pending | `OBS-01..05=<verdicts>; OBS-07..09=<verdicts>` | SLO results, status snapshot, non-author alert receipt and matrix | **BLOCKING** |
+| Log rotation and sanitization | Configuration/tests verified; deployed rotation pending | `rotation=<pass/fail>; prohibited fields found=<0/...>` | Sanitized config/output; never commit raw logs | **PENDING LIVE** |
+| D1 and D2 recovery (lab only) | Settlement code merged; no integrated live result | `AGT-03=<verdict>; AGT-04=<verdict>; final run states=<...>` | Matrix rows; no rerun or uncertain approved effect | **BLOCKING** |
+| Database restore and promotion | Non-author scratch restore/verification passed; promotion failed safely; fixes tested locally | `off-host copy=<pass/fail>; restore=<s>; promotion=<pass/fail>; full RTO=<...>; RPO=<...>` | Non-author rerun of corrected path; restored-data verification | **BLOCKING** |
+| Rollback readiness | Rehearsal rollback passed; official-image and production known-good identity pending | `previous identity=<...>; rollback trigger=<...>; final identity=<...>; data preserved=<pass/fail>` | Deploy/recover summary; identity equality; approval and DB volumes unchanged | **BLOCKING** |
+| Production deployment and smoke | Production remains M1 | `deployment=<pass/fail>; internal/external checks=<pass/fail>; signed-in smoke=<pass/fail>` | Authorized manifest, production summary and matrix `OBS-09`; no production chaos/load | **BLOCKING** |
+| Final decision | Deadline status is `not ready` | `decision=<ready/restricted/not ready>; restrictions=<...>; signers/date=<...>` | Attributable team decision after every blocking row is reconciled | **NOT READY** |
+
+Mandatory stop rules remain unchanged: any identity mismatch, cross-user access, unapproved provider effect, failed
+readiness check, uncertain write, unsuccessful rollback, missing approval or missing attributable evidence is a no-go.
+Lab destructive checks are exclusive and sequential. Production validation is read-only except for the explicitly
+approved signed-in smoke journey; never run overload, dependency injection, stop-switch, D1 or D2 exercises there.
 
 ## 14. Evidence index
 
