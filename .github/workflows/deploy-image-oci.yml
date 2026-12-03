@@ -211,8 +211,11 @@ jobs:
           # shellcheck disable=SC2029
           ssh "${ssh_args[@]}" "$OCI_USER@$OCI_HOST" \
             "umask 077 && mkdir -p '$remote_dir/scripts'"
+          # compose.slack.yaml is read only when the host has ~/sandbox/slack.env
+          # (run_digest_deployment.sh); it travels with every release so both agree.
           scp "${ssh_args[@]}" \
             compose.production.yaml \
+            compose.slack.yaml \
             release-artifact/release-manifest.json \
             trusted-origin.json \
             "$OCI_USER@$OCI_HOST:$remote_dir/"

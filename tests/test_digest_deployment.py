@@ -77,6 +77,8 @@ class FakeDockerRunner:
         self.slack_rendered_changes: dict[str, object] = {}
         # Whether release images carry the Slack bot's label (Dockerfile).
         self.slack_capable = False
+        # The address compose.slack.yaml gives the API's restriction (SLACK_BOT_PEER_ADDRESSES).
+        self.slack_peer_address = "10.254.254.11"
         self.agent_changes: dict[str, object] = {}
         self.schema_state = "current"
         self.schema_revisions = list(REVISIONS)
@@ -346,8 +348,12 @@ class FakeDockerRunner:
             service = rendered["services"]["api"]  # type: ignore[index]
             service["image"] = self.compose_image  # type: ignore[index]
             rendered["services"]["agent"]["image"] = self.compose_image  # type: ignore[index]
-            if "--profile" in command and command[command.index("--profile") + 1] == "slack":
+            if any(part.endswith("compose.slack.yaml") for part in command):
+                # What Compose renders with the overlay: the bot, and the API's restriction on its address.
                 rendered["services"]["slack"] = self._slack_rendered()  # type: ignore[index]
+                service["environment"] = {  # type: ignore[index]
+                    **service["environment"], "SLACK_BOT_PEER_ADDRESSES": self.slack_peer_address,  # type: ignore[index]
+                }
             service["volumes"][0]["source"] = next(  # type: ignore[index]
                 line.split("=", 1)[1]
                 for line in self.interpolation_contents.splitlines()

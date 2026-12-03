@@ -97,32 +97,43 @@ def test_the_bot_needs_no_dependency_the_image_does_not_already_pin():
 # --- Compose --------------------------------------------------------------------------------------------------------
 
 
-def compose() -> dict:
-    return yaml.safe_load((ROOT / "compose.production.yaml").read_text(encoding="utf-8"))
+def compose(name: str = "compose.slack.yaml") -> dict:
+    return yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))
+
+
+def test_the_two_service_compose_file_knows_nothing_of_the_bot():
+    # Without --slack-env only this file is read, so a release without the bot is byte-for-byte what it was.
+    text = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
+    assert not any(name in text for name in ("slack-api", "slack-egress", "SLACK_BOT", "docbot", "DOCSTORE_SLACK"))
+    assert set(compose("compose.production.yaml")["services"]) == {"api", "agent"}
 
 
 def test_the_bot_is_an_opt_in_service_on_loopback_and_off_the_database_and_agent_networks():
     file = compose()
     slack = file["services"]["slack"]
-    assert slack["profiles"] == ["slack"]
+    assert set(file["services"]) == {"api", "slack"}  # the overlay adds the bot and changes only the API's network
     assert slack["ports"] == ["127.0.0.1:${DOCSTORE_SLACK_PORT:-8002}:8002"]
     assert slack["user"] == "10001:10001" and slack["read_only"] is True and slack["cap_drop"] == ["ALL"]
     assert "volumes" not in slack and slack["pids_limit"] == 64 and float(slack["cpus"]) <= 0.5
     assert set(slack["networks"]) == release.SLACK_NETWORKS
     assert slack["environment"]["DOCBOT_TOKEN_URL"] == release.SLACK_TOKEN_URL
     assert slack["environment"]["DOCBOT_DEV_SIGN_IN"] == "0"
-    assert slack["image"] == file["services"]["api"]["image"]  # one digest for every service
-    # The API is the only other member of slack-api, under the name the bot uses; the agent is not.
-    api_networks = file["services"]["api"]["networks"]
-    assert api_networks["slack-api"]["aliases"] == ["execution-api"]
-    assert "slack-api" not in file["services"]["agent"]["networks"]
+    assert slack["image"] == compose("compose.production.yaml")["services"]["api"]["image"]  # one digest
+    # The API joins slack-api under the name the bot uses, and refuses the bot's address everything else.
+    api = file["services"]["api"]
+    assert set(api) == {"environment", "networks"}
+    assert api["networks"]["slack-api"]["aliases"] == ["execution-api"]
+    assert api["environment"] == {"SLACK_BOT_PEER_ADDRESSES": release.SLACK_BOT_ADDRESS}
+    assert slack["networks"]["slack-api"]["ipv4_address"] == release.SLACK_BOT_ADDRESS
     assert file["networks"]["slack-api"]["internal"] is True
+    release.validate_slack_compose_source(ROOT / "compose.slack.yaml")
 
 
 def test_the_bots_subnet_and_addresses_do_not_overlap_the_agents():
     networks = compose()["networks"]
     slack_net = ipaddress.ip_network(networks["slack-api"]["ipam"]["config"][0]["subnet"])
-    agent_net = ipaddress.ip_network(networks["agent-api"]["ipam"]["config"][0]["subnet"])
+    agent_net = ipaddress.ip_network(
+        compose("compose.production.yaml")["networks"]["agent-api"]["ipam"]["config"][0]["subnet"])
     assert not slack_net.overlaps(agent_net)
     services = compose()["services"]
     for address in (services["api"]["networks"]["slack-api"]["ipv4_address"],
@@ -184,7 +195,7 @@ def test_without_the_bot_the_release_is_exactly_what_it_was(deployment):
 
     record = known_good(deployment)["compatibility"]
     assert record["services"] == ["api", "agent"] and not any(key.startswith("slack_") for key in record)
-    assert not any("--profile" in command for command in runner.commands)
+    assert not any(part.endswith("compose.slack.yaml") for command in runner.commands for part in command)
     assert "DOCSTORE_SLACK" not in runner.interpolation_contents
     assert next(c for c in runner.commands if "up" in c)[-2:] == ["api", "agent"]
     assert runner.slack_reference is None
@@ -200,11 +211,12 @@ def test_with_the_bot_one_digest_runs_three_services_and_all_are_recorded(deploy
 
     assert next(c for c in runner.commands if "up" in c)[-3:] == ["api", "agent", "slack"]
     assert runner.slack_reference == REFERENCE and ports[-3:] == [18000, 18001, 18002]
-    assert all(c[c.index("--profile") + 1] == "slack" for c in runner.commands if "compose" in c)
+    assert all(any(part.endswith("compose.slack.yaml") for part in c) for c in runner.commands if "compose" in c)
     assert "DOCSTORE_SLACK_PORT=18002" in runner.interpolation_contents
     good = known_good(config)
     assert good["compatibility"]["services"] == ["api", "agent", "slack"]
     assert good["compatibility"]["slack_configuration_fingerprint"].startswith("hmac-sha256:")
+    assert len(good["compatibility"]["slack_compose_file_sha256"]) == 64
     assert good["running"]["companions"]["slack"]["image_reference"] == REFERENCE
 
 
@@ -234,7 +246,8 @@ def test_a_rendered_compose_with_the_bot_on_the_database_network_is_refused(depl
     config = with_slack(deployment, tmp_path)
     runner = slack_runner(config)
     runner.container_kind = "absent"
-    runner.slack_rendered_changes = {"networks": {"slack-api": None, "slack-egress": None, "backend": None}}
+    runner.slack_rendered_changes = {"networks": {"slack-api": {"ipv4_address": "10.254.254.11"},
+                                                  "slack-egress": None, "backend": None}}
     with pytest.raises(DeploymentError, match="slack-api and slack-egress"):
         host_deploy(config, runner)
     assert not any("up" in c for c in runner.commands)
@@ -279,3 +292,42 @@ def test_the_bot_cannot_be_turned_on_for_a_release_whose_image_lacks_it(deployme
     with pytest.raises(DeploymentError, match="does not contain the Slack bot"):
         rebaseline_release(on, before["compatibility"]["compatibility_id"], runner=runner, readiness=succeeds)
     assert runner.slack_reference is None and known_good(deployment) == before
+
+
+def test_the_api_must_restrict_the_bots_real_address(deployment, tmp_path):
+    config = with_slack(deployment, tmp_path)
+    runner = slack_runner(config)
+    runner.container_kind = "absent"
+    runner.slack_peer_address = "10.254.254.12"  # not the bot
+    with pytest.raises(DeploymentError, match="restrict the Slack bot's address"):
+        host_deploy(config, runner)
+    assert not any("up" in c for c in runner.commands)
+
+
+@pytest.mark.parametrize("trusted, extra, message", [
+    ("172.19.0.1,10.254.254.11", [], "trusts the Slack bot's address"),
+    ("172.19.0.1,10.254.254.3", ["SLACK_BOT_PEER_ADDRESSES=10.254.254.11"], "compose.slack.yaml sets"),
+])
+def test_the_api_may_neither_trust_nor_set_the_bots_address_itself(deployment, tmp_path, trusted, extra, message):
+    lines = [line for line in runtime_text().splitlines() if not line.startswith("FORWARDED_ALLOW_IPS=")]
+    runtime = "".join(f"{line}{chr(10)}" for line in [*lines, f"FORWARDED_ALLOW_IPS={trusted}", *extra])
+    config = with_slack(deployment, tmp_path, runtime=runtime)
+    with pytest.raises(DeploymentError, match=message):
+        release.validate_slack_runtime(config, release.parse_env_file(config.runtime_env_path))
+
+
+def test_an_overlay_without_the_apis_restriction_is_refused(tmp_path):
+    text = (ROOT / "compose.slack.yaml").read_text(encoding="utf-8").replace(
+        "SLACK_BOT_PEER_ADDRESSES: 10.254.254.11", "OTHER: x")
+    path = tmp_path / "compose.slack.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(DeploymentError, match="safety control"):
+        release.validate_slack_compose_source(path)
+
+
+def test_the_deployment_workflow_carries_the_overlay_to_the_host():
+    workflow = (ROOT / ".github" / "workflows" / "deploy-image-oci.yml").read_text(encoding="utf-8")
+    transfer = workflow[workflow.index("Transfer non-secret deployment bundle"):workflow.index("Deploy exact digest without building")]
+    assert "compose.production.yaml" in transfer and "compose.slack.yaml" in transfer
+    wrapper = (ROOT / "scripts" / "run_digest_deployment.sh").read_text(encoding="utf-8")
+    assert '[ -f "$HOME/sandbox/slack.env" ]' in wrapper and '--slack-env "$HOME/sandbox/slack.env"' in wrapper

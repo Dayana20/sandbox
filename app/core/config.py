@@ -57,6 +57,9 @@ class Settings:
     # secret for POST /v1/auth/slack/bot-token. The route exists only when both are set.
     slack_signing_secret: str | None = os.getenv("SLACK_SIGNING_SECRET")
     slack_bot_api_secret: str | None = os.getenv("SLACK_BOT_API_SECRET")
+    # The Slack bot's exact address on its internal network to the API (compose.slack.yaml). Requests from it
+    # may reach only POST /v1/auth/slack/bot-token. Empty: no such restriction (no bot).
+    slack_bot_peer_addresses: str = os.getenv("SLACK_BOT_PEER_ADDRESSES", "")
 
     # Durable workflow, proposal and approval state (HW3-05). PostgreSQL in
     # deployment (postgresql+psycopg://user:pass@host/db); the SQLite default

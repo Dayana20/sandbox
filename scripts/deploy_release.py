@@ -185,6 +185,15 @@ SLACK_IMAGE_LABEL = "org.docstore.slack-bot"
 # The bot's only route to the API (compose.production.yaml, network slack-api).
 SLACK_TOKEN_URL = "http://execution-api:8000"
 SLACK_NETWORKS = {"slack-api", "slack-egress"}
+# The bot's fixed address on slack-api (compose.slack.yaml): the only address the API lets reach the token
+# exchange directly, and one the API must never trust for forwarded headers.
+SLACK_BOT_ADDRESS = "10.254.254.11"
+# Read only with --slack-env, as a second --file next to compose.production.yaml.
+SLACK_COMPOSE_NAME = "compose.slack.yaml"
+
+
+def slack_compose_path(config: "DeploymentConfig") -> Path:
+    return config.compose_path.with_name(SLACK_COMPOSE_NAME)
 
 
 def api_service(config: DeploymentConfig) -> Service:
@@ -542,6 +551,10 @@ def validate_slack_runtime(config: DeploymentConfig, runtime: Mapping[str, str])
             raise DeploymentError(f"the API's runtime environment does not hold the same {name} as the bot's")
     if runtime.get("PRODUCTION_SLACK_SIGN_IN") != "1":
         raise DeploymentError("the Slack bot needs production sign-in in the API's runtime environment")
+    if "SLACK_BOT_PEER_ADDRESSES" in runtime:
+        raise DeploymentError("the API's runtime environment sets SLACK_BOT_PEER_ADDRESSES, which compose.slack.yaml sets")
+    if SLACK_BOT_ADDRESS in [item.strip() for item in runtime.get("FORWARDED_ALLOW_IPS", "").split(",")]:
+        raise DeploymentError("the API's FORWARDED_ALLOW_IPS trusts the Slack bot's address; it must not")
     origin = runtime.get("PRODUCTION_AUTH_ORIGIN", "").rstrip("/")
     api_url = values.get("DOCBOT_API_URL", "").rstrip("/")
     parts = urllib.parse.urlsplit(api_url)
@@ -728,7 +741,9 @@ def compatibility_record(
         # Only with the bot: without it the record is exactly what it was before the bot existed, so releases
         # recorded then stay compatible.
         slack = validate_slack_runtime(config, runtime)
+        validate_slack_compose_source(slack_compose_path(config))
         record.update({
+            "slack_compose_file_sha256": sha256_file(slack_compose_path(config)),
             "slack_environment_path": str(config.slack_env_path.resolve()),
             "slack_variable_names": sorted(slack),
             "slack_configuration_fingerprint": runtime_fingerprint(config, slack, config.slack_env_path),
@@ -782,6 +797,23 @@ def environment_map(value: Any) -> dict[str, str]:
     ):
         raise DeploymentError("Docker returned an invalid environment listing")
     return dict(item.split("=", 1) for item in value)
+
+
+def validate_slack_compose_source(path: Path) -> None:
+    """The overlay that adds the bot: no build, the release digest, uid 10001, its own env file, the API's restriction."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise DeploymentError("the Slack bot's Compose file is missing or unreadable") from exc
+    code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+    if re.search(r"^\s*build\s*:", code, re.MULTILINE):
+        raise DeploymentError("the Slack bot's Compose file must not contain a build configuration")
+    required = (
+        "${DOCSTORE_IMAGE:?", "pull_policy: never", 'user: "10001:10001"', "${DOCSTORE_SLACK_ENV_FILE:?",
+        f"SLACK_BOT_PEER_ADDRESSES: {SLACK_BOT_ADDRESS}", "read_only: true",
+    )
+    if any(item not in text for item in required):
+        raise DeploymentError("the Slack bot's Compose file is missing a required safety control")
 
 
 def validate_compose_source(path: Path) -> None:
@@ -1001,10 +1033,10 @@ def write_compose_interpolation(
 
 
 def compose_args(config: DeploymentConfig, interpolation_path: Path) -> list[str]:
-    profile = ["--profile", "slack"] if config.slack_env_path is not None else []
+    overlay = ["--file", str(slack_compose_path(config))] if config.slack_env_path is not None else []
     return [
-        "compose", "--project-name", config.project_name, "--file", str(config.compose_path),
-        "--env-file", str(interpolation_path), *profile,
+        "compose", "--project-name", config.project_name, "--file", str(config.compose_path), *overlay,
+        "--env-file", str(interpolation_path),
     ]
 
 
@@ -1068,11 +1100,18 @@ def validate_rendered_compose(
     if object_dict(services.get(config.agent_service_name)).get("volumes"):
         raise DeploymentError("rendered Compose gives the agent a volume")
     slack = object_dict(services.get(config.slack_service_name))
+    api_environment = object_dict(object_dict(services.get(config.service_name)).get("environment"))
     if config.slack_env_path is None:
-        # The profile keeps the bot out of a release that does not run it.
-        if slack:
+        # Without --slack-env the overlay is not read: two services, as before.
+        if slack or "SLACK_BOT_PEER_ADDRESSES" in api_environment:
             raise DeploymentError("rendered Compose contains the Slack bot although it is off")
         return
+    slack_networks = object_dict(slack.get("networks"))
+    if (
+        api_environment.get("SLACK_BOT_PEER_ADDRESSES") != SLACK_BOT_ADDRESS
+        or object_dict(slack_networks.get("slack-api")).get("ipv4_address") != SLACK_BOT_ADDRESS
+    ):
+        raise DeploymentError("rendered Compose does not restrict the Slack bot's address at the API")
     if slack.get("volumes"):
         raise DeploymentError("rendered Compose gives the Slack bot a volume")
     if set(object_dict(slack.get("networks"))) != SLACK_NETWORKS:
