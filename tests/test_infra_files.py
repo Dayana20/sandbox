@@ -188,14 +188,14 @@ def test_the_default_is_a_login_and_only_listed_requests_skip_it():
     assert len(re.findall(r"\boff;", without_comments(public))) == 6
     # Every other exemption is a route the application signs in itself. A new one needs a line here, in
     # tests/gateway_routes.py (so the route walk classifies it) and a reason in the PR.
-    assert len(re.findall(r"\boff;", without_comments(block))) == 25
+    assert len(re.findall(r"\boff;", without_comments(block))) == 26
 
 
 def test_every_exemption_is_anchored_to_the_raw_method_and_path():
     block = realm_map(NGINX_CONF)
     rules = re.findall(r'^\s*"(~[^"]+)"\s+off;', block, flags=re.MULTILINE)
 
-    assert len(rules) == 25
+    assert len(rules) == 26
     for rule in rules:
         # Method and path from the start to the end of the request target, and the query string only as `?...`.
         assert re.match(r"~\^(GET|HEAD|POST):/", rule), rule

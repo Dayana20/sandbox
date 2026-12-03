@@ -49,6 +49,7 @@ APP_AUTH_ROUTES = {
     ("POST", "/v1/auth/cli/logout"),
     ("POST", "/v1/auth/cli/revoke-other-devices"),
     # Provider connections (mounted only when that provider's flag is on)
+    ("GET", "/v1/connections"),                   # the Connect buttons page
     ("GET", "/v1/trello-picker"),
     ("GET", "/v1/connections/trello/lists"),
     ("GET", "/v1/connections/dropbox"),

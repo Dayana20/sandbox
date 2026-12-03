@@ -1,7 +1,7 @@
 # Product brief: Project Review Agent
 
 **Team 1, Document Storage (Dropbox).** Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni.
-**Status:** for team review, Dec 2, 2026. The evidence in sections 1 and 3 is our own team's experience; nothing in it is invented or estimated.
+**Status:** submitted with Milestone 2, Dec 2, 2026; launch decision: ready with restrictions ([LAUNCH-READINESS.md](LAUNCH-READINESS.md)). The evidence in sections 1 and 3 is our own team's experience; nothing in it is invented or estimated.
 **Related:** design [DESIGN.md](../DESIGN.md), agent [AGENT.md](AGENT.md), evaluations [evals/README.md](evals/README.md), readiness [LAUNCH-READINESS.md](LAUNCH-READINESS.md), tracker [Milestone 2 project board](https://github.com/users/Dayana20/projects/3) (milestone "HW3 M2: Build and Ship").
 
 **Format.** A one-pager in the style of a product requirements document: goals, user, scenarios, scope and metrics stated explicitly. We chose it because the product's value depends on a few strict requirements interacting (one job, three providers, nothing saved without approval), and a list of explicit requirements is easier to test against than a press release.
@@ -67,14 +67,14 @@ What the agent changes is not the interface but the order of work: the lead asks
 1. **Users want to approve the document rather than have it saved for them.** If wrong, the approval step is friction and S1's approval rate will be low. *Not tested yet;* launch week measures it (approve vs reject vs abandon).
 2. **The model chooses the right tool and project when left to the prompt.** *Tested (Dec 1):* a prompt change made the agent faster and stopped unneeded lookups, but on the ambiguity case it went from 5/5 to 0/5, running a review of a project that did not exist. **Decision:** project ambiguity is now checked in code before any workflow runs (35/35 after the change). The model chooses; the code enforces ([evals/README.md](evals/README.md)).
 3. **A write whose response is lost can be recovered without a duplicate.** *Tested (Nov 30) against the real API, PostgreSQL and Dropbox:* a replayed approval returned the recorded result and the Dropbox revision was unchanged; the server was killed and restarted with a proposal still waiting ([m2-approval-safety.md](evidence/m2-approval-safety.md)). **Decision:** keep reconcile-before-retry; no blind retries.
-4. **One small VM can serve the launch cohort.** Partly tested: locally every target passed at the declared load; on the VM 625 MiB is free before the agent and PostgreSQL are added ([SLO-RESULTS.md](SLO-RESULTS.md)). Restriction: at most 10 users at once.
+4. **One small VM can serve the launch cohort.** *Tested (Dec 1) on the disposable VM with PostgreSQL and the agent, but with controlled providers and a scripted model:* the declared launch load passed with about 2 times of margin on ordinary requests; the limits are CPU and large uploads, not memory ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)). **Decision:** launch restricted to about 10 people at once and files of 10 MiB or less. Real-provider and real-model load is measured in launch week.
 5. **The real model answers fast enough.** *Tested:* p95 about 20 s against a 5 s target. Known limitation; mitigation is progress shown in the client.
 
 ## 8. Open questions
 
 | Question | Owner | Date |
 | --- | --- | --- |
-| How does the Slack bot act for a user safely (API-side check of Slack's signature)? | Dayana, Laya | Dec 2 |
+| Do new users connect all three providers before their first review, or stop at the browser-console step? | Laya (getting-started feedback) | Dec 6 |
 | Do users approve, edit or reject proposals, and why? | Annie (metrics), Laya (feedback in the CLI) | Dec 6 |
-| Can workflows use each user's own Dropbox connection instead of the shared account? | Dayana | Dec 2 |
-| Does Google accept the DuckDNS redirect for calendar sign-in? | Dayana | Dec 2 |
+
+**Answered since the first draft.** Can workflows use each user's own Dropbox? Yes: every workflow uses the signed-in user's own Dropbox, and Calendar and Trello go through Team 5's and Team 4's implementations with that user's own connection (#87, #114). Does Google accept the DuckDNS redirect? Yes: the callbacks are registered for both the production and lab addresses. How does the Slack bot act for a user safely? The API, not the bot, checks Slack's signature, the request's age and replays, and only then acts for the linked user (#105, an extra-credit client not part of this launch).
