@@ -340,6 +340,41 @@ For the initial launch (the class, December 2 to 6; at most 10 active users):
 vCPU but add roughly 100 MiB, and steal may take the gain), a larger shape, and
 any change of limit values.
 
+### 12.1 Rapid live restriction update
+
+The Phase 2 load and upload runs above are preserved evidence; do not repeat them merely to fill this section. After an
+authorized integrated deployment, record normal-use or already-authorized read-only measurements from the lab and production.
+Never run overload, concurrent large-upload ramps, dependency injection, D1/D2 or stop-switch exercises on production. Do not
+raise a limit from one healthy smoke test. Changing worker count, container limits, gateway limits or architecture requires a
+separate reviewed change and is outside this evidence update.
+
+| Restriction | Current enforcement | Live evidence / replacement value | Failure action |
+| --- | --- | --- | --- |
+| At most 10 simultaneous active users | Procedural; not system-enforced | **PENDING:** observed/announced cohort and UTC interval | Stop admitting new users above 10; do not infer capacity from user count alone |
+| 5 to 6 ordinary requests/s ceiling | Procedural; API has no ordinary-request load shedding | **PENDING:** offered rate, eligible count, 5xx/no-answer count, p95 and p99 | Pause new agent work if latency crosses SLO; rollback for a release regression or failed readiness/outside check |
+| Files normally at or below 10 MiB | Procedural; API contract still permits 150 MiB | **PENDING:** sanitized size buckets only, never names or paths | Reject/defer larger user work during the window |
+| At most one upload above 10 MiB; none above 50 MiB while users are active | Procedural; gateway concurrency/25 MiB recommendation not applied | **PENDING:** aggregate concurrent-upload count and maximum bucket | Stop the extra upload; do not run a production upload stress test |
+| API / agent / database memory limits: 512 / 192 / 192 MiB | Enforced by Compose | **PENDING:** `docker stats --no-stream` after deployment and smoke | A container at/over its limit or any OOM/restart is a stop; preserve evidence and use the matching rollback path |
+| `AGENT_MAX_CONCURRENT_RUNS=4` | Enforced by agent admission | **PENDING:** concurrency metric and accepted/refused aggregate counts | Keep 4; investigate unexpected refusal/error behavior before launch |
+| No builds, load tests or bulk copies on the production host | Procedural | **PENDING:** operator confirmation for the release window | Stop competing work; remeasure only after the host returns to normal |
+| Host available memory at least 200 MiB | Operator threshold | **PENDING:** `free -m` | Below 200 MiB: pause new agent work and uploads; recover/rollback if caused by the release |
+| Host swap use no more than 1 GiB | Operator threshold | **PENDING:** `swapon --show` / `free -m` | Above 1 GiB: pause new agent work and uploads; recover/rollback if caused by the release |
+| API p95 < 500 ms and p99 < 1 s | SLO; valid percentile sample sizes still required | **PENDING:** `p95=<...>; p99=<...>; n=<...>` | Do not claim a percentile below 100/1,000 samples; restrict traffic or roll back a release regression |
+| Unexpected API failures below 1% | SLO; 4xx reported separately | **PENDING:** `<5xx + no answer>/<eligible requests>` | Roll back for more than 5% over 5 minutes or more than 1% over a day; never count 4xx as 5xx |
+| Agent first feedback p95 < 5 s; completion p95 < 60 s | SLO; real-path deployed sample pending | **PENDING:** both p95 values, accepted-task count and model price date | Keep the planning restriction if undersized or missed; pause on spending cap |
+
+Capture resource and SLO values in [SLO-RESULTS.md](SLO-RESULTS.md#rapid-live-result-insertion) and link the sanitized
+artifact here; do not paste raw logs or metrics containing dynamic identifiers. The existing limits remain in force until a
+reviewed decision explicitly replaces them.
+
+| Live restriction decision | Value |
+| --- | --- |
+| Environment, release identity and UTC interval | **PENDING** |
+| Sanitized resource/status evidence | **PENDING:** `docs/evidence/observability/<artifact>.md` |
+| Restrictions changed? | **No**, unless a separately reviewed change and evidence are linked |
+| Final capacity disposition | **PENDING:** `within restrictions` / `restricted further` / `not ready` |
+| Operator and independent reviewer | **PENDING** |
+
 ## 13. What is measured, estimated and unverified
 
 | | |
