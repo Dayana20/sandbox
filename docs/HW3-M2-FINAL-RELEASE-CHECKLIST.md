@@ -39,7 +39,7 @@ not blocked. **Blocked** = waits for the named item. A script, a test or a proce
 
 | Item | Status | Needed | Owner |
 | --- | --- | --- | --- |
-| PR #105 | **Merged** (Dec 3); migration `0011` revises `0010` with its own guarded `GRANT DELETE`, so the core release migrates to `0011` | — | Laya, Shini |
+| PR #105 | **Merged** (Dec 2); migration `0011` revises `0010` with its own guarded `GRANT DELETE`, so the core release migrates to `0011` | — | Laya, Shini |
 | Gateway routes and deployment | **Merged** in #137: only `POST /slack/commands` and `/slack/interactions` are public; the token exchange stays internal | — | Yashwanth |
 | Release | Not started | A separate publication, lab test and production deployment after the core release | Yashwanth |
 

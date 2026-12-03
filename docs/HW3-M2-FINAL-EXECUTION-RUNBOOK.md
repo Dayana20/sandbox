@@ -89,7 +89,7 @@ export PUBLISH_RUN_ID=<publish-image.yml run id from 9.2>
 | --- | --- |
 | `hw3-milestone2` tip | `3708446` (merge of PR #113), after `cf0c61e` (merge of PR #111) |
 | CI on the tip | `CI` push and pull-request runs: **success**. `Terraform validation` on `cf0c61e`: success |
-| Migration head | **`0011`** (Slack request replays, #105, merged Dec 3), one head |
+| Migration head | **`0011`** (Slack request replays, #105, merged Dec 2), one head |
 | `scripts/deploy_release.py`, `scripts/run_digest_deployment.sh`, both release workflows | **Unchanged** since revision 1 |
 | `compose.production.yaml` | **Changed by #111**: a new internal network `agent-api` (`10.254.254.0/29`), the API at `10.254.254.2` (alias `execution-api`), the agent at `10.254.254.3`; the agent's `EXECUTION_API_URL` is `http://execution-api:8000` |
 | Gateway contract | Unchanged: the Nginx map and Bearer forwarding of PR #103. The agent's calls to the API stay inside Docker |
@@ -103,7 +103,7 @@ export PUBLISH_RUN_ID=<publish-image.yml run id from 9.2>
 | --- | --- | --- |
 | #109 (this) | Open | Merge before the freeze |
 | #112 CLI cold-run fixes and Level 2 evidence (`clients/cli`, docs) | Open | **Merge before the freeze or after the GitHub Release**, never between: any merge invalidates a publication (9.4) |
-| #105 Slack bot | **Merged** (Dec 3); its migration **`0011`** revises `0010` with its own guarded `GRANT DELETE`, so the release migrates to `0011` | The bot ships in the image but runs only with its env file (#137); optional |
+| #105 Slack bot | **Merged** (Dec 2); its migration **`0011`** revises `0010` with its own guarded `GRANT DELETE`, so the release migrates to `0011` | The bot ships in the image but runs only with its env file (#137); optional |
 | #107, #54, #19, #14, #13 | Milestone submissions | Never merged ([AGENTS.md](../AGENTS.md)) |
 
 ### 2.3 How PR #111 changes deployment
