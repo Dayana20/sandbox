@@ -438,6 +438,27 @@ def create_app() -> FastAPI:
             app.state.cli_oauth_store = CliOAuthStore(get_sessionmaker())
             app.include_router(cli_router)
             app.include_router(cli_oauth_router)
+
+            # The Slack bot (clients/slack): only with both secrets, never half-configured.
+            if settings.slack_signing_secret or settings.slack_bot_api_secret:
+                if (
+                    not settings.slack_signing_secret
+                    or len(settings.slack_signing_secret) < 16
+                    or not settings.slack_bot_api_secret
+                    or len(settings.slack_bot_api_secret) < 32
+                ):
+                    raise RuntimeError(
+                        "The Slack bot needs SLACK_SIGNING_SECRET and SLACK_BOT_API_SECRET "
+                        "(at least 32 characters)"
+                    )
+                from app.auth.slack_bot import SlackBotTokens, router as slack_bot_router
+
+                redirect = urlsplit(settings.slack_redirect_uri or "")
+                app.state.slack_signing_secret = settings.slack_signing_secret
+                app.state.slack_bot_api_secret = settings.slack_bot_api_secret
+                app.state.slack_bot_tokens = SlackBotTokens(get_sessionmaker())
+                app.state.slack_sign_in_url = f"{redirect.scheme}://{redirect.netloc}/v1/auth/slack/start"
+                app.include_router(slack_bot_router)
         else:
             app.state.local_slack_store = LocalSlackStore()
         app.state.slack_oauth = create_slack_oauth(

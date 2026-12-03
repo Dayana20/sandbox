@@ -26,7 +26,8 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import sessionmaker
 
 from app.auth.database_connection_store import DatabaseConnectionStore
-from app.db.models import AuthSession, ProviderOAuthTransaction, SlackIdentity, User
+from app.auth.slack_bot import SlackBotTokens, SlackRequestError
+from app.db.models import AuthSession, ProviderOAuthTransaction, SlackIdentity, SlackRequestReplay, User
 from tests.test_migrations import alembic_config
 
 ADMIN_URL = os.getenv("MIGRATION_TEST_DATABASE_URL", "")
@@ -115,6 +116,21 @@ def test_the_api_role_can_clear_oauth_transactions_on_connect_and_disconnect(eng
 
     with sessions() as db:
         assert db.scalar(select(func.count()).select_from(ProviderOAuthTransaction)) == 0
+
+
+def test_the_api_role_can_prune_expired_slack_replays(engines):
+    """Migration 0011's grant: the Slack bot's replay check deletes expired rows as the API role."""
+    sessions = sessionmaker(bind=engines["docstore_app"], expire_on_commit=False)
+    start = datetime.now(UTC).timestamp()
+    SlackBotTokens(sessions, clock=lambda: start).remember("v0=first")
+    with pytest.raises(SlackRequestError):  # the same signature again is a replay
+        SlackBotTokens(sessions, clock=lambda: start).remember("v0=first")
+
+    # An hour later the first row has expired; remembering a new request deletes it.
+    SlackBotTokens(sessions, clock=lambda: start + 3600).remember("v0=second")
+
+    with sessions() as db:
+        assert db.scalar(select(func.count()).select_from(SlackRequestReplay)) == 1
 
 
 @pytest.mark.parametrize("table", ["workflows", "proposals", "approvals", "audit_events", "users", "auth_sessions"])
