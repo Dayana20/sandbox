@@ -72,7 +72,11 @@ Both switches are tested: locally, a run while paused got `503` and started 0 wo
 
 ## 5. Launch decision (rubric 10.7)
 
-**Decision: ready with restrictions.** Agreed by the whole team (Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni) on Dec 2, 2026.
+**Deadline outcome: not ready.** The conditional decision below did not open the launch because its publication,
+deployment and stage 3 smoke conditions were not met. The authoritative deadline record is
+[HW3 Milestone 2 release evidence](evidence/release/hw3-m2-release-2026-12-02.md#6-launch-recommendation).
+
+**Historical conditional decision: ready with restrictions.** Agreed by the whole team (Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni) on Dec 2, 2026.
 
 **What the decision rests on.** The declared load passes every target locally and on the disposable OCI VM (controlled
 providers and the scripted model; [SLO-RESULTS.md](SLO-RESULTS.md), [HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)); the real model
@@ -105,7 +109,7 @@ and a review preparation with the document verified in the user's own Dropbox. I
 | The integrated release is not yet verified on the deployed product: the agent's production path (HTTPS origin from its fixed address, the user's own projects and Trello list; #111) is proven by tests, not yet live | If the deploy or its settings are wrong (`10.254.254.3` missing from `FORWARDED_ALLOW_IPS`, no gateway address in `agent.env`), agent requests fail and users must use the CLI's direct workflow commands | Yashwanth (deploy), Annie (smoke test, stage 3) | Dec 3 |
 | Real-model latency: p95 20.6 s on Dec 1, 4.1 s in the Dec 2 re-run (one run of 35, probably a different Dropbox account, so not a new baseline); target 5 s | Users may wait up to about 20 s with no progress shown | Annie (measure on the deployed product), Laya (show a "working" state in the client) | Dec 6 |
 | Capacity on the 1 GB VM, measured with PostgreSQL and the agent on the disposable VM ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)), **with controlled providers and the scripted model, not real providers or a real model**: the declared load passes with about 2 times of margin; the limits are CPU and large uploads, not memory. Admission refusals take 0.3 to 0.9 s (median) on the VM, not 8 ms; a retry of an accepted request could be refused with `429` when tested (fixed in `ad6ecb3`, not re-measured on the VM) | Slow answers if the launch restrictions are not kept (files over 10 MiB, more than about 6 req/s); no out-of-memory kill or restart occurred in the whole run | Yashwanth, Annie | Re-measure on the deployed release with real providers and the real model, Dec 4 |
-| Backup restore not yet run by a non-author (Shini's re-test on Dec 1 at schema 0006 passed: about 11 s to recover, about 1 s of data lost) | Until someone other than the author restores it, the recovery steps are unproven for the team | Yashwanth (restore on the test VM), Shini (support) | Dec 3 |
+| Laya's non-author scratch restore and content verification passed, but promotion failed safely; the fix was regression-tested but not rerun, and the required off-host-copy evidence is absent | Restored data cannot yet be promoted with a measured full recovery RTO | Laya (non-author rerun), Shini (support) | Before launch |
 | Calendar contract cannot list events | Meetings created outside this service are not seen | Laya (document in the launch post) | Dec 3 |
 
 **Closed since the draft:**
@@ -117,3 +121,48 @@ and a review preparation with the document verified in the user's own Dropbox. I
   connection (`user_dropbox_storage` in `app/api/routes/v1_workflows.py`), `GET /v1/projects` lists only that user's
   projects, and since #111 the agent uses it too. Tests: `tests/auth/test_production_slack.py`
   (`test_projects_use_only_the_requesting_users_dropbox`) and `tests/test_agent_production_workflow.py`.
+
+### Rapid replacement launch recommendation
+
+Do not edit or delete the historical decision above. After an authorized release has completed the mandatory live gates,
+append a dated recommendation using this form and link every verdict to committed, sanitized evidence. A verbal result,
+workflow still awaiting approval, mutable image tag, or unverified production observation is not evidence. Do not include
+hosts, credentials, cookies, tokens, user identifiers, provider content, request file paths or raw logs.
+
+| Decision field | Replacement value |
+| --- | --- |
+| Decision and UTC time | **PENDING:** `not ready` / `ready with restrictions` / `ready` at `<UTC>` |
+| Candidate identity | **PENDING:** full commit SHA, manifest path, registry digest and configuration image ID |
+| Lab and production identity | **PENDING:** API/agent `build_info`, deployed digest and known-good identity all equal the authorized manifest |
+| Evidence set | **PENDING:** release summary, validation matrix, operational-readiness table, SLO results and production smoke |
+| Decision authors | **PENDING:** names |
+| Independent approver/verifier | **PENDING:** name and the gate independently checked |
+
+| Mandatory decision gate | Required result | Evidence | Verdict |
+| --- | --- | --- | --- |
+| Protected publication and approval | Green publication; non-author approval; registry configuration identity equals the tested image; immutable manifest exists | **PENDING** | **PENDING** |
+| Lab deployment and rollback baseline | Preflight, migration, health/readiness, identity and outside checks pass; previous known-good identity recorded | **PENDING** | **PENDING** |
+| Authentication and provider isolation | Required `AUTH`, `ISO` and `PROV` rows pass with two users; zero cross-user access | **PENDING** | **PENDING** |
+| Approval boundary and provider effect | Zero unapproved effects; one approved effect occurs once in the correct user's provider account | **PENDING** | **PENDING** |
+| Agent recovery D1/D2 | Lab-only interruption and database-outage runs settle as specified with no rerun or uncertain approved effect | **PENDING** | **PENDING** |
+| Database recovery | Non-author restore from the required off-host copy, corrected promotion, restored-data verification, RPO and full RTO pass | **PENDING** | **PENDING** |
+| Observability and operations | Health, metrics, request correlation, sanitization, status, log rotation, resources, non-author alert delivery/clear and lab stop controls pass | **PENDING** | **PENDING** |
+| Production deployment and smoke | Authorized identity deployed; internal/external checks and signed-in readiness/review smoke pass; no production chaos or overload run | **PENDING** | **PENDING** |
+| Rollback readiness | Exact previous identity is recoverable; trigger, authority and data-preservation checks recorded | **PENDING** | **PENDING** |
+| SLOs and limitations | Deployed measurements recorded with valid sample sizes; any miss has an explicit restriction, owner and review date | **PENDING** | **PENDING** |
+
+Decision rule:
+
+- Choose **not ready** if any mandatory gate is pending, failed, lacks approval/attribution, has an identity mismatch, or
+  reports cross-user access, an unapproved effect, an uncertain write, an unsuccessful rollback or an unsafe resource state.
+- Choose **ready with restrictions** only when every mandatory gate passes and each remaining non-security limitation has a
+  concrete restriction, owner, user impact and review date. A restriction cannot waive isolation, approval or rollback safety.
+- Choose **ready** only when every mandatory gate and target passes without a launch restriction.
+
+For a new signed result, append:
+
+```text
+Decision: <...>. Candidate: <full SHA / manifest>. Evidence: <paths>. Restrictions: <none or list>. Signed by: <names>. Independently verified by: <name/gate>. UTC: <timestamp>.
+```
+
+Until that complete line and its evidence exist, the effective recommendation remains **not ready**.
