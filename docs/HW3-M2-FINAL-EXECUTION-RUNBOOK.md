@@ -1052,6 +1052,32 @@ Evidence (`docs/evidence/release/production-<date>.md`, sanitized): publication 
 each rebaseline line with compatibility ids, outside check outputs, matrix results, first backup id and off-host checksum. Evidence
 PRs merge **after** section 16.
 
+#### Rapid stop and rollback decision table
+
+Containment does not itself authorize recovery or resume. Pause files disappear when a container restarts; use the documented
+environment setting for a lasting pause. Never rerun an interrupted or uncertain write to make a check pass. Never use a database
+restore for an application-image failure, and never use an application rollback to claim corrupted data was recovered.
+
+| Trigger | Immediate action | Correct recovery path | Resume condition and evidence |
+| --- | --- | --- | --- |
+| Publication lacks approval, a validated manifest or configuration-image identity | Stop before deployment; do not pull, register or dispatch | Fix and rerun the protected publication workflow with non-author approval | Green publication summary, immutable manifest and matching tested/registry configuration identity |
+| Deployed API/agent identity differs from the authorized manifest or known-good record | Do not finalize; stop new agent work and risky approvals | Application rollback: allow automatic rollback; if `manual_recovery_required` or `unconfirmed`, use `deploy_release.py recover` exactly as the release runbook specifies | `rollback_succeeded`; exact prior local image identity; expected containers; readiness and outside checks pass |
+| Any cross-user read/action, wrong provider account, unapproved effect or credential exposure | **Security stop:** pause agent and writes immediately; close the launch; preserve sanitized evidence | Application rollback if introduced by the release; separately reconcile any provider effect; the credential owner revokes/rotates exposed material out of band. Do not resume by accepting a restriction | Zero further effects, affected credential rotated, exact prior identity, isolation/approval rows rerun and independently verified; new signed no-go/go decision |
+| Health/readiness failure or any failed external/gateway check after deployment | Do not finalize; pause new work | Application rollback to the recorded known-good image | Health/readiness and every outside check pass on the exact rollback identity |
+| Unexpected API 5xx/no-answer rate above 5% for 5 minutes or above 1% for a day | Pause new agent work and approvals; declare the release unhealthy | Application rollback when attributable to the release; otherwise contain the failing dependency and keep launch closed | Eligible counts/window recorded; rollback identity and outside checks pass; error rate returns below target |
+| Latency/agent target missed, alert fires, available memory below 200 MiB or swap above 1 GiB for 5 minutes | Pause new agent work; stop uploads/bulk work; do not change limits in place | Remove competing work and diagnose. Roll back only for a release regression or persistent readiness/resource failure | Resource/status snapshot, valid sample sizes, alert clear and healthy readiness; explicit operator resume decision |
+| Container OOM, unexpected restart or memory at/over its limit | Pause agent and writes; preserve container/status evidence | Application rollback if caused by the release; otherwise keep closed for host recovery | Zero new restarts/OOMs, resources within limits, exact identity and outside checks pass |
+| Stuck, `running`, `uncertain` or interrupted workflow with possible provider effect | Pause agent; pause writes if an effect may have occurred; never retry blindly | D1/D2/operator reconciliation; read the provider state before any owner-authorized action | Final workflow state, effect reconciliation, no duplicate, no unapproved effect and attributable owner decision |
+| Model spending limit reached or model authorization revoked | `sudo docker exec document-storage-agent touch /tmp/docstore-agent.paused` | Keep the agent paused; change authorization/budget only through the owner | Owner records authorization and budget; a controlled post-resume run succeeds once |
+| Risky approvals must stop while reads/rejections remain available | `sudo docker exec document-storage-api touch /tmp/docstore-writes.paused` | Diagnose; roll back only if the release caused the fault | Approval is refused before any write, reject/read remain safe, and one controlled approval succeeds after authorized resume |
+| Confirmed database loss or corruption | Stop writes and agent; team decides the recovery point; do not overwrite the live volume | Database recovery only: restore to a separate volume, verify, then promote with the approved tools | Non-author verification, RPO/full RTO, restored data, volume/fingerprint change and approval/provider-effect reconciliation recorded |
+| Docker image-store migration failure | Stop; do not deploy M2 images | Docker-store rollback plan **only before 12.7** | Docker/production M1 health and store identity verified. After 12.7 this path is forbidden because it hides M2 images/containers |
+| Rollback result is `manual_recovery_required`, `unconfirmed`, or outside checks still fail | Keep both stop controls active; do not finalize, publish a release or reopen launch | Follow the matching recovery procedure and escalate to the named owner; do not improvise another rollback type | Attributable `rollback_succeeded`, exact identity, healthy checks and independent confirmation |
+
+Run the two stop-switch drills and D1/D2 only on the lab. Production uses these controls only to contain a real condition; never
+inject a production failure to prove them. Any security stop, missing approval, identity mismatch, unsuccessful recovery or
+unattributed result keeps the launch recommendation **not ready**.
+
 ## 14. Observability and launch evidence (Annie's handoff)
 
 Annie is unavailable for the rest of 2026-12-02; these are her open items, reassigned. Each produces a file she can review.
@@ -1090,6 +1116,28 @@ ssh -N -L 18000:127.0.0.1:8000 -L 18001:127.0.0.1:8001 <lab or prod>
 Migrations are not reversed (`downgrade` drops the tables of `0005` to `0009`). Returning to M1 after the first M2 release is
 finalized is a manual emergency procedure (stop the M2 containers, check out `483e58c`, restore `env.m1`,
 `docker compose up -d --no-build api`, move `.release-state/` aside before any later release); not rehearsed; owner's decision.
+
+### Rollback/recovery event record
+
+For every real rollback or recovery, create `docs/evidence/release/<environment>-recovery-<UTC>.md` with sanitized values only:
+
+| Field | Required value |
+| --- | --- |
+| Environment / UTC trigger and detection time | **PENDING** |
+| Trigger / affected gate / observed user impact | **PENDING** |
+| Authority and operator | **PENDING** |
+| Authorized manifest and identity before action | **PENDING** |
+| Containment used and confirmation it took effect before another write | **PENDING** |
+| Recovery type | **PENDING:** application rollback / database recovery / Docker-store rollback |
+| Tool outcome and duration | **PENDING** |
+| Identity or database-volume fingerprint after action | **PENDING** |
+| Database/provider effects preserved or reconciled | **PENDING** |
+| Health, readiness and outside-check results | **PENDING** |
+| Independent verifier | **PENDING** |
+| Resume/no-go decision, restrictions and signer | **PENDING** |
+
+Do not record secrets, addresses, cookies, user identifiers, provider content, request paths, plan hashes or raw logs. An event is
+not closed until its expected final identity/data state, external checks and independent verification are recorded.
 
 ## 16. GitHub Release
 
