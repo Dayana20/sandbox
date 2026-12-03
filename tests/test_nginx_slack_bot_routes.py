@@ -277,7 +277,7 @@ BOT_CHECKS = [
     "/slack/commands with a query string is not the route (404)", "POST /slack/interactions unsigned is refused by the bot, not by the login box",
     "GET /slack/interactions is not a route (405)", "/slack/interactions with a query string is not the route (404)",
     "//slack/commands is not the route (404)", "/slack/commands/ is not the route (login box)",
-    "the bot's token endpoint keeps the login box",
+    "the bot's token endpoint is closed at the gateway (404)",
 ]
 
 
@@ -303,14 +303,14 @@ def test_the_script_notices_a_bot_that_accepts_a_request_nobody_signed(both):
 
     assert "FAIL  POST /slack/commands unsigned is refused by the bot, not by the login box: expected 401, got 200" in out
     assert "PASS  GET /slack/commands is not a route (405)" in out and "PASS  //slack/commands is not the route (404)" in out
-    assert "PASS  the bot's token endpoint keeps the login box" in out
+    assert "PASS  the bot's token endpoint is closed at the gateway (404)" in out
 
 
 def test_the_script_notices_that_the_bots_routes_are_not_installed(without_the_bot):
     out = script_output(without_the_bot, CHECK_SLACK_BOT="1")
 
     assert "FAIL  GET /slack/commands is not a route (405): expected 405, got 401" in out
-    assert "PASS  the bot's token endpoint keeps the login box" in out
+    assert "PASS  the bot's token endpoint is closed at the gateway (404)" in out
 
 
 def test_every_bot_check_passes_against_the_real_bot(with_the_real_bot):
