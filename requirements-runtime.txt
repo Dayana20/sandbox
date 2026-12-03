@@ -1,0 +1,30 @@
+# Direct runtime dependencies, pinned to the exact references used by the
+# successful 483e58c OCI deployment. scripts/verify_partner_provenance.py
+# verifies both each declared reference and the source commit pip installed.
+cloud-storage-api @ git+https://github.com/Dayana20/ospsd26-cloud-storage.git@0.2.0#subdirectory=src/cloud_storage_api
+calendar-contract @ git+https://github.com/Airbus-A330/OSPSD-Calendar.git@v0.1.0
+team5-calendar @ git+https://github.com/juno-junhyuk-lee/OSPSD-Team-5.git@team5-calendar-v0.2.0#subdirectory=packages/team5-calendar
+issue-tracker-contract @ git+https://github.com/Tyler-Arciniaga/OSPSD-Team-4.git@issue-tracker-contract-v1.1.0#subdirectory=contract
+team-4-issue-tracker-trello @ git+https://github.com/Tyler-Arciniaga/OSPSD-Team-4.git@team-4-issue-tracker-trello-v1.2.0#subdirectory=team-4-trello-impl
+
+fastapi==0.143.0
+uvicorn[standard]==0.54.0
+python-multipart==0.0.32
+python-dotenv==1.2.4
+dropbox==12.1.0
+pydantic==2.14.1
+redis==8.1.0
+requests==2.34.2
+
+# Milestone 2: workflow database, migrations and sign-in, at the versions the
+# team pinned on hw3-milestone2. 2.0.44 is the first SQLAlchemy that imports on
+# Python 3.14; psycopg is loaded through the postgresql+psycopg database URL.
+sqlalchemy==2.0.44
+alembic==1.17.2
+psycopg[binary]==3.2.13
+cryptography==50.0.2
+Authlib==1.6.6
+httpx==0.28.1
+itsdangerous==2.2.0
+google-auth==2.59.1
+requests-oauthlib==2.0.0

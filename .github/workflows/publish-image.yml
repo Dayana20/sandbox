@@ -1,0 +1,625 @@
+name: Publish immutable API image
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full commit SHA at the current hw3-milestone2 branch tip
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-api-image-${{ inputs.release_sha }}
+  cancel-in-progress: false
+
+env:
+  AUTHORIZED_BRANCH: hw3-milestone2
+  REGISTRY: ghcr.io
+  TARGET_PLATFORM: linux/amd64
+  TARGET_ARCHITECTURE: amd64
+
+jobs:
+  validate:
+    name: Authorize and test release revision
+    if: github.ref == 'refs/heads/hw3-milestone2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      release_sha: ${{ steps.authorize.outputs.release_sha }}
+
+    steps:
+      # This runs before checkout so malformed input can never select or execute code.
+      - name: Validate input and authorize current branch tip
+        id: authorize
+        shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.release_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_sha must be a full lowercase Git commit SHA"
+            exit 1
+          fi
+          if [[ ! "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || [ "$REQUESTED_SHA" != "$DISPATCH_SHA" ]; then
+            echo "::error::Requested revision does not match the workflow dispatch commit"
+            exit 1
+          fi
+          authorized="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/${AUTHORIZED_BRANCH}" \
+            --jq '.object.sha')"
+          if [[ ! "$authorized" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::GitHub returned an invalid authorized branch revision"
+            exit 1
+          fi
+          if [ "$REQUESTED_SHA" != "$authorized" ]; then
+            echo "::error::Requested revision is not the current ${AUTHORIZED_BRANCH} tip"
+            exit 1
+          fi
+          echo "release_sha=$REQUESTED_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout authorized revision without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.authorize.outputs.release_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify checked-out revision
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ steps.authorize.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$RELEASE_SHA" ] || {
+            echo "::error::Checkout does not match the authorized release SHA"
+            exit 1
+          }
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Verify partner remote references before installation
+        run: >-
+          python scripts/verify_partner_provenance.py
+          --requirements requirements-runtime.txt
+          --remote-only
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Verify partner dependency provenance
+        run: >-
+          python scripts/verify_partner_provenance.py
+          --requirements requirements-runtime.txt
+
+      # As in ci.yml: the terminal client (clients/cli) has its own dependencies
+      # (rich, keyring), which the tests and mypy below import. Installed after the
+      # provenance check so it cannot change what that check verified. The release
+      # image does not contain the client.
+      - name: Install the CLI client
+        run: python -m pip install -e "clients/cli[test]"
+
+      # The Slack bot (second interface) reuses the CLI's clients; mypy . also checks it.
+      - name: Install the Slack bot
+        run: python -m pip install -e "clients/slack[test]"
+
+      - name: Install gateway test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx apache2-utils
+          sudo systemctl disable --now nginx
+
+      - name: Run required tests
+        env:
+          REQUIRE_GATEWAY_TESTS: "1"
+          REQUIRE_DOCKER_CONTEXT_TESTS: "1"
+        run: python -m pytest -q
+
+      - name: Check linting
+        run: python -m ruff check .
+
+      - name: Check types
+        run: python -m mypy .
+
+  build_and_test:
+    name: Build once and smoke-test without package credentials
+    if: github.ref == 'refs/heads/hw3-milestone2'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      release_sha: ${{ needs.validate.outputs.release_sha }}
+      artifact_name: ${{ steps.metadata.outputs.artifact_name }}
+
+    steps:
+      - name: Checkout authorized revision without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.validate.outputs.release_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Reauthorize before build
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate.outputs.release_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          authorized="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/${AUTHORIZED_BRANCH}" \
+            --jq '.object.sha')"
+          if [[ ! "$authorized" =~ ^[0-9a-f]{40}$ ]] || [ "$RELEASE_SHA" != "$authorized" ]; then
+            echo "::error::Release request is stale; ${AUTHORIZED_BRANCH} changed"
+            exit 1
+          fi
+          [ "$(git rev-parse HEAD)" = "$RELEASE_SHA" ]
+
+      # GitHub's runners use Docker's containerd image store, where `docker image inspect .Id` is the
+      # manifest digest. This workflow and scripts/deploy_release.py compare the image ID with the
+      # registry's configuration digest, which holds only in the classic store, the store the lab and
+      # production run (docs/HW3-M2-RELEASE-ENGINEERING.md, "The host's image store"). Publication run
+      # 46992994526 failed on exactly that. Switch before any image is built or loaded; refuse if it did not take.
+      - name: Use the classic Docker image store
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 - <<'PY'
+          import json, os
+          path = "/etc/docker/daemon.json"
+          config = json.load(open(path)) if os.path.exists(path) and os.path.getsize(path) else {}
+          config.setdefault("features", {})["containerd-snapshotter"] = False
+          with open(path, "w") as handle:
+              json.dump(config, handle, indent=2)
+          PY
+          sudo systemctl restart docker
+          if docker info --format '{{.DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            echo "::error::Docker still uses the containerd image store"
+            exit 1
+          fi
+          docker info --format 'storage driver: {{.Driver}}'
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Derive immutable image metadata
+        id: metadata
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          repository="${REGISTRY}/${GITHUB_REPOSITORY,,}"
+          tag="sha-${RELEASE_SHA}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          timestamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          artifact_name="tested-image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          {
+            echo "repository=$repository"
+            echo "tag=$tag"
+            echo "image=$repository:$tag"
+            echo "source=https://github.com/${GITHUB_REPOSITORY}"
+            echo "timestamp=$timestamp"
+            echo "artifact_name=$artifact_name"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build release image once
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: ${{ env.TARGET_PLATFORM }}
+          load: true
+          push: false
+          tags: ${{ steps.metadata.outputs.image }}
+          labels: |
+            org.opencontainers.image.source=${{ steps.metadata.outputs.source }}
+            org.opencontainers.image.revision=${{ needs.validate.outputs.release_sha }}
+            org.opencontainers.image.created=${{ steps.metadata.outputs.timestamp }}
+
+      - name: Record exact local image ID
+        id: identity
+        shell: bash
+        env:
+          IMAGE: ${{ steps.metadata.outputs.image }}
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect "$IMAGE" --format '{{.Id}}')"
+          if [[ ! "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Docker returned an invalid local image ID"
+            exit 1
+          fi
+          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test exact release image
+        id: smoke
+        shell: bash
+        env:
+          IMAGE: ${{ steps.metadata.outputs.image }}
+          IMAGE_ID: ${{ steps.identity.outputs.image_id }}
+          RELEASE_SHA: ${{ needs.validate.outputs.release_sha }}
+          SOURCE: ${{ steps.metadata.outputs.source }}
+        run: |
+          set -euo pipefail
+          [ "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$IMAGE_ID" ]
+          [ "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" = "$TARGET_ARCHITECTURE" ]
+          [ "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$RELEASE_SHA" ]
+          [ "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.source"}}')" = "$SOURCE" ]
+          docker image inspect "$IMAGE" --format '{{json .Config.ExposedPorts}}' | grep -q '"8000/tcp"'
+
+          docker run --rm "$IMAGE" python -c \
+            "import calendar_contract, cloud_storage_api, dropbox, issue_tracker_contract, redis, team5_calendar, team_4_issue_tracker_trello"
+          docker run --rm "$IMAGE" python -c \
+            "import json; p=json.load(open('/usr/local/share/partner-provenance.json')); assert len(p)==5; assert p['calendar-contract']['reference_object']=='d98635f43ab726a3708bc487ef9e23f3e801c272'; assert p['issue-tracker-contract']['reference_object']=='83bb9f79b90e5684a33f53b915d00c2ca5f08ab0'; assert p['team-4-issue-tracker-trello']['reference_object']=='c3bab4aecb0c68de5b4c672b5982c295f9d0acb1'"
+
+          name="release-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          container="$(docker run --detach --rm --name "$name" \
+            --env CALENDAR_IMPL=fake \
+            --env TRACKER_IMPL=fake \
+            --env REDIS_URL= \
+            --publish 127.0.0.1::8000 \
+            "$IMAGE")"
+          trap 'docker rm --force "$container" >/dev/null 2>&1 || true' EXIT
+          [ "$(docker exec "$container" id -u)" = "10001" ]
+          port="$(docker port "$container" 8000/tcp | sed -n 's/^127\.0\.0\.1://p')"
+          [ -n "$port" ]
+
+          ready=false
+          for _attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 2 \
+              "http://127.0.0.1:${port}/health" > health.json; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            docker logs "$container"
+            exit 1
+          fi
+          python -c 'import json; assert json.load(open("health.json")) == {"status": "ok"}'
+          curl --fail --silent --show-error --max-time 2 \
+            "http://127.0.0.1:${port}/" > root.json
+          python -c 'import json; body=json.load(open("root.json")); assert body["status"] == "ok"'
+
+          # The same image runs the migrations and the agent, so both must work.
+          docker run --rm "$IMAGE" alembic heads | grep -q '(head)'
+          docker run --rm "$IMAGE" python -c \
+            "import services.agent.app, scripts.observability.status, scripts.observability.alerts"
+          agent="$(docker run --detach --rm --name "${name}-agent" \
+            --env AGENT_MODEL_PROVIDER=fake \
+            --publish 127.0.0.1::8001 \
+            "$IMAGE" python -m uvicorn services.agent.app:create_app --factory \
+              --host 0.0.0.0 --port 8001 --no-access-log)"
+          trap 'docker rm --force "$container" "$agent" >/dev/null 2>&1 || true' EXIT
+          agent_port="$(docker port "$agent" 8001/tcp | sed -n 's/^127\.0\.0\.1://p')"
+          ready=false
+          for _attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 2 "http://127.0.0.1:${agent_port}/health" > agent-health.json; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            docker logs "$agent"
+            exit 1
+          fi
+          python -c 'import json; assert json.load(open("agent-health.json")) == {"status": "ok"}'
+
+          [ "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$IMAGE_ID" ] || {
+            echo "::error::Image ID changed during smoke testing"
+            exit 1
+          }
+          echo "result=passed" >> "$GITHUB_OUTPUT"
+
+      - name: Export tested image and identity evidence
+        shell: bash
+        env:
+          IMAGE: ${{ steps.metadata.outputs.image }}
+          IMAGE_ID: ${{ steps.identity.outputs.image_id }}
+          RELEASE_SHA: ${{ needs.validate.outputs.release_sha }}
+          IMAGE_REPOSITORY: ${{ steps.metadata.outputs.repository }}
+          IMAGE_TAG: ${{ steps.metadata.outputs.tag }}
+          SOURCE: ${{ steps.metadata.outputs.source }}
+          BUILD_TIMESTAMP: ${{ steps.metadata.outputs.timestamp }}
+          SMOKE_RESULT: ${{ steps.smoke.outputs.result }}
+          BUILD_RUN_ID: ${{ github.run_id }}
+          BUILD_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir tested-image
+          docker save --output tested-image/image.tar "$IMAGE"
+          archive_sha256="$(sha256sum tested-image/image.tar | cut -d' ' -f1)"
+          export ARCHIVE_SHA256="$archive_sha256"
+          python - <<'PY'
+          import json, os
+          evidence = {
+              "schema_version": 1,
+              "git_commit_sha": os.environ["RELEASE_SHA"],
+              "image_repository": os.environ["IMAGE_REPOSITORY"],
+              "image_tag": os.environ["IMAGE_TAG"],
+              "image": os.environ["IMAGE"],
+              "image_id": os.environ["IMAGE_ID"],
+              "image_archive_sha256": os.environ["ARCHIVE_SHA256"],
+              "source": os.environ["SOURCE"],
+              "target_architecture": os.environ["TARGET_PLATFORM"],
+              "build_timestamp": os.environ["BUILD_TIMESTAMP"],
+              "build_github_actions_run_id": os.environ["BUILD_RUN_ID"],
+              "build_github_actions_run_attempt": int(os.environ["BUILD_RUN_ATTEMPT"]),
+              "smoke_test_result": os.environ["SMOKE_RESULT"],
+          }
+          with open("tested-image/evidence.json", "w", encoding="utf-8") as handle:
+              json.dump(evidence, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          PY
+
+      - name: Upload tested image artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.metadata.outputs.artifact_name }}
+          path: tested-image/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Reauthorize and publish tested artifact
+    if: github.ref == 'refs/heads/hw3-milestone2'
+    needs: build_and_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ghcr-publishing
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      # This is intentionally after environment approval and before GHCR login.
+      - name: Reject stale release after approval
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.build_and_test.outputs.release_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Build job returned an invalid release SHA"
+            exit 1
+          fi
+          authorized="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/${AUTHORIZED_BRANCH}" \
+            --jq '.object.sha')"
+          if [[ ! "$authorized" =~ ^[0-9a-f]{40}$ ]] || [ "$RELEASE_SHA" != "$authorized" ]; then
+            echo "::error::Release request is stale; ${AUTHORIZED_BRANCH} changed during approval"
+            exit 1
+          fi
+
+      # GitHub's runners use Docker's containerd image store, where `docker image inspect .Id` is the
+      # manifest digest. This workflow and scripts/deploy_release.py compare the image ID with the
+      # registry's configuration digest, which holds only in the classic store, the store the lab and
+      # production run (docs/HW3-M2-RELEASE-ENGINEERING.md, "The host's image store"). Publication run
+      # 46992994526 failed on exactly that. Switch before any image is built or loaded; refuse if it did not take.
+      - name: Use the classic Docker image store
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo python3 - <<'PY'
+          import json, os
+          path = "/etc/docker/daemon.json"
+          config = json.load(open(path)) if os.path.exists(path) and os.path.getsize(path) else {}
+          config.setdefault("features", {})["containerd-snapshotter"] = False
+          with open(path, "w") as handle:
+              json.dump(config, handle, indent=2)
+          PY
+          sudo systemctl restart docker
+          if docker info --format '{{.DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            echo "::error::Docker still uses the containerd image store"
+            exit 1
+          fi
+          docker info --format 'storage driver: {{.Driver}}'
+
+      - name: Download tested image artifact
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: ${{ needs.build_and_test.outputs.artifact_name }}
+          path: tested-image
+
+      - name: Verify and load tested image without rebuilding
+        id: evidence
+        shell: bash
+        env:
+          EXPECTED_RELEASE_SHA: ${{ needs.build_and_test.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, re
+          with open("tested-image/evidence.json", encoding="utf-8") as handle:
+              evidence = json.load(handle)
+          sha = os.environ["EXPECTED_RELEASE_SHA"]
+          checks = {
+              "schema_version": 1,
+              "git_commit_sha": sha,
+              "image_repository": f"ghcr.io/{os.environ['GITHUB_REPOSITORY'].lower()}",
+              "target_architecture": os.environ["TARGET_PLATFORM"],
+              "smoke_test_result": "passed",
+              "source": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}",
+          }
+          for field, expected in checks.items():
+              if evidence.get(field) != expected:
+                  raise SystemExit(f"invalid {field} in tested-image evidence")
+          patterns = {
+              "image_id": r"sha256:[0-9a-f]{64}",
+              "image_archive_sha256": r"[0-9a-f]{64}",
+              "image_tag": rf"sha-{sha}-run-[0-9]+-[0-9]+",
+              "build_timestamp": r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
+          }
+          for field, pattern in patterns.items():
+              if not re.fullmatch(pattern, evidence.get(field, "")):
+                  raise SystemExit(f"invalid {field} in tested-image evidence")
+          if not re.fullmatch(r"[0-9]+", evidence.get("build_github_actions_run_id", "")):
+              raise SystemExit("invalid build_github_actions_run_id in tested-image evidence")
+          if not isinstance(evidence.get("build_github_actions_run_attempt"), int) or evidence["build_github_actions_run_attempt"] < 1:
+              raise SystemExit("invalid build_github_actions_run_attempt in tested-image evidence")
+          if evidence.get("image") != f"{evidence['image_repository']}:{evidence['image_tag']}":
+              raise SystemExit("image reference does not match its repository and tag")
+          PY
+          image="$(python -c 'import json; print(json.load(open("tested-image/evidence.json"))["image"])')"
+          image_id="$(python -c 'import json; print(json.load(open("tested-image/evidence.json"))["image_id"])')"
+          archive_sha256="$(python -c 'import json; print(json.load(open("tested-image/evidence.json"))["image_archive_sha256"])')"
+          repository="$(python -c 'import json; print(json.load(open("tested-image/evidence.json"))["image_repository"])')"
+          tag="$(python -c 'import json; print(json.load(open("tested-image/evidence.json"))["image_tag"])')"
+          build_timestamp="$(python -c 'import json; print(json.load(open("tested-image/evidence.json"))["build_timestamp"])')"
+          build_run_id="$(python -c 'import json; print(json.load(open("tested-image/evidence.json"))["build_github_actions_run_id"])')"
+          build_run_attempt="$(python -c 'import json; print(json.load(open("tested-image/evidence.json"))["build_github_actions_run_attempt"])')"
+          [ "$(sha256sum tested-image/image.tar | cut -d' ' -f1)" = "$archive_sha256" ] || {
+            echo "::error::Tested image archive checksum mismatch"
+            exit 1
+          }
+          docker load --input tested-image/image.tar
+          [ "$(docker image inspect "$image" --format '{{.Id}}')" = "$image_id" ] || {
+            echo "::error::Loaded image ID does not match the smoke-tested image ID"
+            exit 1
+          }
+          [ "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = \
+            "$EXPECTED_RELEASE_SHA" ]
+          {
+            echo "image=$image"
+            echo "image_id=$image_id"
+            echo "image_archive_sha256=$archive_sha256"
+            echo "image_repository=$repository"
+            echo "image_tag=$tag"
+            echo "build_timestamp=$build_timestamp"
+            echo "build_run_id=$build_run_id"
+            echo "build_run_attempt=$build_run_attempt"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR for publication only
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified image and validate registry identity
+        id: push
+        shell: bash
+        env:
+          IMAGE: ${{ steps.evidence.outputs.image }}
+          IMAGE_ID: ${{ steps.evidence.outputs.image_id }}
+          REPOSITORY: ${{ steps.evidence.outputs.image_repository }}
+          RELEASE_SHA: ${{ needs.build_and_test.outputs.release_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          authorized="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/${AUTHORIZED_BRANCH}" \
+            --jq '.object.sha')"
+          if [[ ! "$authorized" =~ ^[0-9a-f]{40}$ ]] || [ "$RELEASE_SHA" != "$authorized" ]; then
+            echo "::error::Release request became stale immediately before publication"
+            exit 1
+          fi
+          docker push "$IMAGE" 2>&1 | tee push-output.txt
+          digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' push-output.txt | tail -n 1)"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Registry did not return a valid immutable digest"
+            exit 1
+          fi
+          reference="${REPOSITORY}@${digest}"
+          docker buildx imagetools inspect "$reference" --raw > registry-manifest.json
+          registry_config="$(python -c 'import json; print(json.load(open("registry-manifest.json"))["config"]["digest"])')"
+          if [[ ! "$registry_config" =~ ^sha256:[0-9a-f]{64}$ ]] || [ "$registry_config" != "$IMAGE_ID" ]; then
+            echo "::error::Registry artifact config does not match the tested image ID"
+            exit 1
+          fi
+          {
+            echo "digest=$digest"
+            echo "reference=$reference"
+            echo "registry_config=$registry_config"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create release manifest
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.build_and_test.outputs.release_sha }}
+          IMAGE_REPOSITORY: ${{ steps.evidence.outputs.image_repository }}
+          IMAGE_TAG: ${{ steps.evidence.outputs.image_tag }}
+          IMAGE_ID: ${{ steps.evidence.outputs.image_id }}
+          IMAGE_ARCHIVE_SHA256: ${{ steps.evidence.outputs.image_archive_sha256 }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE_REFERENCE: ${{ steps.push.outputs.reference }}
+          REGISTRY_CONFIG_DIGEST: ${{ steps.push.outputs.registry_config }}
+          BUILD_TIMESTAMP: ${{ steps.evidence.outputs.build_timestamp }}
+          BUILD_RUN_ID: ${{ steps.evidence.outputs.build_run_id }}
+          BUILD_RUN_ATTEMPT: ${{ steps.evidence.outputs.build_run_attempt }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os
+          manifest = {
+              "schema_version": 1,
+              "git_commit_sha": os.environ["RELEASE_SHA"],
+              "image_repository": os.environ["IMAGE_REPOSITORY"],
+              "image_tag": os.environ["IMAGE_TAG"],
+              "image_id": os.environ["IMAGE_ID"],
+              "image_archive_sha256": os.environ["IMAGE_ARCHIVE_SHA256"],
+              "image_digest": os.environ["IMAGE_DIGEST"],
+              "image_reference": os.environ["IMAGE_REFERENCE"],
+              "registry_config_digest": os.environ["REGISTRY_CONFIG_DIGEST"],
+              "target_architecture": os.environ["TARGET_PLATFORM"],
+              "build_timestamp": os.environ["BUILD_TIMESTAMP"],
+              "build_github_actions_run_id": os.environ["BUILD_RUN_ID"],
+              "build_github_actions_run_attempt": int(os.environ["BUILD_RUN_ATTEMPT"]),
+              "publication_github_actions_run_id": os.environ["GITHUB_RUN_ID"],
+              "publication_github_actions_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "smoke_test_result": "passed",
+          }
+          with open("release-manifest.json", "w", encoding="utf-8") as handle:
+              json.dump(manifest, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          PY
+          python -m json.tool release-manifest.json > /dev/null
+
+      - name: Upload release manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-manifest-${{ needs.build_and_test.outputs.release_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-manifest.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Write workflow summary
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.build_and_test.outputs.release_sha }}
+          IMAGE: ${{ steps.evidence.outputs.image }}
+          IMAGE_ID: ${{ steps.evidence.outputs.image_id }}
+          BUILD_RUN_ID: ${{ steps.evidence.outputs.build_run_id }}
+          BUILD_RUN_ATTEMPT: ${{ steps.evidence.outputs.build_run_attempt }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          REFERENCE: ${{ steps.push.outputs.reference }}
+        run: |
+          {
+            echo "## Immutable API image published"
+            echo
+            echo "- Commit: \`$RELEASE_SHA\`"
+            echo "- Tag: \`$IMAGE\`"
+            echo "- Tested local image ID: \`$IMAGE_ID\`"
+            echo "- Registry digest: \`$DIGEST\`"
+            echo "- Deployment reference: \`$REFERENCE\`"
+            echo "- Architecture: \`$TARGET_PLATFORM\`"
+            echo "- Smoke test: \`passed\`"
+            echo "- Build run/attempt: \`$BUILD_RUN_ID/$BUILD_RUN_ATTEMPT\`"
+            echo "- Publication run/attempt: \`$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT\`"
+            echo "- Manifest artifact: \`release-manifest-$RELEASE_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\`"
+          } >> "$GITHUB_STEP_SUMMARY"

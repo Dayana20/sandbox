@@ -2,8 +2,14 @@
 # Install as /etc/cron.d/docstore-certbot (root-owned, mode 0644; cron ignores
 # file names that contain a dot). See docs/DEPLOYMENT.md, "Certificate renewal".
 #
-# Certbot only renews a certificate that is due, so running it three times a
-# day does nothing most of the time. After a real renewal it runs the scripts
-# in /etc/letsencrypt/renewal-hooks/deploy/, which reloads Nginx
-# (infra/certbot/reload-nginx.sh).
+# Two certificates: docstore-ip (the public IP address) and docstore-domain
+# (syncflow.duckdns.org). Certbot only renews a certificate that is due, so
+# running it three times a day does nothing most of the time. After a real
+# renewal it runs the scripts in /etc/letsencrypt/renewal-hooks/deploy/, which
+# reloads Nginx (infra/certbot/reload-nginx.sh).
+#
+# The runs are 30 minutes apart so they never hold Certbot's lock together.
+# Each names its certificate: a plain `certbot renew` would also try the old
+# test certificate docstore-ip-stage.
 17 1,9,17 * * * root /opt/certbot/bin/certbot renew --cert-name docstore-ip --quiet
+47 1,9,17 * * * root /opt/certbot/bin/certbot renew --cert-name docstore-domain --quiet

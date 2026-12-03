@@ -1,4 +1,28 @@
-# Cost of one operation: upload
+# Cost
+
+Two parts: what it costs to run the deployed product (HW3), and the cost of one upload (HW1).
+
+## Running cost of the deployed product (HW3)
+
+Recorded Dec 2, 2026. Sources: the infrastructure audit ([HW3-M2-INFRASTRUCTURE-AUDIT.md, section 9](HW3-M2-INFRASTRUCTURE-AUDIT.md#9-cost-inventory)),
+the Terraform configuration and the real-model evaluations ([evals](evals/README.md)). Reported OCI expenditure to date is
+**$0** on a Free Tier account; no billing statement is attached yet (row "Billing reading" below).
+
+| Item | What runs | Cost | Owner | Teardown or review date |
+| --- | --- | --- | --- | --- |
+| Production VM | One `VM.Standard.E2.1.Micro` (Always Free), 50 GB boot volume (`infra/terraform/envs/production`) | $0 within the Always Free allowance (two E2.1.Micro instances, 200 GB of volumes) | Yashwanth | Kept for launch week and Demo Day; reviewed Dec 16, 2026 (the latest Milestone 3 date) |
+| Disposable lab VM `dsa-m2-lab` | The second `VM.Standard.E2.1.Micro`, 50 GB boot volume (`infra/terraform/envs/disposable`, tagged with `owner` and `expires_on`) | $0 within the same allowance; the two micros and 100 GB of volumes use the free compute and half the free storage | Yashwanth | **Destroy by Dec 8, 2026** ([disposable runbook](HW3-M2-DISPOSABLE-RUNBOOK.md)) |
+| Language model | `gpt-6-luna` through the OpenAI API, at $0.10 per million input and $0.50 per million output tokens (price page, Dec 1, 2026) | About $0.0004 per agent task (Dec 2 re-run: 35 tasks for $0.013). At the declared launch load of 2 tasks a minute that is at most about $0.05 an hour; the evaluations so far cost about $0.05 in total | Yashwanth (key holder), Annie (agent) | Key revoked after Demo Day; the agent is paused if the spending limit is reached ([LAUNCH-READINESS.md, section 5](LAUNCH-READINESS.md#5-launch-decision-rubric-107)) |
+| Domain and certificates | `syncflow.duckdns.org` (DuckDNS) and Let's Encrypt | $0 | Yashwanth | With the production VM |
+| CI and images | GitHub Actions and the GitHub container registry, public repository | $0 for a public repository | Yashwanth | With the repository |
+| Providers | Test Dropbox, Trello and Google accounts, the Slack workspace | $0 (free plans) | Dayana (sign-in and providers) | Test connections revoked after Demo Day |
+| Billing reading | OCI Cost Analysis for the tenancy | Not yet attached | Yashwanth | After the lab teardown (Dec 8) |
+
+**Biggest cost driver:** the language model, the only item billed per use; everything else stays inside free allowances as long
+as the tenancy runs nothing else. **What would change it:** a larger VM (an E4 with 1 OCPU and 8 GB is about $27 a month,
+audit section 9), or a lab VM left running past its date on a paid shape.
+
+# Cost of one operation: upload (HW1)
 
 We picked `POST /files` (upload) because it's the one operation whose work grows with the input: every byte of the file passes through our service on its way to Dropbox. By contrast, a move never touches the file's bytes (2 Dropbox calls whatever the size), and metadata and delete do a fixed amount of work.
 

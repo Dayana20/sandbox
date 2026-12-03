@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.gateway_routes import PROTECTED_ROUTES, PUBLIC_ROUTES
+from tests.gateway_routes import GATEWAY_BLOCKED_ROUTES, PROTECTED_ROUTES, PUBLIC_ROUTES
 
 
 CONFIG = Path(__file__).parent.parent / "infra" / "nginx" / "document-storage.conf"
@@ -64,6 +64,8 @@ class Seen:
     method: str
     target: str  # the request target exactly as Nginx forwarded it
     headers: dict[str, str]
+    # Every header as received, in order, so a header sent twice shows twice.
+    raw: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -82,7 +84,8 @@ class Upstream:
                 if length:
                     self.rfile.read(length)
                 owner.requests.append(
-                    Seen(self.command, self.path, {k.lower(): v for k, v in self.headers.items()})
+                    Seen(self.command, self.path, {k.lower(): v for k, v in self.headers.items()},
+                         [(k.lower(), v) for k, v in self.headers.items()])
                 )
                 body = b'{"upstream":"reached"}'
                 self.send_response(200)
@@ -133,6 +136,7 @@ class Gateway:
     cert: Path
     acme_root: Path
     work: Path
+    agent: Upstream = field(default_factory=Upstream)
 
     def login(self, user: str | None = None, password: str | None = None) -> dict[str, str]:
         raw = f"{user or self.user}:{password or self.password}".encode()
@@ -214,6 +218,8 @@ def start_gateway(work: Path, *, password_kind: str = "sha", password_file: bool
     assert NGINX is not None  # the module is skipped without it
     upstream = Upstream()
     upstream.start()
+    agent = Upstream()
+    agent.start()
 
     cert, key = make_certificate(work)
     acme_root = work / "acme"
@@ -235,6 +241,7 @@ def start_gateway(work: Path, *, password_kind: str = "sha", password_file: bool
             ("/var/www/acme", acme_root.as_posix()),
             ("/etc/nginx/.htpasswd", htpasswd.as_posix()),
             ("http://127.0.0.1:8000", f"http://127.0.0.1:{upstream.port}"),
+            ("http://127.0.0.1:8001", f"http://127.0.0.1:{agent.port}"),
             ("/var/log/nginx/access.log", (work / "access.log").as_posix()),
             ("/var/log/nginx/error.log", (work / "error.log").as_posix()),
         ],
@@ -284,7 +291,7 @@ http {{
         log = (work / "error.log").read_text() if (work / "error.log").exists() else "(no log)"
         raise AssertionError(f"nginx did not start:\n{log}")
 
-    gateway = Gateway(https_port, http_port, upstream, user, password, cert, acme_root, work)
+    gateway = Gateway(https_port, http_port, upstream, user, password, cert, acme_root, work, agent)
     return gateway, process
 
 
@@ -295,6 +302,7 @@ def stop_gateway(gateway: Gateway, process: subprocess.Popen) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
     gateway.upstream.stop()
+    gateway.agent.stop()
 
 
 @pytest.fixture(scope="module")
@@ -370,6 +378,14 @@ def test_protected_routes_work_with_a_valid_login(gateway, method, path):
 
     assert reply.status == 200
     assert [(s.method, s.target) for s in gateway.upstream.requests] == [(method, path)]
+
+
+@pytest.mark.parametrize(("method", "path"), sorted(GATEWAY_BLOCKED_ROUTES))
+def test_blocked_routes_are_never_forwarded_even_with_a_valid_login(gateway, method, path):
+    for headers in ({}, gateway.login()):
+        reply = gateway.send(method, path, headers=headers)
+        assert reply.status == 404, headers
+    assert gateway.upstream.requests == []
 
 
 @pytest.mark.parametrize(
@@ -762,3 +778,46 @@ def test_a_body_over_the_gateway_limit_is_refused_by_nginx(gateway):
 
     assert status == 413
     assert gateway.upstream.requests == []
+
+
+# --- the agent service ---------------------------------------------------------
+# Which agent routes skip the login, and what is forwarded to them, is tested in
+# tests/test_nginx_gateway_auth.py. These are the ones that keep it.
+
+
+@pytest.mark.parametrize(
+    "method, target",
+    [
+        ("GET", "/agent/health"),
+        ("GET", "/agent/health/ready"),
+        ("GET", "/agent/metrics"),
+        ("GET", "/agent/docs"),
+        ("GET", "/agent/openapi.json"),
+        ("GET", "/agent/v1/agent/runs"),
+        ("DELETE", "/agent/v1/agent/runs/run_1"),
+    ],
+)
+def test_the_agents_own_routes_keep_the_gateway_login(gateway, method, target):
+    before = len(gateway.agent.requests)
+    assert gateway.send(method, target).status == 401
+    assert len(gateway.agent.requests) == before
+
+
+def test_a_login_reaches_the_agent_without_the_prefix_or_the_password(gateway):
+    before = len(gateway.upstream.requests)
+    answer = gateway.send("POST", "/agent/v1/agent/runs", headers=gateway.login(), body=b"{}")
+
+    assert answer.status == 200
+    seen = gateway.agent.requests[-1]
+    assert (seen.method, seen.target) == ("POST", "/v1/agent/runs")
+    assert "authorization" not in seen.headers
+    assert seen.headers["x-forwarded-proto"] == "https"
+    assert len(gateway.upstream.requests) == before  # the API never saw it
+
+
+def test_a_bearer_token_is_not_a_gateway_login(gateway):
+    before = len(gateway.agent.requests)
+    answer = gateway.send("GET", "/agent/health", headers={"Authorization": "Bearer dev:alice"})
+
+    assert answer.status in (401, 403)
+    assert len(gateway.agent.requests) == before

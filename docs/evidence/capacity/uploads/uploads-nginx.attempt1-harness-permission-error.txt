@@ -1,0 +1,7 @@
+== through the throwaway gateway (21:31:21)
+no login /health/provider: 401
+public /health: 200
+via gateway size=150p1 result[http time_s bytes]=500 0.004415 0 body=<html><head><title>500 Internal Server Error</title></head><body><center><h1>500 Internal Server Error</
+via gateway size=151 result[http time_s bytes]=413 0.007525 0 body=<html><head><title>413 Request Entity Too Large</title></head><body><center><h1>413 Request Entity Too L
+via gateway size=151p1 result[http time_s bytes]=413 0.004534 0 body=<html><head><title>413 Request Entity Too Large</title></head><body><center><h1>413 Request Entity Too L
+via gateway size=150 result[http time_s bytes]=500 0.005644 0

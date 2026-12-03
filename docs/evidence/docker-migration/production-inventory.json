@@ -1,0 +1,161 @@
+{
+ "date_utc": "2026-12-02",
+ "purpose": "Read-only inventory of the production host before the Docker image-store migration. Nothing was changed. No secret value, address or cloud identifier is recorded.",
+ "identity_check": {
+  "hostname_is_production_instance": true,
+  "hostname_is_disposable_lab": false,
+  "application_checkout": "483e58ca934857cd6d615632a0aec3dab0b7be92",
+  "checkout_clean": true
+ },
+ "docker": {
+  "engine": "29.9.3",
+  "containerd": "v2.4.2",
+  "runc": "1.5.2",
+  "compose": "5.7.1",
+  "buildkit": "v0.34.2",
+  "image_store": "containerd (driver overlayfs, io.containerd.snapshotter.v1)",
+  "daemon_json": "absent (/etc/docker exists and is empty)",
+  "systemd_overrides": "none",
+  "dockerd_start": "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock (system containerd service)",
+  "services_enabled": [
+   "docker.service",
+   "docker.socket",
+   "containerd"
+  ],
+  "live_restore": false,
+  "logging": "json-file"
+ },
+ "storage": {
+  "docker_root": "/var/lib/docker (about 1.5 MiB: no overlay2 directory)",
+  "containerd_root": "/var/lib/containerd (about 2.4 GiB: content about 415 MiB, overlayfs snapshots about 2.0 GiB)",
+  "disk": "48 GB root, 40 GB free (17% used)",
+  "build_cache": "36 entries, 1.95 GB, 1.2 GB reclaimable (in the containerd store)"
+ },
+ "containers": {
+  "count": 1,
+  "name": "document-storage-api",
+  "status": "running since 2026-11-29",
+  "restarts": 0,
+  "oom_killed": false,
+  "compose_project": "sandbox",
+  "compose_service": "api",
+  "compose_files": "compose.yaml (build: .)",
+  "user": "appuser",
+  "healthcheck": "none",
+  "restart_policy": "unless-stopped",
+  "memory_limit_mib": 650,
+  "memory_plus_swap_limit_mib": 1300,
+  "pids_limit": 128,
+  "cpu_limit": "none",
+  "network": "sandbox_default (bridge)",
+  "port": "127.0.0.1:8000->8000",
+  "mounts": [
+   {
+    "type": "bind",
+    "destination": "/app/secrets",
+    "read_only": true
+   }
+  ],
+  "readonly_rootfs": false,
+  "cap_drop": null,
+  "security_opt": null,
+  "log": "json-file, no rotation configured",
+  "environment_variable_names": [
+   "APP_NAME",
+   "CALENDAR_IMPL",
+   "DROPBOX_ACCESS_TOKEN",
+   "DROPBOX_APP_KEY",
+   "DROPBOX_APP_SECRET",
+   "DROPBOX_REFRESH_TOKEN",
+   "IDEMPOTENCY_TTL_SECONDS",
+   "METADATA_CACHE_TTL_SECONDS",
+   "REDIS_URL",
+   "TEAM5_TOKEN_FILE",
+   "TRACKER_IMPL",
+   "TRELLO_API_KEY",
+   "TRELLO_LIST_ID",
+   "TRELLO_TOKEN"
+  ],
+  "redis_url": "empty (no Redis in use)"
+ },
+ "persistent_state": {
+  "named_volumes": 0,
+  "database": "none",
+  "sqlite_or_db_files_in_checkout": 0,
+  "writable_layer_changes": [
+   "C /app",
+   "A /app/secrets (the bind-mount point)"
+  ],
+  "conclusion": "No application state lives in the container's writable layer or in a volume. The only inputs are the image, ~/sandbox/.env and ~/sandbox/secrets, which are backed up by file."
+ },
+ "image": {
+  "tag": "sandbox-api:latest",
+  "built": "on the host from commit 483e58c, 2026-11-29, by Compose with BuildKit",
+  "size_bytes": 751638074,
+  "platform": "linux/amd64",
+  "rootfs_layers": 11,
+  "docker_image_id": "sha256:8a6aa002949eb2f51166af1089f092399469461a54e0357e7835093d8e9c2972",
+  "docker_image_id_is": "the digest of the OCI image INDEX (856 bytes), not of the configuration",
+  "index_contents": {
+   "amd64_image_manifest": "sha256:36ed49e043cceea9f130a4af95c985011e505040e77aa0bba09b85dbf2d6b3c1",
+   "attestation_manifest": "sha256:7f72f218d300 (BuildKit SLSA provenance, platform unknown/unknown)"
+  },
+  "configuration_digest": "sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77",
+  "compose_image_label": "sha256:36ed49e043cceea9f130a4af95c985011e505040e77aa0bba09b85dbf2d6b3c1 (the amd64 manifest, a third identifier)",
+  "registry_digest": "none (never pushed)",
+  "other_images": 0,
+  "rollback_images": "none besides this one; no archive of it exists outside Docker's storage"
+ },
+ "files": {
+  "env": "ubuntu:600",
+  "secrets_dir": "root:711",
+  "compose_yaml": "ubuntu:664",
+  "agent_env": "absent",
+  "db_env": "absent",
+  "release_state": "absent (the release tool has never run here)"
+ },
+ "gateway": {
+  "nginx": "1.24.0, configuration valid, active",
+  "server_files": [
+   "document-storage (address)",
+   "document-storage-domain (syncflow.duckdns.org)"
+  ],
+  "body_limit": "151m on both",
+  "listeners": "22, 80, 443 public; 8000 loopback; 111 listens but is rejected by the firewall; 53 local",
+  "firewall_input": "accept established, ICMP, loopback, new TCP 22, 80, 443; reject the rest; no rule for 8000",
+  "local_health": "200 {\"status\":\"ok\"}"
+ },
+ "certificates": {
+  "address_certificate": {
+   "not_before": "2026-12-02T00:25:23Z",
+   "not_after": "2026-12-08T16:25:22Z",
+   "note": "renewed by the scheduled job; the earlier certificate ended 2026-12-05 08:19Z"
+  },
+  "domain_certificate": {
+   "name": "syncflow.duckdns.org",
+   "not_before": "2026-12-01T18:41:43Z",
+   "not_after": "2027-03-01T18:41:42Z"
+  },
+  "stale_staging_certificate": "expired test certificate, left alone",
+  "cron": "two lines, three runs a day each, one per certificate"
+ },
+ "resources": {
+  "memory_mib": {
+   "total": 952,
+   "available": 653
+  },
+  "swap_mib": {
+   "total": 2047,
+   "used": 200
+  },
+  "load_1m": 0.29,
+  "container_use": "about 26 MiB of 650 MiB, 6 processes",
+  "established_connections_on_8000": 0
+ },
+ "backups_existing": {
+  "boot_volume": "one manual backup on 2026-12-01 (reported by the owner, not re-verified here); it holds the containerd store with this image",
+  "encrypted_host_backup": "laptop, 2026-11-30 local evening: .env, secrets, Nginx, Let's Encrypt, cron as of then (predates the domain certificate and the renewed address certificate)",
+  "on_host": "root-only /var/backups/syncflow-domain-20261201T193946Z: Nginx, Let's Encrypt and cron as they were before the domain work",
+  "image_archive": "none"
+ }
+}
