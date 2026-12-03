@@ -278,6 +278,33 @@ def test_outside_the_local_demo_the_api_and_agent_must_be_the_https_gateway() ->
             bad.check()
 
 
+def test_the_containerized_bot_may_exchange_tokens_only_at_the_exact_internal_api_address() -> None:
+    import pytest
+
+    internal = BotConfig(GATEWAY, GATEWAY + "/agent", SIGNING, "s" * 40, token_url="http://execution-api:8000")
+    internal.check()
+    assert internal.exchange_url == "http://execution-api:8000"
+    # The calls made as the user still go through the HTTPS gateway.
+    assert internal.api_url == GATEWAY and internal.agent_url == GATEWAY + "/agent"
+
+    for token_url in (
+        "http://execution-api:8001",  # another port
+        "http://execution-api",  # no port
+        "http://execution-api:8000/v1",  # a path
+        "http://user:pw@execution-api:8000",  # credentials in the address
+        "http://execution-api.evil.example:8000",  # a look-alike host
+        "http://execution-agent:8000",  # another internal service
+        "http://EXECUTION-API:8000",  # not the exact spelling
+    ):
+        with pytest.raises(ValueError):
+            BotConfig(GATEWAY, GATEWAY + "/agent", SIGNING, "s" * 40, token_url=token_url).check()
+
+    # The internal address is only for the token exchange, never for the API or the agent.
+    for api, agent in (("http://execution-api:8000", GATEWAY + "/agent"), (GATEWAY, "http://execution-api:8000")):
+        with pytest.raises(ValueError):
+            BotConfig(api, agent, SIGNING, "s" * 40, token_url="http://execution-api:8000").check()
+
+
 def test_every_reply_is_private_to_the_person_who_asked(slack: Slack) -> None:
     slack.command("help")
     slack.command("readiness ATLAS")

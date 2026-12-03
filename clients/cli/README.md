@@ -21,6 +21,10 @@ Approve this exact change? [a]pprove / [r]eject / [l]ater: a
 [finished] Proposal pr_…. Saved, and checked by reading it back.
 ```
 
+**Using the deployed product** (`https://syncflow.duckdns.org`, with your own Slack, Dropbox,
+Trello and Google accounts)? Follow [docs/GETTING-STARTED.md](../../docs/GETTING-STARTED.md). The
+steps below run everything on your own computer with in-memory providers.
+
 ## Getting started (about 5 minutes)
 
 You need Python 3.14 and a copy of this repository.

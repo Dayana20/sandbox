@@ -1,6 +1,6 @@
 # Postmortem: agent outage drill, Nov 30, 2026
 
-**Type:** planned exercise (alert drill), blameless. **Author:** Annie. **Reviewed by:** Shini Agarwal. **Status:** follow-ups open.
+**Type:** planned exercise (alert drill), blameless. **Author:** Annie. **Reviewed by:** Shini Agarwal. **Status:** follow-ups reviewed Dec 2; three done, three open with owners and dates.
 
 This was a deliberate failure, injected to check that the team learns about an outage from an alert rather than from users, and to find what in the alerting and runbook needs fixing before launch. Nothing here assigns blame; the point is the follow-ups.
 
@@ -44,7 +44,8 @@ Evidence: [alert-drill.jsonl](../evidence/observability/alert-drill.jsonl), [ale
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
 | State the real check interval in the alert message | Annie | Nov 30 | **done** (`scripts/observability/alerts.py`) |
-| Set `RELEASE` to the commit in the deploy, so alerts and `/metrics` name it | Yashwanth | Dec 1 | open |
-| Run the checker on the VM with its own webhook, at 30 s, and repeat this drill against the deployed agent | Yashwanth, Annie | Dec 1 | open |
-| Agree an on-call rotation for launch week (who watches the channel when) and a 15-minute acknowledgement target | Team | Dec 2 | open |
-| Rename the alert app to `docstore-alerts`; note in the runbook what to do if alerts stop arriving (the fallback in the runbook) | Annie | Dec 2 | open |
+| Set `RELEASE` to the commit in the deploy, so alerts and `/metrics` name it | Yashwanth | Dec 1 | **done**: the release tool passes the release as `DOCSTORE_RELEASE` (`scripts/deploy_release.py`), which `compose.production.yaml` sets as `RELEASE` on both containers |
+| Run the checker on the VM with its own webhook, at 30 s, and repeat this drill against the deployed agent | Yashwanth, Annie | Dec 3 (moved from Dec 1: the integrated release was not yet deployed on Dec 2) | open |
+| Agree an on-call rotation for launch week (who watches the channel when) and a 15-minute acknowledgement target | Team | Dec 3 | open |
+| Note in the runbook what to do if alerts stop arriving | Annie | Dec 2 | **done**: [If the operations view or alerts are down](../runbooks/observability.md#if-the-operations-view-or-alerts-are-down) |
+| Rename the alert app to `docstore-alerts` | Annie | Dec 3 | open |
