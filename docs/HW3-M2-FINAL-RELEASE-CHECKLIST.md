@@ -25,15 +25,15 @@ not blocked. **Blocked** = waits for the named item. A script, a test or a proce
 | 7 | **Monitoring and alerting** | **Partial** | Metrics, events, status view; one local drill by the author | Drill on a deployed host confirmed by a non-author; status view of the release | Yashwanth; Laya or Dayana confirms | 14.2, 14.3 |
 | 8 | **Rollback and stop controls** | **Partial** | Automatic rollback proven independently (row 5); stop switches tested locally | Production rollback identity recorded; stop switches on a deployed host (OBS-05) | Yashwanth | 13.3, 15; OBS-05 |
 | 9 | **Two-user demonstration** | **Pending** | Fake-provider and simulated checks | `ISO-01` to `ISO-05`, `ISO-07` with two real users | Dayana | 11, 13.7 |
-| 10 | **Staff onboarding instructions** | **Pending (no page exists)** | CLI "Getting started" | A short page: access (allowed workspace, test accounts), `documentagent login` against the domain, what to try, limits, contacts; linked from README | Laya, Dayana | B-14 |
+| 10 | **Staff onboarding instructions** | **Done (page); live walk-through after the deploy** | [GETTING-STARTED.md](GETTING-STARTED.md) (#131, #135): sign-in, the three connections, a sample task, the CLI, limits, problems; linked from README and the CLI README | One person follows it on the deployed product | Shini, Laya | B-14 |
 | 11 | **Known limitations and risks** | **Partial** | Readiness risk register; section 4 below | Update after the release | Team | 4 |
 | 12 | Launch criteria, capacity estimate, dependency failures, rollout (10.1, 10.2, 10.4, 10.5) | **Partial** | LAUNCH-READINESS | Real-model rows; the rollout executed | Yashwanth (Annie reviews) | 13.7 |
-| 13 | **Launch decision** (10.7) | **Pending** | Draft; line blank | Signed line | Team | 11.3, 14.4 |
+| 13 | **Launch decision** (10.7) | **Done** | [LAUNCH-READINESS.md, section 5](LAUNCH-READINESS.md#5-launch-decision-rubric-107) (#130): ready with restrictions, agreed by the team on Dec 2; opens after the deploy and the stage 3 smoke test | — | Team | 11.3, 14.4 |
 | 14 | SLIs, SLOs, error budget with values; VM section of SLO-RESULTS | **Pending** | Definitions; Dec 1 VM baseline | VM measurements after the release; status snapshots; launch recommendation | Yashwanth | 14.1, 14.3, 14.4 |
-| 15 | Agent behaviour and evaluation (7.3, 8.3, 8.4) | **Partial** | Evaluated for the earlier prompt | **Re-run for prompt and tools `2026-12-02.1`** | Yashwanth (key holder; Annie reviews) | 14.10 |
-| 16 | Product brief | **Partial** | Draft with five `TO FILL` places | Filled with real statements | Laya | 14.5 |
+| 15 | Agent behaviour and evaluation (7.3, 8.3, 8.4) | **Done** | [Re-run for prompt and tools `2026-12-02.1`](evals/README.md#re-evaluation-after-pr-111-dec-2-2026) (#116): 35/35, plus the targeted Trello list evaluation 10/10 | — | Yashwanth (key holder; Annie reviews) | 14.10 |
+| 16 | Product brief | **Done** | [PRODUCT-BRIEF.md](PRODUCT-BRIEF.md) (#117): no `TO FILL` left | — | Laya | 14.5 |
 | 17 | Infrastructure as code, guarded teardown | **Partial** | Terraform docs; `destroy-plan` run | Teardown after the release (`TEARDOWN VERIFIED`) | Yashwanth | [teardown](HW3-M2-DISPOSABLE-RUNBOOK.md#teardown) |
-| 18 | Cost evidence | **Pending** | Expected free tier | Cost Analysis after teardown | Yashwanth | readiness operator action 1 |
+| 18 | Cost evidence | **Partial** | [COST.md, running cost](COST.md#running-cost-of-the-deployed-product-hw3): owners, estimates and teardown dates | Billing reading (Cost Analysis) after the lab teardown | Yashwanth | readiness operator action 1 |
 
 ## 2. Optional: Slack bot (extra credit)
 
