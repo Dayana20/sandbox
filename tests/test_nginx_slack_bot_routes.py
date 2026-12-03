@@ -5,7 +5,7 @@ servers include that directory, so the committed gateway is the same with or wit
 
 - POST to exactly /slack/commands and /slack/interactions reaches the bot, with Slack's signed headers and body untouched and none of
   the caller's own credentials; every other method, and every other spelling of those paths, does not;
-- the API's /v1/auth/slack/bot-token (the bot's own credential endpoint) is NOT reachable through the gateway: it keeps the login;
+- the API's /v1/auth/slack/bot-token (the bot's own credential endpoint) is NOT reachable through the gateway: 404, even with a valid login;
 - the bot rejects what it should (unsigned, wrongly signed, stale, tampered), checked against the real bot when its code is present
   (it arrives with PR #105; until then that part is skipped, and the stub-based tests above still run).
 
@@ -135,6 +135,14 @@ def test_a_malformed_path_never_reaches_the_bot_or_anything_else_without_the_log
 
 
 @pytest.mark.parametrize("name", NAMES)
+def test_the_limit_is_the_apis_64_kib(both, name):
+    # The API verifies at most 64 KiB of a signed Slack request (MAX_BODY_BYTES in app/auth/slack_bot.py).
+    reply = both.send(name, "POST", "/slack/commands", headers={**SLACK_HEADERS, "Content-Length": str(64 * 1024 + 1)})
+
+    assert reply.status == 413 and nothing_reached_any_upstream(both)
+
+
+@pytest.mark.parametrize("name", NAMES)
 def test_a_body_over_the_limit_is_refused_by_the_gateway(both, name):
     reply = both.send(name, "POST", "/slack/commands", headers={**SLACK_HEADERS, "Content-Length": str(300 * 1024)})
 
@@ -146,11 +154,12 @@ def test_a_body_over_the_limit_is_refused_by_the_gateway(both, name):
 
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("method", ["POST", "GET", "PUT", "HEAD"])
-def test_the_bot_token_endpoint_keeps_the_gateway_login_for_every_caller_without_one(both, name, method):
-    for extra in ({}, {**SLACK_HEADERS, "X-Bot-Secret": "y" * 40}, {"Authorization": TOKEN, "X-Bot-Secret": "y" * 40}):
+def test_the_bot_token_endpoint_is_closed_at_the_gateway_even_with_a_valid_login(both, name, method):
+    for extra in ({}, {**SLACK_HEADERS, "X-Bot-Secret": "y" * 40}, {"Authorization": TOKEN, "X-Bot-Secret": "y" * 40},
+                  {**both.login(), **SLACK_HEADERS, "X-Bot-Secret": "y" * 40}):
         both.forget()
         reply = both.send(name, method, "/v1/auth/slack/bot-token", headers=extra, body=BODY if method == "POST" else None)
-        assert reply.status == 401 and reply.headers["www-authenticate"] == gw.REALM, (method, extra)
+        assert reply.status == 404, (method, extra)
         assert nothing_reached_any_upstream(both)
 
 

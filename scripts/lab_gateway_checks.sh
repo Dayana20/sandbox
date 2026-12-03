@@ -77,7 +77,7 @@ if [ "${CHECK_SLACK_BOT:-}" = 1 ]; then
   done
   check "//slack/commands is not the route (404)" 404 none --path-as-is -X POST -d 'x=1' "$BASE//slack/commands"
   check "/slack/commands/ is not the route (login box)" 401 gateway --path-as-is -X POST -d 'x=1' "$BASE/slack/commands/"
-  check "the bot's token endpoint keeps the login box" 401 gateway -X POST -d 'x=1' -H 'X-Bot-Secret: not-a-secret' "$BASE/v1/auth/slack/bot-token"
+  check "the bot's token endpoint is closed at the gateway (404)" 404 none -X POST -d 'x=1' -H 'X-Bot-Secret: not-a-secret' "$BASE/v1/auth/slack/bot-token"
 fi
 
 # Port 8000 is not reachable from outside (no answer at all).
