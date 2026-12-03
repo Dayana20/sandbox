@@ -13,6 +13,7 @@ from typing import Mapping, Sequence
 import pytest
 
 from scripts.deploy_release import (
+    REPORT_COMPOSE_NAME,
     CommandResult,
     CommandRunner,
     DeploymentConfig,
@@ -361,6 +362,17 @@ class FakeDockerRunner:
             )
             return CommandResult(0, json.dumps(rendered), "")
         if "compose" in command and "run" in command and "app.db.schema" in command:
+            # As on the lab VM: the API holds its fixed agent-api address, so a one-off container given the service's
+            # networks is refused. The report must come with the override that keeps it on the database network only.
+            files = [command[i + 1] for i, part in enumerate(command[:-1]) if part == "--file"]
+            override = next((Path(f) for f in files if f.endswith(REPORT_COMPOSE_NAME)), None)
+            if override is None or not override.is_file():
+                return CommandResult(1, "", "Error response from daemon: failed to set up container networking: "
+                                            "Address already in use")
+            text = override.read_text(encoding="utf-8")
+            if files[-1] != str(override) or "networks: !override" not in text or "backend: {}" not in text \
+                    or "agent-api" in text or "ipv4_address" in text:
+                return CommandResult(1, "", "the report override does not keep the container off agent-api")
             if self.schema_unavailable:
                 return CommandResult(
                     1, json.dumps({"head": self.schema_revisions[-1], "revisions": self.schema_revisions,
@@ -1028,3 +1040,19 @@ def test_production_compose_has_no_build_and_rejects_missing_image():
     assert 'user: "10001:10001"' in text
     assert "mem_limit: 512m" in text and "mem_limit: 192m" in text
     assert "pids_limit: 128" in text
+
+
+def test_the_schema_report_never_asks_for_the_apis_fixed_address(deployment: DeploymentConfig):
+    # Lab deploy of cd91645 (Dec 3): `compose run api` gave the one-off report container the API's fixed agent-api
+    # address, which the running API held, and Docker refused it ("Address already in use"). Deploy, rebaseline and
+    # rollback all ask for the report. The override, last on the command line, leaves it on the database network only.
+    runner = FakeDockerRunner()
+    assert host_deploy(deployment, runner)["result"] == "host_verified_pending_external_checks"
+    reports = [command for command in runner.commands if "app.db.schema" in command]
+    assert reports
+    for command in reports:
+        files = [command[i + 1] for i, part in enumerate(command[:-1]) if part == "--file"]
+        assert files[-1] == str(deployment.state_dir / REPORT_COMPOSE_NAME)
+    text = (deployment.state_dir / REPORT_COMPOSE_NAME).read_text(encoding="utf-8")
+    assert text == "services:\n  api:\n    networks: !override\n      backend: {}\n"
+    assert oct((deployment.state_dir / REPORT_COMPOSE_NAME).stat().st_mode & 0o777) in ("0o600", "0o666")  # 0o666: Windows

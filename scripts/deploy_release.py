@@ -1199,12 +1199,31 @@ def verify_running_container(
     )
 
 
+REPORT_COMPOSE_NAME = "compose-report.yaml"
+
+
+def report_compose_override(config: DeploymentConfig) -> Path:
+    """A Compose file, last on the command line, that puts the one-off report container on the database network only.
+
+    The API service has a fixed address on agent-api (10.254.254.2). `compose run` gives a one-off container the
+    service's networks, address included, and Docker refuses it while the running API holds that address ("Address
+    already in use"), so deploy, rebaseline and rollback all failed whenever such an API was up. The report needs
+    the database and nothing else.
+    """
+    path = config.state_dir / REPORT_COMPOSE_NAME
+    write_text_atomic(
+        path, f"services:\n  {config.service_name}:\n    networks: !override\n      backend: {{}}\n"
+    )
+    return path
+
+
 def database_report(
     docker: Docker, config: DeploymentConfig, base: Sequence[str]
 ) -> dict[str, Any]:
     """Ask a one-off container of the release image about its schema and database."""
     result = docker.run(
-        *base, "run", "--rm", "--no-deps", "-T", config.service_name,
+        *base, "--file", str(report_compose_override(config)),
+        "run", "--rm", "--no-deps", "-T", config.service_name,
         "python", "-m", "app.db.schema", "--database",
         env=sanitized_compose_process_environment(), check=False,
     )
