@@ -138,7 +138,7 @@ Done since the Nov 24 plan: the agent runs as its own service with its own datab
 2. Publish a GitHub Release for the submitted commit. Owner: Yashwanth.
 3. Run the database switch-over again on the lab with the fixed runbook, by someone other than Shini, and record the full recovery time onto the restored data (Laya's run restored correctly but the switch-over failed; see A6). Owner: Laya or Yashwanth; Shini writes it up.
 4. Repeat the altered and replayed approval attacks (A9, item 5) as a non-author. Owner: Laya or Annie.
-5. The Slack client (extra credit, #105): migration 0011's grant should be guarded like 0004 and 0010 (Laya, Shini). Its deployment is built on `yashwanth-hw3-m2-slack-deployment`: the bot ships in the same immutable image, runs as an optional third Compose service behind the `slack` profile, exchanges tokens with the API on its own internal network and calls the API and agent through the HTTPS gateway; the gateway exempts only `POST /slack/commands` and `/slack/interactions` from its login ([deployment](docs/HW3-M2-SLACK-BOT-DEPLOYMENT.md)). Owners: Laya, Yashwanth.
+5. The Slack client (extra credit, #105): merged with its deployment (#137); migration 0011's grant is guarded like 0004 and 0010. The bot ships in the same immutable image, runs as an optional third Compose service behind the `slack` profile, exchanges tokens with the API on its own internal network and calls the API and agent through the HTTPS gateway; the gateway exempts only `POST /slack/commands` and `/slack/interactions` from its login ([deployment](docs/HW3-M2-SLACK-BOT-DEPLOYMENT.md)). Still to do: deploy it after the core release. Owners: Laya, Yashwanth.
 
 ## A9. Sign-in and threat model
 

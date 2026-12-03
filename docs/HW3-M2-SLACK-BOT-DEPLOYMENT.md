@@ -1,6 +1,6 @@
 # The Slack bot: deployment (optional, extra credit)
 
-Branch `yashwanth-hw3-m2-slack-deployment` (draft PR #137), stacked on PR #105 (`laya/slack-bot`, `7754608`) with `hw3-milestone2` merged in. **Nothing
+Merged into `hw3-milestone2` with PR #137 (stacked on PR #105, the Slack bot, also merged). **Nothing
 here is deployed.** The bot stays optional: a release without its env file is exactly the two-service release it was before, and the
 core CLI release does not depend on any of this.
 

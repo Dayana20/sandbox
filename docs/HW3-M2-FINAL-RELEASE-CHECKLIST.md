@@ -39,8 +39,8 @@ not blocked. **Blocked** = waits for the named item. A script, a test or a proce
 
 | Item | Status | Needed | Owner |
 | --- | --- | --- | --- |
-| PR #105 | Open; **changes requested**; migration now `0011` revising `0010` with its own `GRANT DELETE` (head `d48d1e7`) | Review and merge | Laya, Shini |
-| Optional gateway routes | Branch `yashwanth-hw3-m2-slack-gateway`, no PR | Review against #105, PR | Yashwanth |
+| PR #105 | **Merged** (Dec 2); migration `0011` revises `0010` with its own guarded `GRANT DELETE`, so the core release migrates to `0011` | — | Laya, Shini |
+| Gateway routes and deployment | **Merged** in #137: only `POST /slack/commands` and `/slack/interactions` are public; the token exchange stays internal | — | Yashwanth |
 | Release | Not started | A separate publication, lab test and production deployment after the core release | Yashwanth |
 
 The core release does not depend on any of these.
@@ -55,10 +55,10 @@ The core release does not depend on any of these.
 - [ ] No overlap with `10.254.254.0/29` on either VM; lab gateway address read (8.4)
 - [ ] #109 merged; #112 merged or held until after the release; **freeze announced** with `RELEASE_SHA` (9.1)
 - [ ] Publication green; manifest checked; package read access confirmed (9.3)
-- [ ] Lab: `rec-s1-deploy-b` rebaselined under the new Compose file and files; migrated to `0010`; published digest deployed and finalized; image ID equals the manifest; trust proof `401 403 403 401` (10, gate G2)
+- [ ] Lab: `rec-s1-deploy-b` rebaselined under the new Compose file and files; migrated to `0011`; published digest deployed and finalized; image ID equals the manifest; trust proof `401 403 403 401` (10, gate G2)
 - [ ] Lab gate rows passed (11, gates G3 to G5); go/no-go signed (G10)
 - [ ] Production: B-4 keys `same` (12.4, G6); boot-volume backup `AVAILABLE`; M1 inputs saved (12.5, G7)
-- [ ] M1 running with the first-deployment file; data stack `0010`; gateway installed (12.6 to 12.8)
+- [ ] M1 running with the first-deployment file; data stack `0011`; gateway installed (12.6 to 12.8)
 - [ ] Fail-closed deployment finalized; trust rebaselined and proven (13.2 to 13.4, G8)
 - [ ] Providers one at a time; production gate rows with two users (13.5, 13.7, G9)
 - [ ] First production backup and off-host copy (12.9)

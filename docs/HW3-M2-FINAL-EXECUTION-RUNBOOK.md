@@ -89,7 +89,7 @@ export PUBLISH_RUN_ID=<publish-image.yml run id from 9.2>
 | --- | --- |
 | `hw3-milestone2` tip | `3708446` (merge of PR #113), after `cf0c61e` (merge of PR #111) |
 | CI on the tip | `CI` push and pull-request runs: **success**. `Terraform validation` on `cf0c61e`: success |
-| Migration head | **`0010`**, one head, unchanged by #111 and #113 |
+| Migration head | **`0011`** (Slack request replays, #105, merged Dec 2), one head |
 | `scripts/deploy_release.py`, `scripts/run_digest_deployment.sh`, both release workflows | **Unchanged** since revision 1 |
 | `compose.production.yaml` | **Changed by #111**: a new internal network `agent-api` (`10.254.254.0/29`), the API at `10.254.254.2` (alias `execution-api`), the agent at `10.254.254.3`; the agent's `EXECUTION_API_URL` is `http://execution-api:8000` |
 | Gateway contract | Unchanged: the Nginx map and Bearer forwarding of PR #103. The agent's calls to the API stay inside Docker |
@@ -103,7 +103,7 @@ export PUBLISH_RUN_ID=<publish-image.yml run id from 9.2>
 | --- | --- | --- |
 | #109 (this) | Open | Merge before the freeze |
 | #112 CLI cold-run fixes and Level 2 evidence (`clients/cli`, docs) | Open | **Merge before the freeze or after the GitHub Release**, never between: any merge invalidates a publication (9.4) |
-| #105 Slack bot | Open, changes requested; its migration is now **`0011` revising `0010` with its own `GRANT DELETE`** (head `d48d1e7`) | Optional; outside the core release |
+| #105 Slack bot | **Merged** (Dec 2); its migration **`0011`** revises `0010` with its own guarded `GRANT DELETE`, so the release migrates to `0011` | The bot ships in the image but runs only with its env file (#137); optional |
 | #107, #54, #19, #14, #13 | Milestone submissions | Never merged ([AGENTS.md](../AGENTS.md)) |
 
 ### 2.3 How PR #111 changes deployment
@@ -274,7 +274,7 @@ table (a dated line each). Failure: stop; investigate before anything else touch
 | | |
 | --- | --- |
 | **Performer** | Yashwanth (did not write `DATABASE-RECOVERY.md`); **Shini** supports and observes |
-| **Where** | The lab after section 10 (schema `0010`, synthetic data). Production data is never copied to the lab |
+| **Where** | The lab after section 10 (schema `0011`, synthetic data). Production data is never copied to the lab |
 | **Off-host location** | Recommended: the operator's laptop, in a folder outside the repository. The backup is already `age`-encrypted to the public key; the private key stays in the team's password manager |
 | **Procedure** | [DATABASE-RECOVERY section 3](runbooks/DATABASE-RECOVERY.md#3-restore-from-a-backup-only-if-the-data-is-gone-or-corrupt), steps 2 to 5 and 8, scratch target only (no `promote_restore.sh`) |
 
@@ -704,7 +704,7 @@ sudo docker exec -i document-storage-db sh -c 'psql -XAtq -U docstore_owner -d "
   <<< "SELECT has_table_privilege('docstore_app','provider_oauth_transactions','DELETE');"   # t
 ```
 
-Expected: `schema current=0006 expected=0010`, `backup_ok`, `migrate_ok revision=0010`, five `ok`, `release_data_ok`. The running
+Expected: `schema current=0006 expected=0011`, `backup_ok`, `migrate_ok revision=0011`, five `ok`, `release_data_ok`. The running
 `d932d82` keeps serving (newer schema is `ahead`, servable). Failure: leave it running, never downgrade, investigate with Shini.
 
 ### 10.6 Deploy
@@ -918,8 +918,8 @@ sudo docker pull "$REF"; sudo docker logout ghcr.io
 sudo scripts/release_data.sh "$REF"
 ```
 
-Expected: `db_ready ... volume=docstore-pgdata`; `schema current=none expected=0010`; `empty database: nothing to back up before
-the first migration`; `migrate_ok revision=0010`; five `ok`; `release_data_ok`. Shini reviews:
+Expected: `db_ready ... volume=docstore-pgdata`; `schema current=none expected=0011`; `empty database: nothing to back up before
+the first migration`; `migrate_ok revision=0011`; five `ok`; `release_data_ok`. Shini reviews:
 
 ```bash
 # [prod SSH]
@@ -963,7 +963,7 @@ last log line `backup_ok`. Copy each backup to the off-host folder (5.6) and rec
 
 ### 13.1 Checklist
 
-Tip unchanged; 11.3 signed; M1 on the first-deployment file; data stack `0010`; gateway installed; boot-volume backup `AVAILABLE`;
+Tip unchanged; 11.3 signed; M1 on the first-deployment file; data stack `0011`; gateway installed; boot-volume backup `AVAILABLE`;
 address certificate valid; stop switches known to everyone on call
 ([LAUNCH-READINESS section 4](LAUNCH-READINESS.md#4-rollout-plan-and-stop-action-rubric-105)).
 
@@ -978,7 +978,7 @@ export DEPLOY_RUN_ID=<run id>; gh run watch "$DEPLOY_RUN_ID"
 
 The approver checks the inputs equal the recorded `RELEASE_SHA` and `PUBLISH_RUN_ID`. The tool verifies the M1 baseline
 (identity, user, loopback, readiness, **environment equals `.env`**), tags `document-storage-rollback:legacy-<deployment id>`, checks
-schema `0010`, starts the API and agent (both now on `agent-api`), the runner checks outside, then `finalize`. Expected:
+schema `0011`, starts the API and agent (both now on `agent-api`), the runner checks outside, then `finalize`. Expected:
 `host_verified_pending_external_checks`, then `succeeded`. Artifact `digest-deployment-<run>-<attempt>`.
 
 **Automatic rollback** (a sign-in setting refused at start, readiness failure, outside check failure): M1 restored (API only),
@@ -1084,7 +1084,7 @@ ssh -N -L 18000:127.0.0.1:8000 -L 18001:127.0.0.1:8001 <lab or prod>
 | **Tool** | `deploy_release.py`: automatic; `recover`; `finalize` | `restore.sh`, `verify_restore.sh`, `promote_restore.sh` ([DATABASE-RECOVERY](runbooks/DATABASE-RECOVERY.md)) | [Migration plan section 8](HW3-M2-PRODUCTION-DOCKER-MIGRATION.md) |
 | **Target** | First production deployment: the M1 legacy baseline. After `finalize`: the last finalized M2 release, under the files it was recorded with | The chosen backup; loses every write after its snapshot | The retained containerd store |
 | **When** | Readiness or outside-check failure; 13.8 | Data lost or corrupt, by team decision | **Only before 12.7.** Afterwards it would hide the M2 images and containers |
-| **Side effects** | Rollback to M1 removes the agent; schema stays `0010`; the `agent-api` network stays | `promote_restore.sh` writes `DB_VOLUME_NAME` into `.env`: fingerprint change, rebaseline before the next release; reconcile approvals and provider effects | Docker restart, minutes of outage |
+| **Side effects** | Rollback to M1 removes the agent; schema stays `0011`; the `agent-api` network stays | `promote_restore.sh` writes `DB_VOLUME_NAME` into `.env`: fingerprint change, rebaseline before the next release; reconcile approvals and provider effects | Docker restart, minutes of outage |
 
 Migrations are not reversed (`downgrade` drops the tables of `0005` to `0009`). Returning to M1 after the first M2 release is
 finalized is a manual emergency procedure (stop the M2 containers, check out `483e58c`, restore `env.m1`,
@@ -1104,5 +1104,5 @@ gh release create hw3-m2-<version> --target "$RELEASE_SHA" --title "HW3 Mileston
 gh release upload hw3-m2-<version> "release-$PUBLISH_RUN_ID/release-manifest.json"
 ```
 
-Notes (sanitized): commit, image reference by digest, image ID, publication and deployment run ids, migration head `0010`, matrix
+Notes (sanitized): commit, image reference by digest, image ID, publication and deployment run ids, migration head `0011`, matrix
 summary, known limitations (checklist section 4), rollback identity. Then lift the freeze; merge the evidence PRs and #112 if held.
