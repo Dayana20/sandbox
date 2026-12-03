@@ -1,7 +1,7 @@
 # Product brief: Project Review Agent
 
 **Team 1, Document Storage (Dropbox).** Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni.
-**Status:** for team review, Dec 2, 2026. The evidence in sections 1 and 3 is our own team's experience; nothing in it is invented or estimated.
+**Status:** merged for submission, Dec 2, 2026. The evidence in sections 1 and 3 is our own team's experience; nothing in it is invented or estimated.
 **Related:** design [DESIGN.md](../DESIGN.md), agent [AGENT.md](AGENT.md), evaluations [evals/README.md](evals/README.md), readiness [LAUNCH-READINESS.md](LAUNCH-READINESS.md), tracker [Milestone 2 project board](https://github.com/users/Dayana20/projects/3) (milestone "HW3 M2: Build and Ship").
 
 **Format.** A one-pager in the style of a product requirements document: goals, user, scenarios, scope and metrics stated explicitly. We chose it because the product's value depends on a few strict requirements interacting (one job, three providers, nothing saved without approval), and a list of explicit requirements is easier to test against than a press release.

@@ -1,7 +1,9 @@
 # HW3 Milestone 2: final live validation matrix
 
-**Revision 2, 2026-12-02**, at `3708446` (PR #111 merged). Companion to the
-[execution runbook](HW3-M2-FINAL-EXECUTION-RUNBOOK.md); section numbers below refer to it. **No row has been run.** Whoever
+**Revision 3, 2026-12-02**, reconciled with the deadline evidence at `094560f`. Companion to the
+[execution runbook](HW3-M2-FINAL-EXECUTION-RUNBOOK.md); section numbers below refer to it. **No live row was run before the
+deadline:** publication did not produce a validated manifest, the integrated release was not deployed, and production remained
+on Milestone 1 ([release evidence](evidence/release/hw3-m2-release-2026-12-02.md)). Whoever
 runs a row fills in **Result** with the date, the release identity (commit and image ID) and `pass`, `fail` or `not run (why)`.
 A row is never marked `pass` because a script or a test exists.
 

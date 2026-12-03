@@ -1,6 +1,6 @@
 # HW3 Milestone 2: final release and submission checklist
 
-**Revision 3, 2026-12-02**, audited at `57b9fc1`. Companion to the
+**Revision 4, 2026-12-02**, reconciled with the deadline evidence at `094560f` and the signed launch decision. Companion to the
 [critical-path command sheet](HW3-M2-CRITICAL-PATH.md), [execution runbook](HW3-M2-FINAL-EXECUTION-RUNBOOK.md) and the
 [validation matrix](HW3-M2-FINAL-VALIDATION-MATRIX.md).
 
@@ -18,19 +18,19 @@ not blocked. **Blocked** = waits for the named item. A script, a test or a proce
 | # | Requirement | Status | What exists | Remaining evidence | Owner | Runbook / matrix |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | **Working product with real user access** | **Partial** | Sign-in, CLI PKCE, per-user providers, agent origin forwarding, own-Dropbox projects and Trello list choice merged (#87 to #111); production-mode tests with simulated providers | Matrix gate rows on the lab and production | Dayana (validation), Yashwanth (deployment) | 10, 11, 13 |
-| 2 | **Official GitHub Release** | **Pending** | Workflows registered; protected environments; secrets | Publication run, manifest, `gh release create` with digest and run ids | Yashwanth, approver | 9, 16 |
-| 3 | **Immutable deployed image identity** | **Partial** | Lab rehearsal releases by digest and image ID; production on overlay2 | Production known-good from the protected workflow equal to the manifest; lab image ID equal to the manifest (D-4) | Yashwanth | 10.8, 13.3; OBS-02 |
+| 2 | **Official GitHub Release** | **Partial** | Protected publication ran with teammate approval; validation, build, smoke test and registry push succeeded, but the final registry identity check failed, so no validated manifest or GitHub Release exists ([deadline evidence](evidence/release/hw3-m2-release-2026-12-02.md)) | Correct the runner image-identity check, publish a validated manifest, then create the GitHub Release | Yashwanth, approver | 9, 16 |
+| 3 | **Immutable deployed image identity** | **Partial** | Rehearsals proved digest/image-ID enforcement; the lab was rebaselined and prepared at the frozen SHA, but no validated publication was deployed; production remained on M1 | Successful publication; lab and production known-good identities equal to its manifest | Yashwanth | 10.8, 13.3; OBS-02 |
 | 4 | **Capacity and overload** | **Partial** | [HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md) (controlled providers, scripted model) | Real model latency and cost on a deployed host (OBS-08); restrictions announced | Yashwanth | OBS-07, OBS-08 |
 | 5 | **Independent recovery exercise** | **Done** (closing checks open) | [Shini, 2026-12-02](evidence/recovery/independent-shini-2026-12-02.md): `C_port`, rollback succeeded, known-good unchanged, `IDENTICAL`; outside outage 139.11 s independently observed | Session termination, deployed-host verification, production `/health` after the exercise (runbook 5.5) | Yashwanth | 5 |
-| 6 | **Database restoration, RPO and RTO** | **Partial** | Shini's author-run drill; lab scratch-restore content check | Non-author restore from an off-host copy with RPO and RTO | Yashwanth performs, Shini supports | 5.6 |
+| 6 | **Database restoration, RPO and RTO** | **Partial** | Laya's non-author run restored and verified a separate database in 5 s; measured RPO 21 h 25 min 56 s and observed 12 min 54 s API downtime. Promotion failed safely and the service returned on the original data; scripts/runbook were fixed and regression-tested ([record](evidence/recovery/independent-db-restore-laya-2026-12-02.md)) | A non-author repeats the fixed promotion on the lab and records full recovery RTO onto restored data; off-host-copy requirement remains | Yashwanth performs, Shini supports | 5.6 |
 | 7 | **Monitoring and alerting** | **Partial** | Metrics, events, status view; one local drill by the author | Drill on a deployed host confirmed by a non-author; status view of the release | Yashwanth; Laya or Dayana confirms | 14.2, 14.3 |
 | 8 | **Rollback and stop controls** | **Partial** | Automatic rollback proven independently (row 5); stop switches tested locally | Production rollback identity recorded; stop switches on a deployed host (OBS-05) | Yashwanth | 13.3, 15; OBS-05 |
 | 9 | **Two-user demonstration** | **Pending** | Fake-provider and simulated checks | `ISO-01` to `ISO-05`, `ISO-07` with two real users | Dayana | 11, 13.7 |
 | 10 | **Staff onboarding instructions** | **Done locally; team review pending** | [Restricted-launch guide](STAFF-ONBOARDING.md): access, test accounts, production login, safe tasks, limits, stop conditions and contacts; linked from README | Dayana confirms availability and contacts before sharing | Laya, Dayana | B-14 |
 | 11 | **Known limitations and risks** | **Partial** | Readiness risk register; section 4 below | Update after the release | Team | 4 |
-| 12 | Launch criteria, capacity estimate, dependency failures, rollout (10.1, 10.2, 10.4, 10.5) | **Partial** | LAUNCH-READINESS | Real-model rows; the rollout executed | Yashwanth (Annie reviews) | 13.7 |
-| 13 | **Launch decision** (10.7) | **Pending** | Draft; line blank | Signed line | Team | 11.3, 14.4 |
-| 14 | SLIs, SLOs, error budget with values; VM section of SLO-RESULTS | **Pending** | Definitions; Dec 1 VM baseline | VM measurements after the release; status snapshots; launch recommendation | Yashwanth | 14.1, 14.3, 14.4 |
+| 12 | Launch criteria, capacity estimate, dependency failures, rollout (10.1, 10.2, 10.4, 10.5) | **Partial** | LAUNCH-READINESS; controlled-provider capacity; dependency tests; real-model evaluation and restrictions | Publish and deploy the release, then execute the restricted rollout and deployed-path measurements | Yashwanth (Annie reviews) | 13.7 |
+| 13 | **Launch decision** (10.7) | **Done, conditional** | Whole-team `ready with restrictions` decision signed Dec 2; opening conditions require successful deployment and stage 3 smoke ([decision](LAUNCH-READINESS.md#5-launch-decision-rubric-107)) | Conditions were not met by the deadline, so the actual deadline launch status is `not ready`; re-evaluate after successful deployment | Team | 11.3, 14.4 |
+| 14 | SLIs, SLOs, error budget with values; VM section of SLO-RESULTS | **Partial** | Definitions, corrected 5-day budget, local and disposable-VM results, real-model evaluation, conditional recommendation and deadline `not ready` status | Per-probe availability source, post-release VM measurements, deployed status snapshots and launch-week values | Yashwanth | 14.1, 14.3, 14.4 |
 | 15 | Agent behaviour and evaluation (7.3, 8.3, 8.4) | **Done** | Dec. 2 re-run for prompt/tools `2026-12-02.1`: 35/35 main cases; targeted Trello-list evaluation 5/5 | Preserve the committed result files and include the measured latency/cost in the submission | Claude; Annie reviews | 14.10 |
 | 16 | Product brief | **Done** | Project board, team/partner conversations, scope and evidence limits recorded in the merged brief | Include the merged brief in the submission | Laya | 14.5 |
 | 17 | Infrastructure as code, guarded teardown | **Partial** | Terraform docs; `destroy-plan` run | Teardown after the release (`TEARDOWN VERIFIED`) | Yashwanth | [teardown](HW3-M2-DISPOSABLE-RUNBOOK.md#teardown) |
@@ -55,8 +55,8 @@ The core release does not depend on any of these.
 - [ ] Staged lab credentials restored **after** the previous line (8.3)
 - [ ] No overlap with `10.254.254.0/29` on either VM; lab gateway address read (8.4)
 - [x] #109 and #112 merged
-- [ ] **Freeze announced** with `RELEASE_SHA` (9.1)
-- [ ] Publication green; manifest checked; package read access confirmed (9.3)
+- [x] **Freeze announced** with `RELEASE_SHA`; final frozen deadline candidate `094560f` (9.1)
+- [ ] Publication green; manifest checked; package read access confirmed (9.3). Two approved attempts are recorded; neither produced a validated manifest
 - [ ] Lab: `rec-s1-deploy-b` rebaselined under the new Compose file and files; migrated to `0010`; published digest deployed and finalized; image ID equals the manifest; trust proof `401 403 403 401` (10, gate G2)
 - [ ] Lab gate rows passed (11, gates G3 to G5); go/no-go signed (G10)
 - [ ] Production: B-4 keys `same` (12.4, G6); boot-volume backup `AVAILABLE`; M1 inputs saved (12.5, G7)
@@ -86,20 +86,21 @@ The core release does not depend on any of these.
 | Old containerd store retained on production (about 2.4 GiB) | Removal is a separate later decision |
 | Production SSH open to the internet with root key login (R-24) | Key-only login |
 
-## 5. Evidence still to be produced
+## 5. Evidence status at the deadline
 
-| Evidence | Produced in | File |
+| Evidence | Status | File / remaining work |
 | --- | --- | --- |
-| Exercise closing checks | Runbook 5.5 | Dated lines in `docs/evidence/recovery/independent-shini-2026-12-02.md` |
-| Non-author restore, RPO, RTO | 5.6 | `docs/evidence/recovery/database-restore-<date>.md` |
-| Publication and manifest | 9 | `docs/evidence/release/publication-<run id>.md`, manifest JSON |
-| Lab deployment of the published digest | 10 | `docs/evidence/release/lab-<date>.md` |
-| Production deployment and rebaselines | 13 | `docs/evidence/release/production-<date>.md` |
-| Matrix results | Matrix | Result columns |
-| VM measurements, status view, alert drill | 14.1 to 14.3 | SLO-RESULTS subsection; `docs/evidence/observability/`; drill record |
-| Evaluation re-run | 14.10 | `docs/evals/results/`; evals README note replaced |
-| Launch recommendation and decision | 14.4 | SLO-RESULTS, LAUNCH-READINESS |
-| Staff onboarding review | 14.5, B-14 | Product brief merged; STAFF-ONBOARDING is locally complete and needs Dayana's contact/availability confirmation |
+| Exercise closing checks | **Pending** | Add dated lines to `docs/evidence/recovery/independent-shini-2026-12-02.md` after runbook 5.5 |
+| Non-author restore, RPO, RTO | **Partial** | [Laya's run](evidence/recovery/independent-db-restore-laya-2026-12-02.md) proves restore integrity and measures RPO, restore time and observed downtime; repeat the fixed promotion for full recovery RTO and use the required off-host copy |
+| Publication and manifest | **Partial / failed gate** | [Deadline release evidence](evidence/release/hw3-m2-release-2026-12-02.md) records approved attempts and the identity failure; no validated manifest exists |
+| Lab deployment of the published digest | **Pending** | Lab preparation/rebaseline is recorded in the deadline release evidence; published-digest deployment was not reached |
+| Production deployment and rebaselines | **Pending** | Deadline evidence records production remained on M1 |
+| Matrix results | **Pending** | No live row ran; Result columns remain blank intentionally |
+| VM measurements, status view, deployed alert drill | **Partial** | Local/Phase 2 and author alert evidence exist; post-release VM/status and non-author deployed-lab alert drill remain |
+| Evaluation re-run | **Done** | `docs/evals/results/` and the evaluation README: 35/35 main, 10/10 targeted Trello-list evaluation |
+| Launch recommendation and decision | **Done, then superseded by unmet conditions** | Conditional `ready with restrictions` is signed in LAUNCH-READINESS; SLO-RESULTS and deadline evidence record actual `not ready` because publication/deployment gates were not met |
+| Product brief | **Done** | Merged brief included in the submission |
+| Staff onboarding review | **Partial** | STAFF-ONBOARDING is complete and linked; Dayana's contact/availability confirmation remains |
 
 No address, key, passphrase, password, token, cookie, plan hash, cloud identifier or raw log in the repository (the raw probe file
 `probe-shini.txt` stays with the operator).

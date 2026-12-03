@@ -132,7 +132,7 @@ These are the team's launch targets for launch week (Dec 2–6) with up to 10 ac
 
 | SLI (how it is measured) | Eligible events | SLO | Window | Source |
 | --- | --- | --- | --- | --- |
-| **Availability**: scheduled `/health` probes of the API and the agent that answer 200 | every probe the alert checker makes (missed probes are counted as missing, not as success) | ≥ 99 % | launch week | `alerts.py` output / `alerts.jsonl` |
+| **Availability**: scheduled `/health` probes of the API and the agent that answer 200 | every scheduled probe, including a missing probe as a failure | ≥ 99 % | launch week | **Pending per-probe source.** `alerts.py` currently writes only firing and clearing transitions to `alerts.jsonl`; that artifact proves alert behavior but cannot calculate availability |
 | **Unexpected API failures**: 5xx answers and requests with no answer | all non-health API requests in the window; 4xx (bad input, sign-in, 409, 429) are reported separately and not counted as failures | < 1 % | 5 min for alerting, launch week for the SLO | `docstore_api_requests_total`; load test |
 | **Ordinary API latency**: time to answer reads of workflow/proposal state and whoami | `kind="ordinary"` requests that answered | p95 < 500 ms, p99 < 1 s | launch week | `docstore_api_request_duration_seconds`; load test (exact) |
 | **First useful agent feedback**: time from accepting a run request to the run's answer in the backend | accepted runs | p95 < 5 s | launch week | `docstore_agent_completion_seconds`; load test |
@@ -144,12 +144,12 @@ These are the team's launch targets for launch week (Dec 2–6) with up to 10 ac
 
 ### Error budget policy
 
-With a 99 % availability SLO over launch week (7 days of 30 s probes, about 20,000 per service), the budget is about 200 failed probes, roughly 100 minutes of downtime.
+For the declared launch week, Dec 2–6 inclusive (5 days), 30 s probes produce 14,400 eligible probes per service. A 99 % SLO therefore allows 144 failed probes, or 72 minutes of downtime. This budget remains **unmeasured** until a per-probe artifact exists; firing/clearing transitions must not be treated as successful probes between transitions.
 
 1. **Budget left above 50 %:** ship normally.
 2. **Below 50 %, or one incident that used more than 25 %:** only fixes and rollbacks are deployed; each deploy is announced in the team channel first. The owner of the failing part writes a short incident note in `docs/evidence/observability/`.
 3. **Exhausted:** freeze feature deploys for the rest of the week. Turn on the write stop switch if the failures are in the write path, so no partial or uncertain writes are added while it is fixed. The team decides at the next check-in whether to keep the launch open with restrictions (for example reads only), which goes in the launch decision.
-4. Budget is not spent by planned maintenance that was announced in the channel at least an hour before, and the probes for that period are marked in `alerts.jsonl`.
+4. Budget is not spent by planned maintenance announced in the channel at least an hour before, but the excluded interval must be recorded in the eventual per-probe source. The current transition-only `alerts.jsonl` cannot prove that exclusion by itself.
 
 The same policy applies to the unexpected API failure SLO: more than 1 % over a day counts as half the budget.
 

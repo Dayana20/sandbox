@@ -74,7 +74,7 @@ Measured by Annie over SSH (restricted account) at about 22:20 UTC, to compare w
 
 Reading: most of the used memory is the operating system and Nginx, not the API. The integrated release adds the agent (peak 102 MiB measured, limit 192 MiB) and PostgreSQL to the 625 MiB available, and swap is already in use, so memory under load is the measurement to watch after the deploy.
 
-## Pending
+## Evidence status
 
 | Evidence | Owner | Status |
 | --- | --- | --- |
@@ -89,10 +89,12 @@ Reading: most of the used memory is the operating system and Nginx, not the API.
 
 ## Launch recommendation
 
-**Ready with restrictions** (Dec 2, 2026). The decision, its conditions, the restrictions and every remaining risk with its owner
-and date are in [LAUNCH-READINESS.md, section 5](LAUNCH-READINESS.md#5-launch-decision-rubric-107).
+**Deadline status: not ready for launch** (Dec 2, 2026). The publication workflow built, smoke-tested and pushed an image, but
+its final registry identity check failed, so it produced no validated manifest. The integrated release was not deployed to the
+lab or production, and the live gate rows were not run. Production remained on Milestone 1. The authoritative deadline record is
+[release evidence](evidence/release/hw3-m2-release-2026-12-02.md).
 
-In short: every target passes at the declared load locally and on the disposable VM (controlled providers and the scripted
-model), and the real model passes 35/35 with no unapproved write. Not yet shown: the same on the deployed integrated release
-with real providers, and real-model latency under the 5 s target on more than one run. The launch opens only after the release
-is deployed and the stage 3 smoke test passes; the two "after deployment" rows above are filled in then.
+Earlier that day the team signed a **ready with restrictions** decision, explicitly conditional on successful publication,
+deployment and the stage 3 live smoke test. Its evidence, restrictions and owners remain in
+[LAUNCH-READINESS.md, section 5](LAUNCH-READINESS.md#5-launch-decision-rubric-107); because those opening conditions were not met,
+the conditional decision did not open the launch.

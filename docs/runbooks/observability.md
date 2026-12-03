@@ -74,8 +74,11 @@ sudo docker logs document-storage-agent 2>&1 | grep '"run_id":"run_abc..."'
 sudo docker logs document-storage-api 2>&1 | grep 'request_id=<that id>'
 #    request method=POST route=/v1/workflows status=201 ... release=...
 #    request_failed operation=... error=provider_error status=502 ... (if it failed)
-# 3. The workflow's own record: which step failed and why (code only)
+# 3. The workflow's own record: which step failed and why (code only).
+# Development/fake stack only (production rejects dev credentials):
 curl -s -H "Authorization: Bearer dev:<user>" http://127.0.0.1:8000/v1/workflows/<workflow_id>
+# Deployed session mode: use the signed-in browser console instead; never copy a cookie into a terminal:
+# fetch('/v1/workflows/<workflow_id>').then(r => r.json()).then(console.log)
 ```
 
 What each answer tells you:
@@ -100,18 +103,21 @@ If Slack is down, the checker still prints every change and writes it to `alerts
 
 ## Alert drill
 
-Do this once before launch, on a laptop with the fake stack, and record the result. The person who runs it should not be the one who wrote this runbook (the Level 5 game day rule).
+Do this once before launch against the deployed **lab**, through an SSH tunnel that keeps both metrics ports on loopback, and record the result. Never inject this failure in production. The person who runs it should not be the one who wrote this runbook (the Level 5 game day rule). The Nov 30 fake-stack record below is prior evidence, not a substitute for this deployed-lab drill.
 
 ```bash
-# Terminal 1 and 2: the fake stack (scripts/observability/fake_stack.py header)
-# Terminal 3: the checker, posting to the team channel
-export ALERT_SLACK_WEBHOOK_URL=...   # from Yashwanth; never paste it in chat
-python -m scripts.observability.alerts --interval 10 --evidence docs/evidence/observability/alert-drill.jsonl
+# Laptop terminal 1: leave the tunnel running
+ssh -N -L 18000:127.0.0.1:8000 -L 18001:127.0.0.1:8001 <lab>
+# Laptop terminal 2: read the secret without echoing it
+read -s ALERT_SLACK_WEBHOOK_URL && export ALERT_SLACK_WEBHOOK_URL
+python -m scripts.observability.alerts --api http://127.0.0.1:18000 \
+  --agent http://127.0.0.1:18001 --interval 10 \
+  --evidence docs/evidence/observability/alerts-lab-<date>.jsonl
 ```
 
-1. Write down the time and stop the agent (Ctrl+C in terminal 2). Expected: `agent_unavailable` fires after three failed checks (about 30 s at `--interval 10`) and a message reaches the channel.
+1. Write down the time and, on lab SSH, run `sudo docker stop document-storage-agent`. Expected: `agent_unavailable` fires after three failed checks (about 30 s at `--interval 10`) and a message reaches the channel.
 2. A teammate confirms in the channel that they got it. Take a screenshot of the message (crop out any other conversation).
-3. Start the agent again. Expected: a "cleared" message within one interval.
+3. On lab SSH run `sudo docker start document-storage-agent`, then require `/health/ready` to return 200. Expected: a "cleared" message within one interval.
 4. Fill in the table below and save the screenshot as `docs/evidence/observability/alert-drill.png`. Do not commit the webhook URL or private messages.
 
 | Step | Time (UTC) |
