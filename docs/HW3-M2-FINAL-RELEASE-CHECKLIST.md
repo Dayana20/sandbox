@@ -72,19 +72,53 @@ The core release does not depend on any of these.
 | --- | --- |
 | Single instance; every release and rebaseline interrupts service (31 s to minutes); a failed rebaseline is an outage until the previous files are restored | Announced windows; automatic rollback on deployment; files saved before every rebaseline |
 | Exactly-once execution not claimed | Approval before writes; `uncertain` state reads the provider before retrying; interrupted runs never re-run |
-| Real-model first feedback misses the 5 s target (20.6 s measured for the earlier prompt) | Progress in clients; re-measured after 14.10 |
+| Real-model first feedback was p95 20.6 s in the earlier evaluation and 4.1 s in the latest 35-run rerun; deployed-path performance remains unmeasured | Retain 20.6 s as the planning figure; measure the deployed path and report both samples |
 | Capacity restrictions not enforced by the system | Announced; monitoring; stop switches |
 | No alert for database readiness, backup freshness, host memory, disk or TLS expiry | Manual checks |
-| Logical daily backups; manual off-host copy | RPO 24 h as policy, measured by the drill |
+| Logical daily backups; manual off-host copy | RPO 24 h policy; Laya measured 21 h 25 m 56 s from the available snapshot, but the required off-host copy and full promoted recovery RTO remain unverified |
 | Trust by address: the gateway and the agent's fixed `10.254.254.3` may claim HTTPS; the agent relays a claim only for a request its own gateway marked HTTPS, and holds no credential | Exact addresses only; the four-request proof on each host |
 | `10.254.254.0/29` is fixed in Compose; a host network in that range blocks the release | Checked on both VMs before deployment |
-| Lab test of the published digest uses the rehearsal registry: the lab record names a `localhost:5000` digest, not the GHCR digest | Image ID equality with the manifest; production proves the GHCR path |
+| Release-rehearsal evidence uses a `localhost:5000` digest; no validated GHCR manifest existed at the deadline | Never deploy the rehearsal image as the release; publish an authorized manifest and prove configuration-image equality on the lab and production |
 | Pause files are lost on restart | Environment variable for a lasting pause |
 | Google Testing-mode grants may expire after 7 days | Test users only; reconnect |
 | DuckDNS, dynamic address, short-lived address certificate | Checked before each window |
 | Returning to M1 after the first M2 release is finalized is manual and unrehearsed | Boot-volume backup; legacy image tag |
 | Old containerd store retained on production (about 2.4 GiB) | Removal is a separate later decision |
 | Production SSH open to the internet with root key login (R-24) | Key-only login |
+
+### Rapid limitations reconciliation
+
+Do not convert a failed or pending mandatory gate into an accepted limitation. Publication identity, authentication,
+cross-user isolation, approval-before-write, D1/D2 settlement, recoverable database promotion, immutable rollback and
+production health are release gates. Any one pending or failed keeps the recommendation **not ready**. Optional Slack bot work
+is outside the core release and must not delay or be included in this reconciliation.
+
+After live validation, update only the rows supported by committed, sanitized evidence. Allowed dispositions are
+`closed`, `accepted restriction`, `blocking` and `deferred out of scope`. Every accepted restriction needs its user impact,
+mitigation, owner and review date; it cannot waive a security, isolation, approval or rollback requirement.
+
+| Item to reconcile | Deadline disposition | Live evidence / replacement value | Final disposition, owner and review date |
+| --- | --- | --- | --- |
+| Official publication identity and manifest | **Blocking:** final registry configuration-identity check failed | **PENDING:** successful protected run, non-author approval, immutable manifest, registry digest and configuration image ID | **PENDING** |
+| Integrated lab and production deployment | **Blocking:** lab prepared but not deployed; production remained on M1 | **PENDING:** deployed identity equals manifest and known-good record; health/readiness/outside checks | **PENDING** |
+| Authentication, two-user isolation and approval boundary | **Blocking:** implemented/simulated; live matrix not run | **PENDING:** required `AUTH`, `ISO` and `PROV` rows; zero cross-user or unapproved effects | **PENDING** |
+| D1/D2 interrupted-run and database-outage settlement | **Blocking:** code present; integrated lab evidence absent | **PENDING:** `AGT-03` and `AGT-04`, final states and no rerun/uncertain approved effect | **PENDING** |
+| Database restore, off-host copy and promoted recovery | **Blocking:** non-author scratch restore passed; promotion failed safely; fixed path not rerun | **PENDING:** off-host source, corrected promotion, data verification, RPO and full RTO | **PENDING** |
+| Deployed observability and operator controls | **Blocking:** deterministic/local evidence only | **PENDING:** VM resources, status, log rotation, non-author alert fire/delivery/clear and lab stop controls | **PENDING** |
+| Real-path latency and capacity restrictions | **Accepted only with evidence:** controlled-provider VM capacity passed; real-path sample pending | **PENDING:** valid sample sizes, latency/error/task results and resource measurements | **PENDING** |
+| Single-instance release interruption | **Accepted restriction:** 31 s to minutes measured in rehearsal | **PENDING:** observed production deployment interruption and rollback timing | **PENDING** |
+| Exactly-once execution not claimed | **Accepted restriction:** approval and uncertainty controls; interrupted runs must never rerun | **PENDING:** live approval/recovery matrix evidence | **PENDING** |
+| Monitoring gaps for database, backup, host and TLS | **Accepted restriction only if manual checks are assigned** | **PENDING:** manual check result, owner, cadence and escalation path | **PENDING** |
+| Dynamic address/certificate, fixed Compose subnet and pause-file persistence | **Accepted restrictions** | **PENDING:** preflight results and operator acknowledgement | **PENDING** |
+| Production hardening debt and retained containerd store | **Deferred after explicit review:** not a waiver for release identity or access controls | **PENDING:** owner and dated follow-up | **PENDING** |
+
+For the final submission, list only limitations that remain after the mandatory gates pass. For each, use:
+
+```text
+Limitation: <fact>. Evidence: <repository path>. User impact: <impact>. Mitigation/restriction: <action>. Owner: <name>. Review date: <date>. Launch effect: <accepted restriction or deferred out of scope>.
+```
+
+If evidence is absent, write `unverified` and keep the applicable gate blocking; do not infer closure from a healthy smoke test.
 
 ## 5. Evidence status at the deadline
 
