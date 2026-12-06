@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import ipaddress
 import sys
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 
@@ -68,22 +69,30 @@ def known_good(config: DeploymentConfig) -> dict:
 # --- packaging ------------------------------------------------------------------------------------------------------
 
 
-def test_the_core_image_does_not_carry_the_bot():
-    # Publication run 47015776035 failed: the bot imports documentagent.formatter, which needs `rich`, which the image
-    # does not install. The core release ships without the bot (runbook section 3.5: the bot is a separate release after
-    # the core one). Without the label the release tool refuses --slack-env (the unlabelled-image test below).
+def test_the_image_carries_the_bot_and_says_so():
+    # Publication run 47015776035 failed because the image lacked `rich`; it is pinned now (the next test), so the bot
+    # is packaged again. The release tool starts the bot only from an image with this label.
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "clients/" not in dockerfile and release.SLACK_IMAGE_LABEL not in dockerfile
+    assert "COPY clients/slack/docbot ./docbot" in dockerfile
+    assert "COPY clients/cli/documentagent ./documentagent" in dockerfile
+    assert f'LABEL {release.SLACK_IMAGE_LABEL}="1"' in dockerfile
     ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
-    assert not any(line.startswith("!clients") for line in ignore)
+    assert "!clients/slack/docbot/**" in ignore and "!clients/cli/documentagent/**" in ignore
+    assert not any(line.startswith("!clients/") and "tests" in line for line in ignore)  # tests stay out of the image
+    assert not any(line.startswith("!clients/") and line.endswith(".toml") for line in ignore)
 
 
-def _bot_import_closure() -> tuple[set[str], set[str]]:
-    """Every docbot/documentagent module the bot reaches, followed import by import, and the third-party packages
-    those modules import that requirements-runtime.txt does not pin."""
+def _runtime_pins() -> dict[str, str]:
+    return {line.split("==")[0].split("[")[0].strip().lower(): line.split("==")[1].strip() for line in
+            (ROOT / "requirements-runtime.txt").read_text(encoding="utf-8").splitlines()
+            if "==" in line and not line.lstrip().startswith("#")}
+
+
+def _bot_import_closure() -> tuple[set[str], set[str], set[str]]:
+    """Every docbot/documentagent module the bot reaches, followed import by import; every third-party package those
+    modules import; and those of them that requirements-runtime.txt does not pin."""
     roots = {"docbot": ROOT / "clients" / "slack" / "docbot", "documentagent": ROOT / "clients" / "cli" / "documentagent"}
-    pinned = {line.split("==")[0].split("[")[0].strip().lower() for line in
-              (ROOT / "requirements-runtime.txt").read_text().splitlines() if "==" in line}
+    pinned = set(_runtime_pins())
 
     def path_of(module: str) -> Path | None:
         package, _, rest = module.partition(".")
@@ -95,6 +104,7 @@ def _bot_import_closure() -> tuple[set[str], set[str]]:
 
     todo = ["docbot." + path.stem for path in roots["docbot"].glob("*.py") if path.stem != "__init__"]
     seen: set[str] = set()
+    third_party: set[str] = set()
     missing: set[str] = set()
     while todo:
         module = todo.pop()
@@ -113,18 +123,35 @@ def _bot_import_closure() -> tuple[set[str], set[str]]:
                 top = name.split(".")[0]
                 if top in roots:
                     todo.append(name)
-                elif top not in sys.stdlib_module_names and top.lower() not in pinned:
-                    missing.add(top)
-    return seen, missing
+                elif top not in sys.stdlib_module_names:
+                    third_party.add(top)
+                    if top.lower() not in pinned:
+                        missing.add(top)
+    return seen, third_party, missing
 
 
-def test_what_the_bot_would_need_to_join_the_image():
-    # An earlier version of this test listed four CLI modules by hand and missed documentagent.formatter. The closure
-    # is now followed import by import. Packaging the bot again needs this set empty: drop `rich` from what the bot
-    # imports, or pin it in requirements-runtime.txt; then restore the Dockerfile copy, the label and the smoke test.
-    seen, missing = _bot_import_closure()
+def test_the_bot_needs_no_dependency_the_image_does_not_pin():
+    # An earlier version of this test listed four CLI modules by hand and missed documentagent.formatter, so run
+    # 47015776035 found the missing `rich` at publication. The closure is now followed import by import: everything the
+    # bot imports outside the standard library is pinned. rich's own requirements are checked in the built image by
+    # publish-image.yml's `pip check`; this test cannot see them.
+    seen, third_party, missing = _bot_import_closure()
     assert "documentagent.formatter" in seen
-    assert missing == {"rich"}
+    assert missing == set()
+    assert "rich" in third_party
+    assert "keyring" not in third_party  # the CLI's credential store is not on the bot's path, so it is not installed
+    assert "keyring" not in _runtime_pins()
+
+
+def test_the_rich_pin_is_one_the_cli_accepts():
+    # The image runs documentagent.formatter with the pinned rich; CI tests the CLI with whatever its pyproject allows.
+    from packaging.requirements import Requirement
+
+    cli = tomllib.loads((ROOT / "clients" / "cli" / "pyproject.toml").read_text(encoding="utf-8"))
+    wanted = next(Requirement(item) for item in cli["project"]["dependencies"] if Requirement(item).name == "rich")
+    pinned = _runtime_pins()["rich"]
+    assert pinned == "15.0.0"
+    assert wanted.specifier.contains(pinned)
 
 
 # --- Compose --------------------------------------------------------------------------------------------------------

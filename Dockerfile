@@ -35,6 +35,14 @@ COPY app ./app
 #   python -m uvicorn services.agent.app:create_app --factory --host 0.0.0.0 --port 8001
 COPY services ./services
 COPY main.py ./main.py
+# The optional Slack bot (clients/slack) runs from the same image as a third process:
+#   python -m uvicorn docbot.app:create_app --factory --host 0.0.0.0 --port 8002
+# It imports the CLI's HTTP clients and documentagent.formatter, for the step labels and faces it shows in Slack.
+# The formatter imports rich, which requirements-runtime.txt pins for that reason. The CLI's keyring is never imported.
+COPY clients/cli/documentagent ./documentagent
+COPY clients/slack/docbot ./docbot
+# scripts/deploy_release.py runs the Slack service only from an image that says it contains the bot.
+LABEL org.docstore.slack-bot="1"
 # The operations view and the alert checker, run inside the container:
 #   docker compose exec api python -m scripts.observability.status --agent http://127.0.0.1:8001
 COPY scripts/__init__.py ./scripts/__init__.py

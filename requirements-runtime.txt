@@ -28,3 +28,17 @@ httpx==0.28.1
 itsdangerous==2.2.0
 google-auth==2.59.1
 requests-oauthlib==2.0.0
+
+# The Slack bot (clients/slack, copied into this image) shows the CLI's step
+# labels through documentagent.formatter, which imports rich. 15.0.0 is the
+# version CI tests the CLI and the bot with. Only rich is pinned, like the other
+# direct dependencies; pip resolves markdown-it-py, mdurl and pygments for it.
+rich==15.0.0
+
+# Transitive dependencies held at the versions in the published hw3-m2-1.0.0
+# image, so 1.1.0 changes nothing but the bot's packages. Unpinned, a rebuild of
+# the same commit already resolved newer releases (idna 3.21, opentelemetry-api
+# 1.46.1). Requirers: idna by anyio, httpx and requests; opentelemetry-api by
+# fastapi and google-api-core (>=1.44.0). Both versions satisfy every requirement.
+idna==3.20
+opentelemetry-api==1.45.3
