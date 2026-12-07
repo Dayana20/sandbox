@@ -477,8 +477,9 @@ class Shell:
         self.ui.print("[bold]Commands[/]")
         for command in self.commands.values():
             self.ui.print(Text.assemble(("  " + command.usage.ljust(44), "cyan"), command.summary))
-        self.ui.print(f"\n[dim]API {self.config.api_url} (DOCUMENTAGENT_API_URL), "
-                      f"agent {self.config.agent_url} (DOCUMENTAGENT_AGENT_URL)[/]")
+        self.ui.print(f"\n[dim]Connected to {self.config.api_url} (agent {self.config.agent_url}). "
+                      "Start with --local for the services on this computer, "
+                      "or set DOCUMENTAGENT_API_URL for another server.[/]")
         return 0
 
     # --- account ----------------------------------------------------------------

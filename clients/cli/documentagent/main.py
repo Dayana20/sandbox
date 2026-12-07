@@ -1,6 +1,7 @@
 """`documentagent` entry point.
 
-    documentagent                      open the interactive session
+    documentagent                      open the interactive session (the deployed product)
+    documentagent --local              the same, against clients/cli/dev/local_stack.py
     documentagent login alice          sign in (dev sign-in)
     documentagent ask "..."            one request to the agent, then exit
     documentagent readiness ATLAS      fixed workflow, no AI, saves nothing
@@ -43,8 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
         "Run with no command to open the interactive session.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("--api-url", help="Execution API URL (default: $DOCUMENTAGENT_API_URL or http://127.0.0.1:8000)")
-    parser.add_argument("--agent-url", help="Agent service URL (default: $DOCUMENTAGENT_AGENT_URL or http://127.0.0.1:8001)")
+    parser.add_argument(
+        "--local", action="store_true",
+        help="Use the services on this computer (clients/cli/dev/local_stack.py) instead of the deployed product",
+    )
+    parser.add_argument("--api-url", help="Execution API URL (default: $DOCUMENTAGENT_API_URL or the deployed product)")
+    parser.add_argument("--agent-url", help="Agent service URL (default: $DOCUMENTAGENT_AGENT_URL or <api-url>/agent)")
 
     commands = parser.add_subparsers(dest="command")
     ask = commands.add_parser("ask", help="Send one request to the agent")
@@ -62,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
 def run(argv: Sequence[str] | None = None, *, shell: Shell | None = None, store: SessionStore | None = None) -> int:
     args = build_parser().parse_args(argv)
     if shell is None:
-        config = Config.from_env(args.api_url, args.agent_url)
+        config = Config.from_env(args.api_url, args.agent_url, local=args.local)
         shell = Shell(config, store or default_store())
 
     if args.command is None:
