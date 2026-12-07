@@ -345,7 +345,8 @@ def test_db_backed_dropbox_flow_survives_app_recreation(database, monkeypatch):
         state = parse_qs(urlsplit(response.json()["authorization_url"]).query)["state"][0]
         result = c.get("/v1/auth/dropbox/callback", params={"state": state, "code": "code"})
         assert result.status_code == 200
-        assert result.json()["status"] == "connected"
+        assert result.url.path == "/v1/connections" and result.url.params["connected"] == "dropbox"
+        assert c.get("/v1/connections/dropbox").json()["status"] == "connected"
     app2 = create_app()
     with TestClient(app2, base_url="https://localhost:8000", client=("127.0.0.1", 1)) as c:
         c.cookies.set(SESSION_COOKIE, token)
@@ -452,7 +453,8 @@ def test_other_providers_use_database_store(database, monkeypatch, provider):
             callback = {"oauth_token": query["oauth_token"][0], "oauth_verifier": "verifier"}
         result = c.get(f"/v1/auth/{provider}/callback", params=callback)
         assert result.status_code == 200
-        assert result.json()["status"] == "connected"
+        assert result.url.path == "/v1/connections" and result.url.params["connected"] == provider
+        assert c.get(f"/v1/connections/{provider}").json()["status"] == "connected"
     app = create_app()
     with TestClient(app, base_url="https://localhost:8000", client=("127.0.0.1", 1)) as c:
         c.cookies.set(SESSION_COOKIE, token)

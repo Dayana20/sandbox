@@ -86,3 +86,28 @@ def test_no_page_when_no_provider_can_be_connected(monkeypatch):
     with make_client(monkeypatch) as c:
         sign_in(c)
         assert c.get("/v1/connections").status_code == 404
+
+
+def test_the_page_is_mounted_and_flagged_with_a_provider(client):
+    assert client.app.state.connections_page is True
+
+
+def test_the_page_guides_a_new_user(client):
+    sign_in(client)
+    page = client.get("/v1/connections").text
+    # Back from a provider: a confirmation, built from a fixed list (never the raw query text).
+    assert 'get("connected")' in page and 'id="notice"' in page
+    assert "PROVIDERS.find(" in page and "notice.textContent" in page
+    # A lapsed sign-in shows a link to sign in again.
+    assert 'link.href = "/v1/auth/slack/start"' in page
+    # Once all three are connected: how to install and open the terminal client.
+    assert 'id="done" hidden' in page
+    assert "uv tool install" in page and "documentagent" in page
+
+
+def test_a_provider_returns_to_the_page_with_its_name(client):
+    sign_in(client)
+    back = client.get("/v1/connections", params={"connected": "dropbox"})
+    assert back.status_code == 200
+    # An unknown value is served the same page; the script ignores it.
+    assert client.get("/v1/connections", params={"connected": "<script>"}).status_code == 200

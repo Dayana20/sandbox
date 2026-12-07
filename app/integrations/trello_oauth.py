@@ -192,7 +192,7 @@ def finish_trello_connection(request: Request) -> Response:
         account_name=name, scopes=SCOPES, refresh_token_encrypted=encrypted,
         status="connected",
     ), transaction)
-    response = RedirectResponse("/v1/connections/trello", status_code=303)
+    response = RedirectResponse("/v1/connections?connected=trello", status_code=303)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response

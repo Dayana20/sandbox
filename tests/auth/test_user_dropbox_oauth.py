@@ -83,7 +83,8 @@ def test_authenticated_connect_and_status(client):
     state = state_from(start(c, session))
     response = callback(c, state)
     assert response.status_code == 200
-    assert response.json() == {"status": "connected", "account_name": "Dropbox User"}
+    assert response.url.path == "/v1/connections" and response.url.params["connected"] == "dropbox"
+    assert c.get("/v1/connections/dropbox").json() == {"status": "connected", "account_name": "Dropbox User"}
     assert "private-token" not in response.text
     fetch.assert_called_once()
     assert fetch.call_args.kwargs["code_verifier"]

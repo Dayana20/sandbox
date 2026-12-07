@@ -727,7 +727,8 @@ def test_production_dropbox_connection_is_user_and_session_bound(production_sett
         client.cookies.set(SESSION_COOKIE, token)
         response = client.get("/v1/auth/dropbox/callback", params={"state": state, "code": "code"})
         assert response.status_code == 200
-        assert response.json() == {"status": "connected", "account_name": "Dropbox User"}
+        assert response.url.path == "/v1/connections" and response.url.params["connected"] == "dropbox"
+        assert client.get("/v1/connections/dropbox").json() == {"status": "connected", "account_name": "Dropbox User"}
         assert client.get("/v1/auth/dropbox/callback", params={"state": state, "code": "code"}).status_code == 400
         assert "private-token" not in response.text
         client.cookies.set(SESSION_COOKIE, bob_token)
@@ -944,7 +945,8 @@ def test_production_trello_connection_is_user_and_session_bound(production_setti
         assert client.get("/v1/auth/trello/callback", params=params).status_code == 400
         client.cookies.set(SESSION_COOKIE, token)
         response = client.get("/v1/auth/trello/callback", params=params)
-        assert response.json() == {"status": "connected", "account_name": "Trello User"}
+        assert response.url.path == "/v1/connections" and response.url.params["connected"] == "trello"
+        assert client.get("/v1/connections/trello").json() == {"status": "connected", "account_name": "Trello User"}
         assert "private-token" not in response.text
         assert client.get("/v1/auth/trello/callback", params=params).status_code == 400
         client.cookies.set(SESSION_COOKIE, bob_token)

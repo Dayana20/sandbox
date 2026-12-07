@@ -152,12 +152,14 @@ async def finish_slack_sign_in(request: Request) -> Response:
         raise HTTPException(403, "Slack workspace is not allowed.")
     await run_in_threadpool(store.revoke_session, request.cookies.get(SESSION_COOKIE))
     session_token, _ = await run_in_threadpool(store.create_session, team_id, user_id)
-    destination = (
-        "/v1/auth/cli/consent"
-        if "cli_authorization" in request.session
-        and getattr(request.app.state, "cli_oauth_store", None) is not None
-        else "/v1/me"
-    )
+    # A CLI sign-in goes on to its consent page. Otherwise the Connect page, where a new user's
+    # next step is, when it is mounted; /v1/me (the session as JSON) when it is not.
+    if "cli_authorization" in request.session and getattr(request.app.state, "cli_oauth_store", None) is not None:
+        destination = "/v1/auth/cli/consent"
+    elif getattr(request.app.state, "connections_page", False):
+        destination = "/v1/connections"
+    else:
+        destination = "/v1/me"
     response = RedirectResponse(destination, status_code=303)
     response.set_cookie(
         SESSION_COOKIE, session_token, max_age=SESSION_SECONDS, httponly=True,

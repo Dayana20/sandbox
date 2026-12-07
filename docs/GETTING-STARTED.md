@@ -25,18 +25,18 @@ open the saved document in your Dropbox.
 ## 1. Sign in (browser)
 
 Open **https://syncflow.duckdns.org/v1/auth/slack/start**, choose our workspace and allow it.
-You land on a page that shows your Slack ids and a `csrf_token` in JSON: that page means you are
-signed in. Keep using this browser for step 2. (Don't share the token.)
+You land on the **Connect your accounts** page: that means you are signed in. Keep using this
+browser for step 2.
 
 ## 2. Connect Dropbox, Google Calendar and Trello (browser)
 
-In the same browser, open **https://syncflow.duckdns.org/v1/connections**. It lists Dropbox,
+The **Connect your accounts** page (**https://syncflow.duckdns.org/v1/connections**) lists Dropbox,
 Google Calendar and Trello, each with its status and a **Connect** button.
 
 1. Click **Connect** next to Dropbox. Dropbox asks you to sign in and allow access.
-2. You land on a short page showing `"status": "connected"`. Go back to
-   **https://syncflow.duckdns.org/v1/connections**: Dropbox now shows *Connected*.
-3. Do the same for Google Calendar, then Trello.
+2. You come back to the same page, which says *Dropbox connected* and shows it as *Connected*.
+3. Do the same for Google Calendar, then Trello. When all three are connected, the page shows
+   how to install the terminal client (step 4).
 
 Come back to this page at any time to check all three. Trello access lasts one day; after that
 Trello shows *Needs reconnecting*: click **Reconnect**.

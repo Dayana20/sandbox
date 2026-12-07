@@ -39,7 +39,7 @@ def is_local_request(request: Request) -> bool:
         getattr(request.app.state, "local_slack_store", None) is not None
         and request.method == "GET"
         and request.url.path in (
-            "/v1/auth/slack/callback", "/v1/me",
+            "/v1/auth/slack/callback", "/v1/me", "/v1/connections",
             "/v1/auth/dropbox/callback", "/v1/connections/dropbox",
             "/v1/auth/calendar/callback", "/v1/connections/calendar",
             "/v1/auth/trello/callback", "/v1/connections/trello",
