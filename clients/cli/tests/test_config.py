@@ -1,5 +1,6 @@
 """Where the CLI connects: the deployed product unless told otherwise."""
 
+import httpx
 import pytest
 
 from documentagent.config import (
@@ -10,6 +11,10 @@ from documentagent.config import (
     Config,
 )
 from documentagent.main import build_parser
+from documentagent.session import MemoryStore
+from documentagent.shell import Shell
+
+from conftest import Routes, Terminal, error, respond
 
 
 @pytest.fixture(autouse=True)
@@ -52,3 +57,20 @@ def test_only_the_local_api_url_keeps_the_local_agent(monkeypatch: pytest.Monkey
 def test_the_parser_accepts_local() -> None:
     args = build_parser().parse_args(["--local", "health"])
     assert args.local and args.command == "health"
+
+
+def test_health_counts_a_sign_in_request_as_up_and_a_server_error_as_down() -> None:
+    api, agent = "https://reviews.example", "https://reviews.example/agent"
+    routes = Routes()
+    routes.on("GET", "/health", lambda r: respond(200, {"status": "ok"}))
+    routes.on("GET", "/agent/health", lambda r: error(401, "unauthenticated", "Sign in required."))
+    terminal = Terminal()
+    shell = Shell(Config(api, agent), MemoryStore(), ui=terminal.ui, transport=httpx.MockTransport(routes))
+    assert shell.handle("/health") == 0
+    out = terminal.read()
+    assert "[done] Agent is up (https://reviews.example/agent); sign in to use it" in out
+    assert "[failed]" not in out
+
+    routes.on("GET", "/agent/health", lambda r: error(503, "unavailable", "down"))
+    assert shell.handle("/health") == 1
+    assert "[failed] Agent not reachable: down" in terminal.read()

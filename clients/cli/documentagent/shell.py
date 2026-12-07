@@ -886,6 +886,12 @@ class Shell:
                 self.ui.print(Text.assemble(("[done] ", "green"),
                                             f"{name} is up: {body.get('status', 'ok')} ({service.base_url})"))
             except ApiError as error:
+                if error.status == 401:
+                    # The deployed gateway asks for a sign-in before it lets anything through to the
+                    # agent: it answered, so it is up.
+                    self.ui.print(Text.assemble(("[done] ", "green"),
+                                                f"{name} is up ({service.base_url}); sign in to use it"))
+                    continue
                 code = 1
                 self.ui.print(Text.assemble(("[failed] ", "red"), f"{name} not reachable: {error.message}"))
         return code
