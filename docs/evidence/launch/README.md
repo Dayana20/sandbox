@@ -4,5 +4,5 @@
 - `traction-tables.md`: the same numbers as tables, from `scripts/observability/traction_report.py`.
 - The recording of the key scenario used in the launch post.
 
-The list of the team's own account ids used to exclude them (`traction-team-ids.sql`) holds real identifiers and is
-never committed.
+The output of `scripts/observability/traction-team-ids.sql`, which lists accounts with their Slack ids so the team can
+exclude its own, holds real identifiers: read it on the VM and never commit or share it. The query itself is committed.

@@ -11,7 +11,7 @@
 --     < scripts/observability/traction.sql > docs/evidence/launch/traction-raw.txt
 --
 -- since/until: dates covered, UTC, `until` exclusive. exclude: comma-separated user ids of the team's own accounts, so
--- only classmates and staff are counted (list them with traction-team-ids.sql, which is not committed). An empty string
+-- only classmates and staff are counted (find them with traction-team-ids.sql, whose output is never committed). An empty string
 -- excludes nobody.
 
 \set ON_ERROR_STOP on

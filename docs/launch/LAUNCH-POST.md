@@ -11,14 +11,16 @@ project's notes in your Dropbox, its open cards in your Trello list and the revi
 Calendar, then shows you the finished review document. **Nothing is saved until you approve that exact document**; then
 it is saved to your Dropbox and checked by reading it back.
 
-**Try it (about 15 minutes):** https://github.com/Dayana20/sandbox/blob/hw3-m2-1.0.0/docs/GETTING-STARTED.md
+**Try it (about 15 minutes):** https://github.com/Dayana20/sandbox/blob/hw3-milestone2/docs/GETTING-STARTED.md
 
 **What you need**
 
-- Join our Slack workspace first (sign-in accepts only this workspace): <the invite link, posted with this message>.
+- Join our Slack workspace first; sign-in accepts only this workspace. The invite link is in the channel message, not in
+  this public repository, so the workspace stays limited to the class.
 - Your own Dropbox, Trello and Google accounts. Google Calendar works only for listed test users: send us your Google
   address and we add it.
-- Python 3.14 for the terminal client.
+- The terminal client: one install command on the getting-started page (`uv tool install ...`; it shows how to get
+  `uv` if you don't have it).
 
 **Limits**
 
