@@ -56,6 +56,8 @@ def walk(app) -> set[tuple[str, str]]:
 def production(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         config = apply_production_settings(patch, tmp_path_factory.mktemp("routes"), origin=LAB_ORIGIN)
+        # Every route the app can mount, the Milestone 1 ones included (they need LEGACY_SHARED_ROUTES=1).
+        patch.setattr("app.core.config.settings.legacy_shared_routes", True)
         yield create_app(), config
 
 

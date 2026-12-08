@@ -60,6 +60,9 @@ class Settings:
     # The Slack bot's exact address on its internal network to the API (compose.slack.yaml). Requests from it
     # may reach only POST /v1/auth/slack/bot-token. Empty: no such restriction (no bot).
     slack_bot_peer_addresses: str = os.getenv("SLACK_BOT_PEER_ADDRESSES", "")
+    # The Milestone 1 routes on the shared provider accounts (/files, POST /workflows/meeting) have no user
+    # and no approval. With production sign-in they are left out unless this is 1.
+    legacy_shared_routes: bool = os.getenv("LEGACY_SHARED_ROUTES", "0") == "1"
 
     # Durable workflow, proposal and approval state (HW3-05). PostgreSQL in
     # deployment (postgresql+psycopg://user:pass@host/db); the SQLite default
