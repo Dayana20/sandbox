@@ -56,6 +56,11 @@ pin, then the runner's image store). The release was published and deployed afte
 deadline, a rehearsal of the full publish-and-deploy path on the lab with that branch, and documentation merged to the
 integration branch only after the release is out.
 
+**Postmortem.** This release delay has a blameless postmortem: impact, timeline, contributing
+causes and follow-ups with owners ([2026-12-02-release-blocked-at-deadline.md](../postmortems/2026-12-02-release-blocked-at-deadline.md),
+by Shini). The planned agent outage drill of Nov 30 has its own
+([2026-11-30-agent-outage-drill.md](../postmortems/2026-11-30-agent-outage-drill.md)).
+
 ## 5. The informed captain reflects on one major decision
 
 **Decision (captain: Annie): project ambiguity is checked in code before any workflow runs, not left to the prompt.**
