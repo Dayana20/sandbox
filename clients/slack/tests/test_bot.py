@@ -316,3 +316,20 @@ def test_every_reply_is_private_to_the_person_who_asked(slack: Slack) -> None:
     assert len(slack.posted) >= 5
     assert {m["response_type"] for m in slack.posted} == {"ephemeral"}
     assert all("in_channel" not in json.dumps(m) for m in slack.posted)
+
+
+def test_a_non_ascii_signature_or_timestamp_is_refused_not_a_crash(slack: Slack) -> None:
+    # Found by fuzzing (docs/evidence/fuzzing/README.md): these public endpoints answered 500. "²" passes
+    # isdigit() but not int(), and hmac.compare_digest refuses non-ASCII text.
+    body = b"command=%2Fdocagent&text=help&team_id=T1&user_id=U_LAYA"
+    now = str(int(time.time())).encode()
+    client = TestClient(slack.client.app, raise_server_exceptions=False)
+    for path in ("/slack/commands", "/slack/interactions"):
+        # b"\xb2" is "²" once the server decodes the header as Latin-1.
+        for timestamp, signature in ((now, b"v0=\x80"), (b"\xb2", b"v0=" + b"0" * 64)):
+            response = client.post(path, content=body, headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Slack-Request-Timestamp": timestamp, "X-Slack-Signature": signature,
+            })
+            assert response.status_code == 401, (path, timestamp, signature)
+    assert slack.posted == []

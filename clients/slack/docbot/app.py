@@ -64,8 +64,11 @@ class SignedRequest:
         self.content_type = headers.get("content-type", "application/x-www-form-urlencoded")
 
     def valid(self, signing_secret: str, now: float) -> bool:
-        # Same check as the API (app/auth/slack_bot.py), repeated so junk never reaches it.
-        if not self.timestamp.isdigit() or abs(now - int(self.timestamp)) > MAX_AGE_SECONDS:
+        # Same check as the API (app/auth/slack_bot.py), repeated so junk never reaches it. ASCII only (found by
+        # fuzzing): "²" passes isdigit() but not int(), and compare_digest refuses non-ASCII text; both were a 500.
+        if not (self.timestamp.isascii() and self.timestamp.isdigit()) or not self.signature.isascii():
+            return False
+        if abs(now - int(self.timestamp)) > MAX_AGE_SECONDS:
             return False
         base = b"v0:" + self.timestamp.encode() + b":" + self.body
         expected = "v0=" + hmac.new(signing_secret.encode(), base, hashlib.sha256).hexdigest()
