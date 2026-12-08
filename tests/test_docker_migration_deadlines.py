@@ -438,7 +438,8 @@ def test_the_rollbacks_waits_keep_their_own_length_whatever_the_budget_while_the
     forward, forward_took = run(CHECK, host, "wait-docker", "5", FAKE_DOCKER="down", DEADLINE_CLOCK="forward")
 
     assert rollback.returncode == 1 and 4 <= rollback_took < 11 and "within 5s" in rollback.stderr      # the whole 5 s (whole-second clock: 4.x)
-    assert forward.returncode == 1 and forward_took < 5 and "within 2s" in forward.stderr              # cut to the 2 s left
+    assert forward.returncode == 1 and forward_took < 5                                                 # cut to the 2 s left
+    assert "within 2s" in forward.stderr or "within 1s" in forward.stderr                             # 1s if a second ticked over
 
 
 def test_a_rollback_docker_query_is_not_cut_short_by_a_nearly_spent_budget(host):
