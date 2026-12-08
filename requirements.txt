@@ -7,6 +7,7 @@ httpx2==2.13.1
 fakeredis==2.40.0
 lupa==2.8
 PyYAML==6.0.3
+hypothesis==6.170.34
 
 # Lint and type check
 ruff==0.17.0

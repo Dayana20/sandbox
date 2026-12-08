@@ -66,7 +66,12 @@ def verify_slack_request(
     signing_secret: str, timestamp: str | None, signature: str | None, body: bytes, now: float
 ) -> None:
     """Raises SlackRequestError unless Slack signed exactly this body less than 5 minutes ago."""
-    if not timestamp or not signature or not timestamp.isdigit():
+    # ASCII only (found by fuzzing): "²" passes isdigit() but not int(), and compare_digest refuses
+    # non-ASCII text, so either used to raise a 500 before the signature was checked.
+    if (
+        not timestamp or not signature
+        or not (timestamp.isascii() and timestamp.isdigit()) or not signature.isascii()
+    ):
         raise SlackRequestError(401, "unauthenticated", "The request is not signed by Slack.")
     if abs(now - int(timestamp)) > MAX_AGE_SECONDS:
         raise SlackRequestError(401, "unauthenticated", "The Slack request is too old.")
@@ -86,7 +91,8 @@ def slack_ids(body: bytes, content_type: str) -> tuple[str, str]:
             payload = json.loads(form["payload"])
             return str(payload["team"]["id"]), str(payload["user"]["id"])
         return form["team_id"], form["user_id"]  # a slash command
-    except (KeyError, TypeError, ValueError, UnicodeDecodeError):
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError, AttributeError):  # AttributeError: a JSON body that
+        # is not an object, e.g. `null` or `[]` (found by fuzzing)
         raise SlackRequestError(400, "invalid_request", "The Slack request has no team or user.") from None
 
 

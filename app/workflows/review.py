@@ -7,6 +7,7 @@
     See docs/CONTRACT_INVENTORY.md for why each read looks the way it does.
 """
 
+import datetime as dt
 import re
 from typing import Any, Protocol
 
@@ -17,7 +18,7 @@ from app.errors import FileNotFoundError, InvalidRequestError
 from app.providers.base import DocumentStorage
 
 PROJECT_KEY = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-REVIEW_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+REVIEW_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$", re.ASCII)  # ASCII: \d also matches other scripts' digits
 TRELLO_LIST_ID = re.compile(r"^[0-9a-f]{24}$")
 
 
@@ -44,7 +45,7 @@ def validate_inputs(scenario: str, inputs: dict[str, Any]) -> dict[str, Any]:
 
     if scenario == "prepare_project_review":
         date = inputs.get("review_date")
-        if not isinstance(date, str) or not REVIEW_DATE.fullmatch(date):
+        if not isinstance(date, str) or not REVIEW_DATE.fullmatch(date) or not real_date(date):
             raise InvalidRequestError("review_date must be YYYY-MM-DD")
         clean["review_date"] = date
         meeting = inputs.get("schedule_meeting")
@@ -63,6 +64,15 @@ def validate_inputs(scenario: str, inputs: dict[str, Any]) -> dict[str, Any]:
     if unknown:
         raise InvalidRequestError("Unknown inputs: " + ", ".join(sorted(unknown)))
     return clean
+
+
+def real_date(text: str) -> bool:
+    """A calendar date, so 2026-13-45 is refused instead of naming a review file (found by fuzzing)."""
+    try:
+        dt.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
 
 def notes_folder(project_key: str) -> str:
