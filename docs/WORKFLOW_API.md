@@ -6,10 +6,10 @@ With local Slack sign-in enabled, browser requests can use the Slack session
 cookie. Send the `csrf_token` from `/v1/me` as `X-CSRF-Token` on workflow and
 proposal POST requests. Development bearer tokens remain available in
 explicit dev mode, which is forbidden in production. Production Slack sign-in
-is opt-in and not yet deployed; see [authentication.md](../authentication.md).
+has been on in production since Dec 3, 2026; see [authentication.md](../authentication.md).
 With database-backed Slack sign-in, separately issued CLI bearer credentials
 can also authenticate `/v1` workflow and project requests without cookie CSRF.
-Production gateway handling of bearer headers remains to be coordinated.
+The production gateway forwards bearer headers only on the routes the API authenticates itself (#103).
 
 Production-session workflow requests must also include `trello_list_id` in
 `inputs`: the full 24-character lowercase hexadecimal ID of the Trello list

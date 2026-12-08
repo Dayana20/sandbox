@@ -5,6 +5,10 @@ consolidates. It changes no infrastructure, no application code and no configura
 contacts neither production nor the disposable VM. Every figure comes from a report linked in the
 [evidence index](#14-evidence-index); where it did not, it says so.
 
+**Since this assessment (Dec 8):** the Milestone 2 release was deployed to production on Dec 3 and `hw3-m2-1.1.0` on
+Dec 7; the current state is in [DEPLOYMENT.md](DEPLOYMENT.md#status-of-this-document) and [STATUS.md](STATUS.md). The
+answers below are as of Dec 1.
+
 **Two answers, kept apart** ([section 12](#12-readiness-decision)):
 
 | Question | Answer |

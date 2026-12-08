@@ -436,7 +436,12 @@ def test_the_evidence_file_has_every_pending_field_and_no_placeholder_left():
 
 def test_the_documents_do_not_claim_the_gateway_change_is_deployed():
     assert "has not been deployed" in DESIGN
-    assert "not yet deployed" in DEPLOYMENT
+
+
+def test_the_deployment_guide_says_what_runs_today():
+    status = DEPLOYMENT.split("## Quick answers")[0]
+    assert "What runs today" in status and "hw3-m2-1.1.0" in status
+    assert "not yet deployed" not in DEPLOYMENT
 
 
 def test_the_documents_say_the_gateway_login_is_not_the_final_authentication():
