@@ -291,7 +291,8 @@ def _finish(result: AgentResult) -> AgentResult:
             f"{result.answer}\n\nProposal {result.proposal_id} is waiting for your approval. "
             "Nothing has been saved yet."
         ).strip()
-    logger.info(
+    # A token count, never a token: the credential-in-log rule matches the word.
+    logger.info(  # nosemgrep
         "agent_run status=%s stop=%s steps=%s tools=%s tokens=%s",
         result.status, result.stop_reason, result.steps, len(result.trace),
         result.input_tokens + result.output_tokens,
