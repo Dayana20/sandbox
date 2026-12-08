@@ -92,7 +92,8 @@ def test_connection_and_replay(client):
     state = start(c, session, claims)
     result = finish(c, state)
     assert result.status_code == 200
-    assert result.json() == {"status": "connected", "account_name": "test@example.com"}
+    assert result.url.path == "/v1/connections" and result.url.params["connected"] == "calendar"
+    assert c.get("/v1/connections/calendar").json() == {"status": "connected", "account_name": "test@example.com"}
     assert "private-refresh" not in result.text
     stored = c.app.state.user_connection_store.get_connection(session.user_id, "calendar")
     assert TokenCipher().decrypt(stored.refresh_token_encrypted, session.user_id) == "private-refresh"

@@ -517,6 +517,7 @@ def create_app() -> FastAPI:
         from app.integrations.connections_page import router as connections_page_router
 
         app.include_router(connections_page_router)
+        app.state.connections_page = True
 
     if app.state.user_trello_workflows:
         from app.integrations.trello_picker import router as trello_picker_router

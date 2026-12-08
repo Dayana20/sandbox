@@ -3,24 +3,32 @@
 It only calls the existing endpoints: GET /v1/me for the CSRF token,
 GET /v1/connections/<provider> for each status, and
 POST /v1/connections/<provider>/start, whose authorization_url it opens.
-After allowing access, the provider returns to /v1/connections/<provider>
-(its JSON status); coming back here shows the new status.
+After allowing access, the provider returns here with ?connected=<provider>,
+which shows a short confirmation. Slack sign-in also lands here, so a
+browser that is not signed in is sent to sign in and comes back.
 A provider whose routes are not mounted (its flag is off) shows as unavailable.
 """
 
 import secrets
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from app.auth.errors import Unauthenticated
 from app.auth.slack import current_session
 
 router = APIRouter(prefix="/v1", tags=["Provider connections"])
 
 
 @router.get("/connections", response_class=HTMLResponse)
-def connections_page(request: Request) -> HTMLResponse:
-    current_session(request)
+def connections_page(request: Request) -> Response:
+    try:
+        current_session(request)
+    except Unauthenticated:
+        # Sign-in finishes on this page (app/auth/slack.py), so one click brings the user back.
+        return RedirectResponse(
+            "/v1/auth/slack/start", status_code=303, headers={"Cache-Control": "no-store"}
+        )
     nonce = secrets.token_urlsafe(24)
     html = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -33,13 +41,26 @@ li strong { flex: 1; }
 .connected { color: #17702f; }
 .attention { color: #a4420a; }
 button { padding: .4rem 1rem; }
+.notice { padding: .75rem 1rem; border-radius: .4rem; background: #e7f5ea; color: #17702f; }
+#done { padding: 1rem; border: 1px solid #17702f; border-radius: .4rem; }
+code { background: #f2f2f2; padding: .1rem .3rem; border-radius: .2rem; }
+pre { background: #f2f2f2; padding: .75rem; overflow-x: auto; }
 </style></head>
 <body><main><h1>Connect your accounts</h1>
 <p>The Project Review Agent reads your notes from Dropbox, your issues from Trello and the
 review meetings it scheduled in Google Calendar. Connect all three, then go back to the
 terminal client. Each button takes you to that provider to allow access, then back here.</p>
+<p id="notice" class="notice" role="status" hidden></p>
 <ul id="providers"></ul>
 <p id="status" role="status"></p>
+<section id="done" hidden>
+<h2>All set</h2>
+<p>All three accounts are connected. Next, open the terminal client. Install it once:</p>
+<pre>uv tool install "git+https://github.com/Dayana20/sandbox@hw3-milestone2#subdirectory=clients/cli"</pre>
+<p>then run <code>documentagent</code>, choose <strong>1 (sign in)</strong> and try
+<em>Prepare my Friday review for ATLAS</em>. No <code>uv</code>? See
+<a href="https://docs.astral.sh/uv/getting-started/installation/">how to install it</a>.</p>
+</section>
 </main><script nonce="NONCE">
 const PROVIDERS = [["dropbox", "Dropbox"], ["calendar", "Google Calendar"], ["trello", "Trello"]];
 const LABELS = {
@@ -50,10 +71,30 @@ const LABELS = {
 };
 const list = document.getElementById("providers");
 const status = document.getElementById("status");
+const SIGNED_OUT = "signed out";
+let connectedCount = 0;
+
+// Back from a provider (?connected=dropbox): say so once, then drop the query.
+const justConnected = new URLSearchParams(window.location.search).get("connected");
+const justConnectedName = (PROVIDERS.find(([provider]) => provider === justConnected) || [])[1];
+if (justConnectedName) {
+  const notice = document.getElementById("notice");
+  notice.textContent = "\u2713 " + justConnectedName + " connected.";
+  notice.hidden = false;
+}
+if (window.location.search) history.replaceState(null, "", window.location.pathname);
+
+function showSignIn() {
+  status.textContent = "Your sign-in has ended. ";
+  const link = document.createElement("a");
+  link.href = "/v1/auth/slack/start";
+  link.textContent = "Sign in with Slack";
+  status.append(link);
+}
 
 async function csrf() {
   const me = await fetch("/v1/me", {cache: "no-store"});
-  if (!me.ok) throw new Error("Please sign in again: open /v1/auth/slack/start.");
+  if (!me.ok) throw new Error(SIGNED_OUT);
   return (await me.json()).csrf_token;
 }
 
@@ -68,7 +109,7 @@ async function connect(provider, button) {
     if (!response.ok) throw new Error(data.error?.message || "Could not start the connection.");
     window.location.assign(data.authorization_url);
   } catch (error) {
-    status.textContent = error.message;
+    if (error.message === SIGNED_OUT) showSignIn(); else status.textContent = error.message;
     button.disabled = false;
   }
 }
@@ -84,7 +125,7 @@ async function row(provider, name) {
   item.append(title, state, button);
   list.append(item);
   const response = await fetch("/v1/connections/" + provider, {cache: "no-store"});
-  if (response.status === 401) throw new Error("Please sign in again: open /v1/auth/slack/start.");
+  if (response.status === 401) throw new Error(SIGNED_OUT);
   if (!response.ok) {
     state.textContent = "Not available";
     button.remove();
@@ -94,6 +135,7 @@ async function row(provider, name) {
   const [label, style] = LABELS[data.status] || [data.status, "attention"];
   state.textContent = label;
   state.className = "state " + style;
+  if (data.status === "connected") connectedCount += 1;
   button.textContent = data.status === "connected" ? "Reconnect" : "Connect";
   button.disabled = data.status === "revocation_pending";
   button.addEventListener("click", () => connect(provider, button));
@@ -102,7 +144,10 @@ async function row(provider, name) {
 (async () => {
   try {
     for (const [provider, name] of PROVIDERS) await row(provider, name);
-  } catch (error) { status.textContent = error.message; }
+    document.getElementById("done").hidden = connectedCount !== PROVIDERS.length;
+  } catch (error) {
+    if (error.message === SIGNED_OUT) showSignIn(); else status.textContent = error.message;
+  }
 })();
 </script></body></html>""".replace("NONCE", nonce)
     return HTMLResponse(html, headers={

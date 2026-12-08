@@ -21,9 +21,23 @@ Approve this exact change? [a]pprove / [r]eject / [l]ater: a
 [finished] Proposal pr_…. Saved, and checked by reading it back.
 ```
 
-**Using the deployed product** (`https://syncflow.duckdns.org`, with your own Slack, Dropbox,
-Trello and Google accounts)? Follow [docs/GETTING-STARTED.md](../../docs/GETTING-STARTED.md). The
-steps below run everything on your own computer with in-memory providers.
+## Install and use the deployed product
+
+One command, no clone. [uv](https://docs.astral.sh/uv/) also fetches Python 3.14 if you don't have it:
+
+```bash
+uv tool install "git+https://github.com/Dayana20/sandbox@hw3-milestone2#subdirectory=clients/cli"
+documentagent
+```
+
+The CLI connects to the deployed product (`https://syncflow.duckdns.org`) by default; choose
+**1 (sign in)** and sign in with Slack in your browser. Before your first review, connect Dropbox,
+Google Calendar and Trello: see [docs/GETTING-STARTED.md](../../docs/GETTING-STARTED.md).
+
+Update with `uv tool upgrade documentagent`; remove with `uv tool uninstall documentagent`.
+With pipx instead: `pipx install --python python3.14 "git+https://github.com/Dayana20/sandbox@hw3-milestone2#subdirectory=clients/cli"`.
+
+The steps below run everything on your own computer with in-memory providers instead.
 
 ## Getting started (about 5 minutes)
 
@@ -52,8 +66,10 @@ and **BOREALIS**, so you don't need any accounts. Leave this terminal open.
 **3. Open the CLI.** Back in the first terminal, run:
 
 ```bash
-documentagent
+documentagent --local
 ```
+
+`--local` points the CLI at these services; without it, it connects to the deployed product.
 
 **4. Try it.** You'll see a welcome screen and a numbered menu. Type `1` to sign in with any
 lowercase name, then pick from the menu: it lists your projects and asks for anything else it
@@ -124,8 +140,9 @@ step fail with a controlled implementation).*
 
 | Variable | What it sets |
 |---|---|
-| `DOCUMENTAGENT_API_URL` | Execution API (default `http://127.0.0.1:8000`) |
-| `DOCUMENTAGENT_AGENT_URL` | Agent service (default `http://127.0.0.1:8001`) |
+| `--local` (flag) | Use the local stack: API `http://127.0.0.1:8000`, agent `http://127.0.0.1:8001` |
+| `DOCUMENTAGENT_API_URL` | Execution API (default: the deployed product, `https://syncflow.duckdns.org`) |
+| `DOCUMENTAGENT_AGENT_URL` | Agent service (default: `<API URL>/agent`, or port 8001 for the local API) |
 | `DOCUMENTAGENT_SESSION_STORE=file` | Keep the session in `~/.config/documentagent/sessions.json` (mode `0600`) instead of the OS keychain |
 
 ## How it fits (and what it never does)
@@ -146,7 +163,7 @@ documentagent ──► agent :8001 (plain English, C2) ──► execution API 
 
 ## Signing in on a server
 
-On the local stack, `/login <name>` is enough. On a real server (`DOCUMENTAGENT_API_URL=https://…`):
+On the local stack (`--local`), `/login <name>` is enough. On the deployed product (the default) or another server:
 
 1. `/login` (or menu option 1) opens your browser. Sign in with Slack and click **Approve**.
 2. The browser sends a one-time code back to the CLI on `http://127.0.0.1:<port>/callback`. The CLI

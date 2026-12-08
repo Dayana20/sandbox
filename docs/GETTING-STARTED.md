@@ -19,23 +19,24 @@ open the saved document in your Dropbox.
 - **A Dropbox, a Google and a Trello account.** Your own; the product only ever uses yours.
   Google: our Google app is in testing mode, so only listed test users can connect Google Calendar.
   Course staff are listed; anyone else, ask Team 1 to add your Google address.
-- **Python 3.14** and `git`, for the terminal client (CLI).
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, to install the terminal client (CLI).
+  It also fetches the Python version the CLI needs, so you don't install Python yourself.
 
 ## 1. Sign in (browser)
 
 Open **https://syncflow.duckdns.org/v1/auth/slack/start**, choose our workspace and allow it.
-You land on a page that shows your Slack ids and a `csrf_token` in JSON: that page means you are
-signed in. Keep using this browser for step 2. (Don't share the token.)
+You land on the **Connect your accounts** page: that means you are signed in. Keep using this
+browser for step 2.
 
 ## 2. Connect Dropbox, Google Calendar and Trello (browser)
 
-In the same browser, open **https://syncflow.duckdns.org/v1/connections**. It lists Dropbox,
+The **Connect your accounts** page (**https://syncflow.duckdns.org/v1/connections**) lists Dropbox,
 Google Calendar and Trello, each with its status and a **Connect** button.
 
 1. Click **Connect** next to Dropbox. Dropbox asks you to sign in and allow access.
-2. You land on a short page showing `"status": "connected"`. Go back to
-   **https://syncflow.duckdns.org/v1/connections**: Dropbox now shows *Connected*.
-3. Do the same for Google Calendar, then Trello.
+2. You come back to the same page, which says *Dropbox connected* and shows it as *Connected*.
+3. Do the same for Google Calendar, then Trello. When all three are connected, the page shows
+   how to install the terminal client (step 4).
 
 Come back to this page at any time to check all three. Trello access lasts one day; after that
 Trello shows *Needs reconnecting*: click **Reconnect**.
@@ -44,9 +45,9 @@ Trello shows *Needs reconnecting*: click **Reconnect**.
 
 The agent reviews one project at a time, named by a short key such as `ATLAS`.
 
-- **Notes, in Dropbox.** Connecting Dropbox created a folder for our app under **Apps** in your
-  Dropbox. Inside it, create `projects/ATLAS/notes/` and put one or two text or Markdown files
-  there (meeting notes, a status update).
+- **Notes, in Dropbox.** At the top level of your Dropbox (not inside **Apps**), create
+  `projects/ATLAS/notes/` and put one or two text or Markdown files there (meeting notes, a
+  status update).
 - **Issues, in Trello.** On any board, in a list you choose, add a card or two whose **title
   contains the key**, e.g. `[ATLAS] Fix the login bug`. Only open cards whose title names the
   project are counted.
@@ -56,13 +57,14 @@ The agent reviews one project at a time, named by a short key such as `ATLAS`.
 ## 4. Install and open the terminal client
 
 ```bash
-git clone -b hw3-milestone2 https://github.com/Dayana20/sandbox.git && cd sandbox
-python3.14 -m venv .venv && source .venv/bin/activate
-pip install ./clients/cli
-export DOCUMENTAGENT_API_URL=https://syncflow.duckdns.org
-export DOCUMENTAGENT_AGENT_URL=https://syncflow.duckdns.org/agent
+uv tool install "git+https://github.com/Dayana20/sandbox@hw3-milestone2#subdirectory=clients/cli"
 documentagent
 ```
+
+The first command installs `documentagent` once; from then on, open it from any terminal with
+`documentagent`. It connects to **https://syncflow.duckdns.org** by itself. No `uv`? Install it
+with `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS, Linux) or
+`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"` (Windows), then open a new terminal.
 
 You see a welcome screen and a numbered menu. Choose **1 (sign in)**: your browser opens, sign in
 with Slack and click **Authorize**. The terminal then says you are signed in. Your sign-in is kept
@@ -77,7 +79,7 @@ From the menu:
 2. **Prepare a review**: pick the project, the list and a date. You see each step (notes, issues,
    meetings) finish, then the **whole proposed document** and where it would be saved.
 3. Type **a** to approve, **r** to reject, or **l** to decide later. On approve it saves
-   `projects/ATLAS/reviews/<date>.md` in your Dropbox app folder, reads it back to check it, and
+   `projects/ATLAS/reviews/<date>.md` in your Dropbox, reads it back to check it, and
    says *Saved, and checked by reading it back*. Open it in Dropbox to see it.
 
 You can also ask in plain English, for example *What is missing for my ATLAS review?* or

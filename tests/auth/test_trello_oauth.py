@@ -109,7 +109,8 @@ def test_connection_and_replay(client):
     assert TokenCipher().decrypt(transaction.verifier_encrypted, session.user_id) == "temporary-secret"
     response = finish(c, token)
     assert response.status_code == 200
-    assert response.json() == {"status": "connected", "account_name": "Trello User"}
+    assert response.url.path == "/v1/connections" and response.url.params["connected"] == "trello"
+    assert c.get("/v1/connections/trello").json() == {"status": "connected", "account_name": "Trello User"}
     stored = c.app.state.user_connection_store.get_connection(session.user_id, "issues")
     payload = json.loads(TokenCipher().decrypt(stored.refresh_token_encrypted, session.user_id))
     assert payload["token"] == "private-token"

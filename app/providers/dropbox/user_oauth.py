@@ -135,7 +135,7 @@ def finish_dropbox_connection(request: Request) -> Response:
         account_name=name, scopes=tuple(scope.split()),
         refresh_token_encrypted=encrypted_refresh, status="connected",
     ), transaction)
-    response = RedirectResponse("/v1/connections/dropbox", status_code=303)
+    response = RedirectResponse("/v1/connections?connected=dropbox", status_code=303)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response

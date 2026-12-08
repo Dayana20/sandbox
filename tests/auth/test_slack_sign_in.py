@@ -271,3 +271,13 @@ def test_local_https_sets_secure_cookies_and_rejects_http(slack_app, monkeypatch
         assert client.get("/v1/me").status_code == 200
     with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 1234)) as client:
         assert client.get("/v1/auth/slack/start").status_code == 403
+
+
+def test_sign_in_lands_on_the_connect_page_when_it_is_mounted(slack_client):
+    # A new user's next step is connecting their accounts; without the page, /v1/me as before
+    # (test_sign_in_me_logout_and_replay).
+    client, claims = slack_client
+    client.app.state.connections_page = True
+    response = finish_sign_in(client, start_sign_in(client, claims))
+    assert response.status_code == 303
+    assert response.headers["location"] == "/v1/connections"

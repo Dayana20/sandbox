@@ -175,8 +175,13 @@ def test_every_route_the_gateway_exempts_refuses_an_anonymous_caller(production,
         for method, path in sorted(APP_AUTH_ROUTES):
             reply = client.request(method, concrete(path), content=b"" if method == "POST" else None)
             answered[(method, path)] = reply.status_code
+            if (method, path) == ("GET", "/v1/connections"):
+                # The Connect page sends a signed-out browser to sign in, and nothing else.
+                assert reply.headers["location"] == "/v1/auth/slack/start"
+                assert reply.content == b""
 
     assert answered.pop(("GET", "/v1/auth/slack/start")) in (302, 307)
+    assert answered.pop(("GET", "/v1/connections")) == 303
     # 401: no usable credential. 400: a sign-in or token request without its required parts. Never a 2xx.
     assert set(answered.values()) <= {400, 401}, answered
     assert {key for key, status in answered.items() if status == 400} <= {

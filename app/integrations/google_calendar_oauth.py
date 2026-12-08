@@ -140,7 +140,7 @@ def finish_calendar_connection(request: Request) -> Response:
         account_name=email, scopes=tuple(scope.split()),
         refresh_token_encrypted=encrypted_refresh, status="connected",
     ), transaction)
-    response = RedirectResponse("/v1/connections/calendar", status_code=303)
+    response = RedirectResponse("/v1/connections?connected=calendar", status_code=303)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response

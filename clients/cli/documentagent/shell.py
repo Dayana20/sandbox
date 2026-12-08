@@ -477,8 +477,9 @@ class Shell:
         self.ui.print("[bold]Commands[/]")
         for command in self.commands.values():
             self.ui.print(Text.assemble(("  " + command.usage.ljust(44), "cyan"), command.summary))
-        self.ui.print(f"\n[dim]API {self.config.api_url} (DOCUMENTAGENT_API_URL), "
-                      f"agent {self.config.agent_url} (DOCUMENTAGENT_AGENT_URL)[/]")
+        self.ui.print(f"\n[dim]Connected to {self.config.api_url} (agent {self.config.agent_url}). "
+                      "Start with --local for the services on this computer, "
+                      "or set DOCUMENTAGENT_API_URL for another server.[/]")
         return 0
 
     # --- account ----------------------------------------------------------------
@@ -885,6 +886,12 @@ class Shell:
                 self.ui.print(Text.assemble(("[done] ", "green"),
                                             f"{name} is up: {body.get('status', 'ok')} ({service.base_url})"))
             except ApiError as error:
+                if error.status == 401:
+                    # The deployed gateway asks for a sign-in before it lets anything through to the
+                    # agent: it answered, so it is up.
+                    self.ui.print(Text.assemble(("[done] ", "green"),
+                                                f"{name} is up ({service.base_url}); sign in to use it"))
+                    continue
                 code = 1
                 self.ui.print(Text.assemble(("[failed] ", "red"), f"{name} not reachable: {error.message}"))
         return code
