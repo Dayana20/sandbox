@@ -45,7 +45,7 @@ Evidence: [alert-drill.jsonl](../evidence/observability/alert-drill.jsonl), [ale
 | --- | --- | --- | --- |
 | State the real check interval in the alert message | Annie | Nov 30 | **done** (`scripts/observability/alerts.py`) |
 | Set `RELEASE` to the commit in the deploy, so alerts and `/metrics` name it | Yashwanth | Dec 1 | **done**: the release tool passes the release as `DOCSTORE_RELEASE` (`scripts/deploy_release.py`), which `compose.production.yaml` sets as `RELEASE` on both containers |
-| Run the checker on the VM with its own webhook, at 30 s, and repeat this drill against the deployed agent | Yashwanth, Annie | Dec 3 (moved from Dec 1: the integrated release was not yet deployed on Dec 2) | open |
+| Run the checker on the VM with its own webhook, at 30 s, and repeat this drill against the deployed agent | Yashwanth, Annie | Dec 3 (moved from Dec 1: the integrated release was not yet deployed on Dec 2) | **checker done**: running on production since about Dec 3 ([check, Dec 7](../evidence/launch/monitoring-2026-12-07.md)). Drill against a deployed agent: open, on the lab VM before its teardown |
 | Agree an on-call rotation for launch week (who watches the channel when) and a 15-minute acknowledgement target | Team | Dec 3 | open |
 | Note in the runbook what to do if alerts stop arriving | Annie | Dec 2 | **done**: [If the operations view or alerts are down](../runbooks/observability.md#if-the-operations-view-or-alerts-are-down) |
 | Rename the alert app to `docstore-alerts` | Annie | Dec 3 | open |
