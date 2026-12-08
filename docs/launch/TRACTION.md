@@ -78,8 +78,8 @@ Launch-feedback issues as of Dec 7: **0**. Observations from the team's own laun
 
 ## 6. Model cost
 
-At $0.10 / $0.50 per million input / output tokens (the `traction_report.py` defaults; to be checked against the
-provider's price page for `gpt-6-luna`):
+At $0.10 / $0.50 per million input / output tokens, the `gpt-6-luna` price recorded from the provider's price page on
+Dec 1, 2026 ([COST.md](../COST.md)):
 
 | Scope | Agent runs | Input tokens | Output tokens | Cost | Per run |
 | --- | --- | --- | --- | --- | --- |

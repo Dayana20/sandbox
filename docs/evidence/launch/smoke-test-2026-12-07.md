@@ -3,8 +3,9 @@
 Rollout stage 3 of [LAUNCH-READINESS.md](../../LAUNCH-READINESS.md#4-rollout-plan-and-stop-action-rubric-105): a readiness
 question and a review preparation through the agent, on `https://syncflow.duckdns.org`, with the user's own accounts.
 Run by Annie on Dec 7, 2026, about 8:30 to 8:50 PM EST, following [GETTING-STARTED.md](../../GETTING-STARTED.md) and the
-terminal client. Release: Milestone 2 (`hw3-m2-1.0.0`, deploy run 47039934235). Real Slack, Dropbox, Trello and Google
-Calendar; the real model.
+terminal client. Release: `hw3-m2-1.1.0` (commit `b24857a`, deployed Dec 7 at 4:28 PM EST, before this run; the API's
+`docstore_build_info` showed `b24857a` the same evening, [monitoring check](monitoring-2026-12-07.md)). Real Slack, Dropbox,
+Trello and Google Calendar; the real model.
 
 **Result: both scenarios completed.** The agent asked instead of guessing when it had to, the proposal was saved only
 after approval, and the saved document was verified by reading it back and matched what the agent reported.

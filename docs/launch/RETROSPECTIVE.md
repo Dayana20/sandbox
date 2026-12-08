@@ -29,6 +29,12 @@ the user-scoped workflow commit). Each part had unit tests in its own mode (deve
 test ran the agent against the API in production mode until Dec 2. One end-to-end production-mode test written then
 would have shown all three blockers two days earlier.
 
+**Postmortem.** No incident interrupted users during launch week, so the blameless postmortem is for the planned agent
+outage drill of Nov 30: impact, timeline, contributing causes and follow-ups with owners
+([postmortem](../postmortems/2026-11-30-agent-outage-drill.md)). Of its six follow-ups, four are done (including the
+alert checker, running on production since Dec 3); still open are the drill against a deployed agent on the lab, the
+launch-week on-call rotation and renaming the alert app.
+
 ## 3. Something users did that we did not expect
 
 **No external user signed in during launch week** ([TRACTION.md, section 3](TRACTION.md#3-funnel)). We expected
