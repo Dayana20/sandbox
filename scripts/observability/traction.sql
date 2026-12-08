@@ -64,7 +64,9 @@ join people p on p.user_id = r.user_id
 where r.created_at >= :'since'::date and r.created_at < :'until'::date;
 
 create temporary view direct_workflows as
-select w.*, p.who from workflows w
+select w.*, p.who,
+       case when w.idempotency_key like 'slack:%' then 'slack bot' else 'cli menu' end as source
+from workflows w
 join people p on p.user_id = w.user_id
 where w.idempotency_key not like 'agent:%'
   and w.created_at >= :'since'::date and w.created_at < :'until'::date;
@@ -84,10 +86,10 @@ select :'since' as since_utc, :'until' as until_utc_exclusive,
 select
   (select count(*) from people) as active_people,
   (select count(distinct a.user_id) from acts a where a.kind = 'sign_in') as signed_in,
-  (select count(*) from people p where exists (select 1 from provider_connections c where c.user_id = p.user_id and c.status = 'connected' and c.provider = 'storage')) as dropbox_connected,
-  (select count(*) from people p where exists (select 1 from provider_connections c where c.user_id = p.user_id and c.status = 'connected' and c.provider = 'issues')) as trello_connected,
-  (select count(*) from people p where exists (select 1 from provider_connections c where c.user_id = p.user_id and c.status = 'connected' and c.provider = 'calendar')) as calendar_connected,
-  (select count(*) from people p where (select count(distinct c.provider) from provider_connections c where c.user_id = p.user_id and c.status = 'connected') = 3) as all_three_connected,
+  (select count(*) from people p where exists (select 1 from provider_connections c where c.user_id = p.user_id and c.status = 'connected' and c.provider = 'storage')) as dropbox_connected_now,
+  (select count(*) from people p where exists (select 1 from provider_connections c where c.user_id = p.user_id and c.status = 'connected' and c.provider = 'issues')) as trello_connected_now,
+  (select count(*) from people p where exists (select 1 from provider_connections c where c.user_id = p.user_id and c.status = 'connected' and c.provider = 'calendar')) as calendar_connected_now,
+  (select count(*) from people p where (select count(distinct c.provider) from provider_connections c where c.user_id = p.user_id and c.status = 'connected') = 3) as all_three_connected_now,
   (select count(distinct who) from runs) as asked_the_agent,
   (select count(distinct who) from direct_workflows) as used_direct_workflows,
   (select count(distinct who) from decided) as received_a_proposal,
@@ -145,9 +147,9 @@ select coalesce(last_error, '(none: ' || status || ')') as reason, count(*) as r
 from runs where status not in ('completed', 'awaiting_approval')
 group by 1 order by 2 desc;
 
-\echo '## Direct workflows from the CLI menu, without the agent (unit: workflows)'
-select scenario, status, count(*) as workflows, count(distinct who) as people
-from direct_workflows group by scenario, status order by scenario, status;
+\echo '## Direct workflows from the CLI menu or Slack bot, without the agent (unit: workflows)'
+select source, scenario, status, count(*) as workflows, count(distinct who) as people
+from direct_workflows group by source, scenario, status order by source, scenario, status;
 
 \echo '## Coming back (unit: people)'
 select count(*) filter (where sessions >= 2) as people_with_2_or_more_sessions,
@@ -174,5 +176,5 @@ select p.who, (p.first_at at time zone 'UTC')::date as first_day,
        (select count(*) from runs r where r.who = p.who) as agent_runs,
        (select count(*) from direct_workflows w where w.who = p.who) as direct_workflows,
        (select count(*) from decided d where d.who = p.who and d.decision = 'approve') as approved,
-       (select count(distinct c.provider) from provider_connections c where c.user_id = p.user_id and c.status = 'connected') as providers_connected
+       (select count(distinct c.provider) from provider_connections c where c.user_id = p.user_id and c.status = 'connected') as providers_connected_now
 from people p order by p.who;

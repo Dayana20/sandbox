@@ -31,7 +31,8 @@ def table(rows: list[list[str]]) -> list[str]:
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     lines += ["| " + " | ".join(row) + " |" for row in body]
     if not body:
-        lines.append("| " + " | ".join("0" for _ in header) + " |")
+        lines.append("")
+        lines.append("(no rows)")
     return lines
 
 
@@ -45,10 +46,11 @@ def cost_line(rows: list[list[str]], price_in: float, price_out: float) -> str |
         runs = int(values.get("agent_runs") or 0)
     except ValueError:
         return None
+    if not runs:
+        return "Model cost: no agent runs in this window, so no cost per run."
     cost = tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out
-    per_run = cost / runs if runs else 0.0
     return (f"Model cost at ${price_in:.2f} / ${price_out:.2f} per million input / output tokens: "
-            f"**${cost:.4f}** for {runs} agent runs (${per_run:.5f} per run).")
+            f"**${cost:.4f}** for {runs} agent runs (${cost / runs:.5f} per run).")
 
 
 def render(text: str, price_in: float, price_out: float) -> str:

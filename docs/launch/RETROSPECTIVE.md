@@ -7,9 +7,11 @@ from launch week are in [TRACTION.md](TRACTION.md) and [its tables](../evidence/
 
 **Brief assumption 3: a write whose response is lost can be recovered without a duplicate.** Before launch, a replayed
 approval returned the recorded result and the Dropbox revision did not change, and a proposal survived a server restart
-([m2-approval-safety.md](../evidence/m2-approval-safety.md)). During launch week every approved proposal is checked in the
-traction tables ("S1 proposals and decisions"): saved and verified versus write not confirmed. A count of zero writes
-without an approval record is the evidence that the reconcile-before-retry design held under real use.
+([m2-approval-safety.md](../evidence/m2-approval-safety.md)). On production, through Dec 8, all 3 proposals were
+approved before any write, all 3 were saved and verified by reading the file back, and 0 ended "write not confirmed"
+([internal-sensitivity](../evidence/launch/internal-sensitivity/sensitivity-through-dec8-team-included.txt)). These are
+team runs, not users (no external user signed in; [TRACTION.md](TRACTION.md)), so the evidence is that the design held on
+the deployed system, not yet under outside use.
 
 ## 2. An assumption that was wrong, and when we could have seen it
 
@@ -29,9 +31,19 @@ would have shown all three blockers two days earlier.
 
 ## 3. Something users did that we did not expect
 
-From the launch-week records: the step where people stopped most often, and anything they did that the scenarios did not
-plan for (for example asking before connecting a provider, or using the CLI menu instead of the agent). Linked to the
-issue or session note that records it.
+**No external user signed in during launch week** ([TRACTION.md, section 3](TRACTION.md#3-funnel)). We expected
+classmates to try the product once it was deployed; the funnel stopped before sign-in, because sign-in is limited to one
+Slack workspace and the invite was not shared with the class in the window. Of 18 Slack sign-in starts, 14 did not
+complete, all during the team's own deployment and connection hours.
+
+The closest evidence of real use is the team's launch smoke test on production
+([smoke-test-2026-12-07.md](../evidence/launch/smoke-test-2026-12-07.md)). Two things there were not in our scenarios:
+
+- **The user followed our own page into the wrong folder.** The getting-started page said Dropbox creates a folder under
+  Apps; production has full Dropbox access, so the note was placed where the product cannot see it, and both answers
+  correctly reported "no notes". A correct agent gave a result that looked wrong.
+- **A shell command was typed as a request.** `clear` was sent to the agent, which asked what help was wanted. The CLI
+  treats every line as a request.
 
 ## 4. One change to how we would plan the work
 
@@ -54,6 +66,7 @@ Trello list choice (10/10).
 - **What worked:** the guard does not depend on the model's wording, so it held after two later prompt changes.
 - **What did not:** every project request now lists the user's projects first, an extra storage call per request, and the
   check knows only folder names, so it cannot tell two similarly named projects apart by content.
-- **What I would decide differently, given launch week:** to be written with the S3 counts in the traction tables: if
-  users rarely hit the ambiguity guard but often hit setup errors, the next effort belongs in onboarding, not in more
-  guards.
+- **What I would decide differently, given launch week:** the guard worked: on production, 8 of 9 runs asked
+  instead of guessing, and code refused to guess in 7 (team runs). But no outside user reached it, and the smoke test's
+  problems were all in setup (the Dropbox folder, the raw Trello list id, a list question shown as `[failed]`). I would
+  keep the guard and put the next day of effort into onboarding and the invite, before any further guard.

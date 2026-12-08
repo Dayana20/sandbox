@@ -29,7 +29,15 @@ def test_the_cost_is_tokens_times_the_price():
     assert "**$0.0035** for 10 agent runs ($0.00035 per run)" in text
 
 
-def test_an_empty_section_still_shows_its_columns():
+def test_an_empty_section_shows_its_columns_and_no_invented_rows():
     text = render("## Coming back (unit: people)\npeople|active\n", 0.10, 0.50)
 
-    assert "| people | active |" in text and "| 0 | 0 |" in text
+    assert "| people | active |" in text
+    assert "(no rows)" in text
+    assert "| 0 | 0 |" not in text
+
+
+def test_no_runs_gives_no_cost_per_run():
+    raw = "## Model usage (unit: tasks and tokens)\nagent_runs|input_tokens|output_tokens\n0||\n"
+
+    assert "no agent runs in this window" in render(raw, 0.10, 0.50)
