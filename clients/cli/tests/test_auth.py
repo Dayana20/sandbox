@@ -234,6 +234,41 @@ def test_project_and_trello_list_pickers_send_the_choice(server: Server) -> None
     assert sent[0]["inputs"] == {"project_key": "ZEUS", "trello_list_id": list_id}
 
 
+def test_a_server_never_offers_to_skip_the_trello_list(server: Server) -> None:
+    # #150: a real server requires a list, so Enter used to end in "Select a valid Trello list ID."
+    server.routes.on("GET", "/v1/projects", lambda r: respond(200, {"projects": ["ATLAS"]}))
+    server.routes.on("GET", "/v1/connections/trello/lists",
+                     lambda r: respond(200, {"lists": [{"id": "a1b2c3d4e5f6a7b8c9d0e1f2", "name": "To do",
+                                                        "board": "Atlas"}]}))
+    shell, terminal = signed_in(server, [1000.0])
+    terminal.answers.extend(["1", "", "", ""])  # project ATLAS, then Enter three times at the list
+
+    assert shell.guided_readiness() == 2
+
+    out = terminal.read()
+    assert "skip" not in out.lower()
+    assert "Type a number from 1 to 1." in out and "nothing was started" in out
+    assert not any(r.url.path == "/v1/workflows" for r in server.routes.requests)
+
+
+@pytest.mark.parametrize("lists", [
+    error(409, "reauth_required", "Reconnect Trello."),
+    respond(200, {"lists": []}),
+])
+def test_without_a_usable_trello_list_a_server_says_how_to_fix_it(server: Server, lists: httpx.Response) -> None:
+    server.routes.on("GET", "/v1/projects", lambda r: respond(200, {"projects": ["ATLAS"]}))
+    server.routes.on("GET", "/v1/connections/trello/lists", lambda r: lists)
+    shell, terminal = signed_in(server, [1000.0])
+    terminal.answers.extend(["1"])
+
+    assert shell.guided_readiness() == 2
+
+    out = terminal.read()
+    assert "/v1/connections" in out or "no open lists" in out
+    assert "Trello list ID" not in out
+    assert not any(r.url.path == "/v1/workflows" for r in server.routes.requests)
+
+
 def test_no_dropbox_connection_on_a_server_never_falls_back_to_the_shared_listing(server: Server) -> None:
     server.routes.on("GET", "/v1/projects", lambda r: error(409, "provider_not_connected", "Connect Dropbox"))
     shell, terminal = signed_in(server, [1000.0])

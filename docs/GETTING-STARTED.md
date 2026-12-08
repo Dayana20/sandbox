@@ -113,6 +113,7 @@ Type `/help` for the rest.
 | A step shows `[failed]` with a provider name | That provider did not answer | Nothing was saved; the line under it says what to do. Try again in a minute |
 | `[unknown]` after approving | The save may have happened but could not be confirmed | Check the file in Dropbox before trying again |
 | `503 writes_paused` or `agent_paused` | The team paused saving or the agent | Try later; reading still works |
+| The CLI says it couldn't load your Trello lists | Trello is not connected, or its one-day access expired | Open `/v1/connections`, click **Connect** or **Reconnect** next to Trello, then pick the option again |
 | The agent says you have no open Trello lists | Your Trello account has no open list it can read | Create a list with a card that names the project, then ask again |
 | The agent says Dropbox or Trello is not connected | That connection is missing or was disconnected | Open `/v1/connections` and click **Connect** for that provider |
 
