@@ -55,14 +55,19 @@ user's approval.
 are fixed, A9 in DESIGN.md), so a prompt injection cannot reach these routes. The exposure is to code running in the
 agent container (a compromised dependency, a code-execution bug) or in any other container on those networks.
 
-**Actual impact on production depends on two facts not checked here**, because checking them must not change
-production:
+**Confirmed on production (Dec 8, Yashwanth, read-only; no production change).** Both legacy routes are mounted; the
+shared Dropbox refresh token and the shared Trello credentials are present; `CALENDAR_IMPL=team5` and `TRACKER_IMPL=team4`;
+nothing shows that the production agent depends on these routes. So the routes do reach the shared Dropbox, Calendar and
+Trello accounts from the agent's network today, and the concern is real. The team decided to include the fix in
+`hw3-m2-1.2.0`.
+
+The two questions the check answered:
 
 1. Whether the production API still has the shared Dropbox credentials and the shared Team 5 and Team 4 settings it had
    under Milestone 1. If not, these routes fail with a configuration error instead of reaching a provider.
 2. Whether any team process still uses `/files` or `/workflows/meeting` through the gateway login on production.
 
-Read-only checks for the VM owner (names and counts only, no values printed):
+The read-only checks used (names and counts only, no values printed):
 
 ```
 curl -s http://127.0.0.1:8000/openapi.json | python3 -c 'import json,sys; print(sorted(p for p in json.load(sys.stdin)["paths"] if p.startswith(("/files","/workflows/"))))'
@@ -86,7 +91,7 @@ needed the gateway's Basic login there, which users do not have. The gateway che
 
 ## 6. Regression tests
 
-`tests/test_legacy_shared_routes.py` (12 tests):
+`tests/test_legacy_shared_routes.py` (14 tests):
 
 - each of the 8 legacy requests, from the agent's address with production sign-in, gets `404` and changes nothing in
   the fake providers;
@@ -94,10 +99,12 @@ needed the gateway's Basic login there, which users do not have. The gateway che
   refusing everything);
 - the user-scoped routes the agent needs are still mounted;
 - development keeps `/files`;
-- every call the agent's API client makes in production mode goes to a `/v1` route, never `/files` or `/workflows/`.
+- every call the agent's API client makes in production mode goes to a `/v1` route, never `/files` or `/workflows/`;
+- the two requests of the runbook's internal check get `404` with "No such endpoint" when the routes are absent and `400`,
+  with no provider called, when they are present, so the check can tell the two apart safely.
 
 `tests/test_gateway_routes.py` now classifies routes with the legacy ones mounted, so the gateway's route list still
-covers them if someone opts back in. Without the change, 11 of the 12 new tests fail; with it, the whole suite passes.
+covers them if someone opts back in. Without the change, the new tests fail; with it, the whole suite passes.
 
 ## 7. Still open (residual risk, not addressed here)
 
@@ -111,9 +118,11 @@ covers them if someone opts back in. Without the change, 11 of the 12 new tests 
 
 ## 8. Rollout, when the team agrees
 
-1. Review and merge with the next release; **no production change before that.**
-2. On the lab: `sudo docker exec document-storage-agent python -c "import urllib.request as u; u.urlopen('http://execution-api:8000/files?path=/')"` must fail with `HTTP Error 404`, and one S1 run through the agent must still finish.
-3. On production after the release: the same `404`, the smoke test's S1 and S2 runs, and the gateway checks.
+1. Merge into `hw3-m2-1.2.0` (team decision, Dec 8); **no production change before that release.**
+2. On the lab: the internal check in the [runbook, 10.8](../../HW3-M2-FINAL-EXECUTION-RUNBOOK.md#108-prove-the-trust-and-readiness)
+   prints `404 route absent` twice and `[]` (matrix `ISO-09`), and one S1 run through the agent still finishes.
+3. On production after the release: the same check ([runbook, 13.3](../../HW3-M2-FINAL-EXECUTION-RUNBOOK.md#133-verify)),
+   the smoke test's S1 and S2 runs, and the gateway checks.
 4. Roll back by digest if anything a user relies on breaks. Setting `LEGACY_SHARED_ROUTES=1` in the API's environment
    brings the routes back without a new image; it is a configuration change, so it goes through the release tool's
    re-baseline like any other.

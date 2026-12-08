@@ -132,3 +132,16 @@ def _response(body: dict) -> requests.Response:
     response.status_code = 200
     response._content = json.dumps(body).encode()
     return response
+
+
+@pytest.mark.parametrize("legacy, expected", [(False, 404), (True, 400)])
+def test_the_runbooks_internal_check_tells_an_absent_route_from_a_present_one(monkeypatch, tmp_path, legacy, expected):
+    # The post-deployment check (docs/HW3-M2-FINAL-EXECUTION-RUNBOOK.md, 13.3) sends these two requests from the
+    # agent's container. Neither reads or writes provider data even when the routes are present.
+    client, providers = production_app(monkeypatch, tmp_path, legacy=legacy)
+
+    for response in (client.get("/files/metadata"), client.post("/workflows/meeting", json={})):
+        assert response.status_code == expected
+        assert ("No such endpoint" in response.text) is (not legacy)
+    assert set(providers.storage.files) == {"/projects/ATLAS/notes/standup.md"}
+    assert providers.calendar.events == {} and providers.issues.issues == {}

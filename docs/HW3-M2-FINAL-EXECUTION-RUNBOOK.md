@@ -747,7 +747,27 @@ curl -s http://127.0.0.1:8000/metrics | grep build_info                # RELEASE
 python3 -c "import json;k=json.load(open('$HOME/sandbox/.release-state/known-good.json'));print(k['git_commit_sha'],k['image_id'])"   # RELEASE_SHA, the manifest image_id
 ```
 
-Go: all `200`; identity equals the manifest (gate G2). Then section 11.
+From `hw3-m2-1.2.0` on (#157), also check that the agent's internal connection finds no legacy shared-account route
+([isolation record](evidence/security/agent-api-isolation-2026-12-08.md)). If the routes were present, both requests
+would fail validation before any provider operation, so the check never reads or writes provider data:
+
+```bash
+# [lab SSH]
+sudo docker exec document-storage-agent python -c '
+import urllib.request as u, urllib.error as e
+for method, path in (("GET", "/files/metadata"), ("POST", "/workflows/meeting")):
+    req = u.Request("http://execution-api:8000" + path, method=method, data=b"{}" if method == "POST" else None,
+                    headers={"Content-Type": "application/json"})
+    try:
+        u.urlopen(req, timeout=10); print(method, path, "ROUTE PRESENT (answered)")
+    except e.HTTPError as x:
+        print(method, path, x.code, "route absent" if b"No such endpoint" in x.read() else "ROUTE PRESENT")
+'
+curl -s http://127.0.0.1:8000/openapi.json | python3 -c 'import json,sys; print(sorted(p for p in json.load(sys.stdin)["paths"] if p.startswith(("/files", "/workflows/"))))'
+```
+
+Go: all `200`; identity equals the manifest (gate G2); for `1.2.0` and later, `404 route absent` twice and `[]`
+(matrix `ISO-09`). Then section 11.
 
 ## 11. Lab release gates
 
@@ -764,7 +784,7 @@ Go: all `200`; identity equals the manifest (gate G2). Then section 11.
    **current** compatibility id from `known-good.json`, then `PROV-00` and that provider's rows. Order Dropbox, Trello, Calendar.
 3. `AGT-01` (signed-in agent run, CLI and browser), `AGT-08` (list rules), `ISO-07` (real workflow, Trello list, approval,
    document in the right Dropbox), `OBS-01`, `OBS-02` (gate G4).
-4. `ISO-01` to `ISO-05` (gate G5).
+4. `ISO-01` to `ISO-05`, and `ISO-09` from `hw3-m2-1.2.0` on (gate G5).
 
 ### 11.2 Expected behaviour while not all providers are connected
 
@@ -996,7 +1016,27 @@ python3 -c "import json;k=json.load(open('$HOME/sandbox/.release-state/known-goo
 sudo docker ps --format '{{.Names}} {{.Status}}'; sudo docker image ls document-storage-rollback
 ```
 
-Go: all `200`; identity equals the manifest; three containers; both rollback tags; 20 of 20; authenticated provider check `200`.
+From `hw3-m2-1.2.0` on, the internal legacy-route check, exactly as in 10.8 (matrix `ISO-09`):
+
+```bash
+# [prod SSH]
+sudo docker exec document-storage-agent python -c '
+import urllib.request as u, urllib.error as e
+for method, path in (("GET", "/files/metadata"), ("POST", "/workflows/meeting")):
+    req = u.Request("http://execution-api:8000" + path, method=method, data=b"{}" if method == "POST" else None,
+                    headers={"Content-Type": "application/json"})
+    try:
+        u.urlopen(req, timeout=10); print(method, path, "ROUTE PRESENT (answered)")
+    except e.HTTPError as x:
+        print(method, path, x.code, "route absent" if b"No such endpoint" in x.read() else "ROUTE PRESENT")
+'
+curl -s http://127.0.0.1:8000/openapi.json | python3 -c 'import json,sys; print(sorted(p for p in json.load(sys.stdin)["paths"] if p.startswith(("/files", "/workflows/"))))'
+```
+
+Go: all `200`; identity equals the manifest; three containers; both rollback tags; 20 of 20; authenticated provider check `200`;
+for `1.2.0` and later, `404 route absent` twice and `[]`. **`ROUTE PRESENT` or a non-empty list is a security stop:** the
+agent can reach the shared accounts again; check `LEGACY_SHARED_ROUTES` in the API's environment, then roll back by digest
+(15) if it is not set.
 Expected while fail-closed: `https://$PROD_DOMAIN/v1/auth/slack/start` is refused by the API (`403`).
 
 ### 13.4 Trust: discover, rebaseline once, prove
