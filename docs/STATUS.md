@@ -10,15 +10,15 @@ Public status for launch week (Dec 2–8, 2026). Updated by the team; the measur
 
 | Level 5 objective | Target | Observed before launch (Nov 30 to Dec 2) | Observed in launch week (production, Dec 3 to 8) | Met? |
 | --- | --- | --- | --- | --- |
-| Availability of the API and the agent | ≥ 99 % of scheduled probes | not measured locally | The alert checker has probed both services since about Dec 3 ([monitoring check](evidence/launch/monitoring-2026-12-07.md)). Its record (`alerts.jsonl`) is on the VM: **not yet summarized** | **not yet known** |
-| Unexpected API failures | < 1 % | 0 of 4,500 ([load test](evidence/observability/load-expected-74bd2ba-20261130T193712Z.md)) | Not yet summarized from production `/metrics` | **not yet known** |
-| Ordinary API latency | p95 < 500 ms | 12.3 ms (n = 4,500) | Not yet summarized from production `/metrics` | **not yet known** |
-| Agent task completion | p95 < 60 s | 0.73 s with the scripted model (n = 30); real model `gpt-6-luna`: 20.6 s on Dec 1 and 4.1 s on Dec 2 (n = 35 each; [evals](evals/README.md#re-evaluation-after-pr-111-dec-2-2026)) | Not timed. Every recorded team run finished within the CLI session ([smoke test](evidence/launch/smoke-test-2026-12-07.md)) | **not yet known** |
+| Availability of the API and the agent | ≥ 99 % of scheduled probes | not measured locally | Since the last restart (Dec 8, 00:35 to 21:23 UTC): **8,919 health requests, 0 answered with an error**; both services and the agent's readiness UP ([status, Dec 8](evidence/observability/status-2026-12-08.md)). Probes that got no answer at all are recorded only in the alert checker's `alerts.jsonl` on the VM, **not yet summarized**, and Dec 3 to 7 are before the restart | **no failure seen since Dec 8, 00:35 UTC**; the whole week not yet known |
+| Unexpected API failures | < 1 % | 0 of 4,500 ([load test](evidence/observability/load-expected-74bd2ba-20261130T193712Z.md)) | **0 of 308** non-health requests (285 ordinary, 23 provider) returned a 5xx, Dec 8, 00:35 to 21:23 UTC ([status, Dec 8](evidence/observability/status-2026-12-08.md)) | **met** (0.0 %) for that window |
+| Ordinary API latency | p95 < 500 ms | 12.3 ms (n = 4,500) | p50 22 ms, **p95 1,479 ms**, p99 2,429 ms (n = 285, estimated from histogram buckets), Dec 8, 00:35 to 21:23 UTC ([status, Dec 8](evidence/observability/status-2026-12-08.md)). Not yet broken down by route | **not met** |
+| Agent task completion | p95 < 60 s | 0.73 s with the scripted model (n = 30); real model `gpt-6-luna`: 20.6 s on Dec 1 and 4.1 s on Dec 2 (n = 35 each; [evals](evals/README.md#re-evaluation-after-pr-111-dec-2-2026)) | Runs that completed: p50 4.6 s, **p95 9.4 s** (n = 5); runs that stopped to ask or to wait for approval: p95 4.9 s (n = 8); 0 failed, stopped or interrupted. Model: 25 calls, 0 failed, p95 2.5 s. Dec 8, 00:35 to 21:23 UTC ([status, Dec 8](evidence/observability/status-2026-12-08.md)) | **met** for that window; n is small and all team runs |
 | Correct task completion | ≥ 95 % | 30 / 30 (scripted model); 35 / 35 with the real model on Dec 2, checked on provider and API state | **9 / 9** team runs: 3 review proposals approved, saved and verified by reading back; 6 of 6 readiness questions answered ([TRACTION.md](launch/TRACTION.md), section 2). External users: 0 runs | **met for team runs**; n is small and not users |
 | Unapproved writes and cross-user reads | 0 | 0 in 33 checks | **0** of 3 proposals written without an approval; 0 "write not confirmed". Cross-user access not exercised (one account per run) | **met** (writes); cross-user **not exercised** |
 | Alert reaches the team and clears | delivered and confirmed | drill: fired 21:23:22, confirmed, cleared 21:24:52 ([postmortem](postmortems/2026-11-30-agent-outage-drill.md)) | The checker runs on the VM for the deployed release ([monitoring check](evidence/launch/monitoring-2026-12-07.md)). Whether anything fired: in `alerts.jsonl`, **not yet summarized** | **not yet known** |
 
-How launch-week values are collected: `python -m scripts.observability.status --window 0 --markdown docs/evidence/observability/status-<date>.md` on the VM, and the alert checker's `alerts.jsonl` for availability and incidents. **Owner of the missing rows: Yashwanth** (VM access); they are filled in from those two files.
+How launch-week values are collected: `python -m scripts.observability.status --window 0 --markdown docs/evidence/observability/status-<date>.md` on the VM, and the alert checker's `alerts.jsonl` for availability and incidents. The status view counts since each process started, so one reading covers only the time since the last restart (here Dec 8, from 00:35 UTC). **Owner of the alert-record rows: Yashwanth** (the file is in the deploy user's home folder).
 
 ## Incidents
 
@@ -39,7 +39,9 @@ How launch-week values are collected: `python -m scripts.observability.status --
 
 **What we can say.** On production, every team run that reached the product finished correctly: 9 of 9, including 3 reviews saved only after approval and verified by reading back. Nothing was written without approval. The monitoring stack (metrics, release label, alert checker) ran on the deployed release all week.
 
-**What we cannot say.** We do not know availability, latency or error rate under real use: no external user signed in, and the production probe and metrics summaries have not yet been read off the VM. A 9-run sample from the team is a working check, not evidence that the objectives hold for users.
+**What the metrics show (Dec 8, 00:35 to 21:23 UTC).** No request failed with a 5xx (0 of 308, and 0 of 8,919 health checks), and agent runs met their time objective (p95 9.4 s against 60 s). **Ordinary API latency did not meet its objective**: p95 1,479 ms against 500 ms, on 285 requests, all from the team's own use; which routes are slow has not been investigated yet.
+
+**What we cannot say.** We do not know these values under real use: no external user signed in, the readings cover one day since the last restart, and the alert record for the whole week has not been read off the VM. A team sample is a working check, not evidence that the objectives hold for users.
 
 **What we would change.**
 
