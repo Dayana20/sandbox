@@ -1,0 +1,13 @@
+# Optional extensions
+
+The extensions the team claims from the HW3 Extra Credit list. Each links its implementation, its demonstration and
+its checks, as the rubric asks. Every one keeps the Milestone 2 guarantees: user isolation and confirmation before any
+write.
+
+| Extension (points) | Owner | Implementation | Demonstration | Checks |
+| --- | --- | --- | --- | --- |
+| A second interface: the Slack bot (+5) | Laya | `clients/slack` ([README](../../clients/slack/README.md)), deployed in `hw3-m2-1.1.0` ([deployment](../HW3-M2-SLACK-BOT-DEPLOYMENT.md)) | The same review from Slack and from the CLI, on production (screenshots added by Laya with the submission) | `clients/slack/tests/test_bot.py` (Slack to bot to the real API and agent, with requests signed like Slack's), run in CI |
+| Blameless postmortem (+5) | Shini | [PR #152](https://github.com/Dayana20/sandbox/pull/152): the Milestone 2 release blocked at the deadline, Dec 2 to 3 | Linked in [the retrospective, section 4](../launch/RETROSPECTIVE.md#4-one-change-to-how-we-would-plan-the-work) | The timeline's runs and merges match the repository's history (21 pull requests merged during the freeze) |
+| Compliance readiness (+5) | Annie | [COMPLIANCE-READINESS.md](COMPLIANCE-READINESS.md) | Each control linked to its evidence; unmet controls in section 5 | The tests and recorded checks each control links to |
+| Unit economics (+5) | Annie | [UNIT-ECONOMICS.md](UNIT-ECONOMICS.md) | At Demo Day, in the launch-week part ([DEMO-DAY.md](../launch/DEMO-DAY.md)) | Token counts from the production query ([internal-sensitivity](../evidence/launch/internal-sensitivity/)); prices from the cost inventory |
+| Security scanning in CI (+5) | Annie | Job `security-scan` in [`ci.yml`](../../.github/workflows/ci.yml); [SECURITY-SCANNING.md](SECURITY-SCANNING.md) | 29 first findings: 6 fixed, 23 accepted with a reason; both scans pass | `tests/test_security_scan_workflow.py`; the job itself fails on any new finding |

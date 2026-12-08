@@ -41,12 +41,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
           cache: pip
@@ -140,6 +140,60 @@ jobs:
             "import app.main, services.agent.app, scripts.observability.status, scripts.observability.alerts"
           docker build -f infra/db/Dockerfile.tools -t document-storage-db-tools:ci .
 
+  # Security rules from Semgrep's rule repository, pinned to one commit so a
+  # new upstream rule cannot fail an unrelated pull request. Product code gets
+  # every rule. The operator scripts run fixed commands and URLs given by the
+  # operator, so four audit rules about subprocesses and URLs are not applied
+  # to them (docs/extensions/SECURITY-SCANNING.md lists why).
+  security-scan:
+    name: Security scan (Semgrep)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout Semgrep rules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: semgrep/semgrep-rules
+          ref: a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2
+          path: semgrep-rules
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Install Semgrep
+        run: python -m pip install "semgrep==1.185.0"
+
+      - name: Scan the product code and workflows
+        run: |
+          configs=()
+          for dir in semgrep-rules/python/*/security semgrep-rules/yaml/github-actions/security; do
+            configs+=(--config "$dir")
+          done
+          semgrep scan "${configs[@]}" --metrics=off --error \
+            app services clients migrations main.py .github
+
+      - name: Scan the operator scripts
+        run: |
+          configs=()
+          for dir in semgrep-rules/python/*/security; do
+            configs+=(--config "$dir")
+          done
+          audit=semgrep-rules.python.lang.security.audit
+          semgrep scan "${configs[@]}" --metrics=off --error \
+            --exclude-rule "$audit.dangerous-subprocess-use-audit" \
+            --exclude-rule "$audit.dynamic-urllib-use-detected" \
+            --exclude-rule "$audit.httpsconnection-detected" \
+            --exclude-rule "$audit.insecure-transport.urllib.insecure-urlopen" \
+            scripts infra
+
   conformance:
     name: Shared conformance suite (real Dropbox)
     runs-on: ubuntu-latest
@@ -161,13 +215,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       # The shared suite from ospsd26-cloud-storage PR #6, pinned to one commit.
       - name: Checkout shared conformance suite
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Dayana20/ospsd26-cloud-storage
           ref: b77617c218d345c8cde28dbf08cf4d1a5cbaef38
@@ -175,7 +229,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
           cache: pip
@@ -249,7 +303,7 @@ jobs:
 
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: conformance-results
           path: |
