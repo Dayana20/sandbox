@@ -29,12 +29,6 @@ the user-scoped workflow commit). Each part had unit tests in its own mode (deve
 test ran the agent against the API in production mode until Dec 2. One end-to-end production-mode test written then
 would have shown all three blockers two days earlier.
 
-**Postmortem.** No incident interrupted users during launch week, so the blameless postmortem is for the planned agent
-outage drill of Nov 30: impact, timeline, contributing causes and follow-ups with owners
-([postmortem](../postmortems/2026-11-30-agent-outage-drill.md)). Of its six follow-ups, four are done (including the
-alert checker, running on production since Dec 3); still open are the drill against a deployed agent on the lab, the
-launch-week on-call rotation and renaming the alert app.
-
 ## 3. Something users did that we did not expect
 
 **No external user signed in during launch week** ([TRACTION.md, section 3](TRACTION.md#3-funnel)). We expected
@@ -61,6 +55,11 @@ pin, then the runner's image store). The release was published and deployed afte
 ([release record](../evidence/release/hw3-m2-release-2026-12-02.md)). Next time: a release branch cut a day before the
 deadline, a rehearsal of the full publish-and-deploy path on the lab with that branch, and documentation merged to the
 integration branch only after the release is out.
+
+**Postmortem.** This release delay has a blameless postmortem: impact, timeline, contributing
+causes and follow-ups with owners ([2026-12-02-release-blocked-at-deadline.md](../postmortems/2026-12-02-release-blocked-at-deadline.md),
+by Shini). The planned agent outage drill of Nov 30 has its own
+([2026-11-30-agent-outage-drill.md](../postmortems/2026-11-30-agent-outage-drill.md)).
 
 ## 5. The informed captain reflects on one major decision
 
