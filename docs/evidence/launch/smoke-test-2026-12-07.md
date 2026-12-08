@@ -33,10 +33,21 @@ after approval, and the saved document was verified by reading it back and match
 3. **The CLI menu asks for a raw Trello list id.** "What's missing?" from the menu asks for a 24-character list id; a new
    user has no way to find it without opening the board's JSON. The plain-English request picks the list by name
    instead, so this test used it (owner: Laya).
-4. **Worth keeping:** the `no_trello_list` answer in step 3 told the user exactly what to do, and the list question in
+4. **A typed command went to the agent.** Typing `clear` (meaning "clear the terminal") was sent to the agent as a
+   request; it answered by asking what help was wanted. Harmless, but the CLI could treat common shell words as commands
+   (owner: Laya).
+5. **Worth keeping:** the `no_trello_list` answer in step 3 told the user exactly what to do, and the list question in
    step 4 named every list as board / list.
 
-## Still to do
+## Second run, recorded (about 9:08 PM EST)
 
-- Rerun step 5 with the note at `projects/ATLAS/notes/standup.md` (top level), expecting "1 note".
-- Record the review preparation (steps 6 and 7) for the launch post and as the Demo Day backup.
+The note was copied to `projects/ATLAS/notes/standup.md` at the top level and the earlier review was deleted, so
+`projects/ATLAS/reviews/` started empty. Recording (55 s):
+[s1-prepare-review-2026-12-07.mp4](s1-prepare-review-2026-12-07.mp4); the review preparation part as an animated image:
+[s1-prepare-review-2026-12-07.gif](s1-prepare-review-2026-12-07.gif).
+
+| Step | Expected | Observed |
+| --- | --- | --- |
+| *"What is missing for my ATLAS review?"*, answer *Atlas / To Do* | 1 note and 2 issues | Run `run_794af6de863f415d733b255e7d29d4f8`: "Your ATLAS review has 1 note and 2 open issues. No review meeting is scheduled through this service, which is the only item flagged as missing." |
+| *"Prepare my Friday review for ATLAS"*, answer *Atlas / To Do*, approve with `a` | A proposal with the note and both issues; saved only after approval; verified | Proposal `pr_cbd7191cc1b14bb2aa7984381177fe25` (version 1) showed the whole document: both `[ATLAS]` issues with their Trello ids, no meetings, the note `/projects/ATLAS/notes/standup.md: Login bug blocks the release. Owner: Sam.`, and the agenda. After `a`: `[done] Save /projects/ATLAS/reviews/2026-12-11.md`, "Saved, and checked by reading it back." |
+| Open `projects/ATLAS/reviews/` in Dropbox | The new file with the same content | `2026-12-11.md` appeared and showed the same sections as the proposal |
