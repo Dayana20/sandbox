@@ -145,3 +145,44 @@ def test_a_button_click_is_mapped_from_its_signed_payload(world):
 def test_a_request_without_team_or_user_is_refused(world):
     response = send(world, b"command=%2Fdocagent")
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize("missing", ["X-Slack-Signature", "X-Slack-Request-Timestamp"])
+def test_a_request_missing_its_signature_or_timestamp_is_refused(world, missing):
+    body = command()
+    ts = str(int(world["now"][0]))
+    headers = {"Content-Type": "application/x-www-form-urlencoded", "X-Bot-Secret": BOT,
+               "X-Slack-Request-Timestamp": ts, "X-Slack-Signature": slack_signature(SIGNING, ts, body)}
+    del headers[missing]
+
+    response = world["client"].post("/v1/auth/slack/bot-token", content=body, headers=headers)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthenticated"
+
+
+def test_a_timestamp_from_the_future_is_refused_like_an_old_one(world):
+    response = send(world, command(), timestamp=world["now"][0] + 301)
+    assert response.status_code == 401
+
+
+def test_a_replay_is_still_refused_after_the_api_restarts(world):
+    body = command()
+    ts = world["now"][0]
+    assert send(world, body, timestamp=ts).status_code == 200
+
+    # A new process: fresh state, the same database.
+    restarted = FastAPI()
+    restarted.state.slack_signing_secret = SIGNING
+    restarted.state.slack_bot_api_secret = BOT
+    restarted.state.slack_bot_tokens = SlackBotTokens(world["sessions"], clock=lambda: world["now"][0])
+    restarted.state.slack_allowed_workspace_ids = frozenset({TEAM})
+    restarted.state.slack_sign_in_url = "https://reviews.example/v1/auth/slack/start"
+    restarted.include_router(router)
+    ts_text = str(int(ts))
+    again = TestClient(restarted).post("/v1/auth/slack/bot-token", content=body, headers={
+        "Content-Type": "application/x-www-form-urlencoded", "X-Bot-Secret": BOT,
+        "X-Slack-Request-Timestamp": ts_text, "X-Slack-Signature": slack_signature(SIGNING, ts_text, body),
+    })
+
+    assert again.status_code == 409
