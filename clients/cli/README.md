@@ -178,7 +178,10 @@ Lost device: sign in from a trusted browser, open `/v1/auth/cli` and choose **Si
 
 With sign-in, the menu lists **your** projects (`GET /v1/projects`, from your own Dropbox) and your
 **Trello lists** (`GET /v1/connections/trello/lists`). The chosen list is sent as
-`inputs.trello_list_id`; from the command line use `--list <24-character id>`.
+`inputs.trello_list_id`; from the command line use `--list <24-character id>`. A real server requires
+a list, so the menu never offers to skip it there: if your lists can't be loaded (Trello disconnected,
+or its one-day access expired) it says to reconnect Trello at `/v1/connections` and starts nothing.
+Only the local stack (`--local`) lets you press Enter to skip Trello.
 
 ## Tests
 

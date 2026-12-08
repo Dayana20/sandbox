@@ -397,30 +397,48 @@ class Shell:
             return []
 
     def pick_trello_list(self) -> str | None:
-        """Optional: which Trello list to read issues from. Enter skips it."""
+        """The Trello list to read issues from: its id, "" to skip Trello, or None to stop.
+
+        Only the local stack can skip it. A real server requires a list (#150), so it is never
+        offered as optional there: Enter stops, and a list that can't be loaded says how to fix it.
+        """
+        local = self.is_local()
         try:
             lists = self.api.trello_lists()
-        except ApiError:
-            lists = []
-        if lists:
-            self.ui.print("Your Trello lists:")
-            for number, item in enumerate(lists, start=1):
-                self.ui.print(Text.assemble((f"  {number}  ", "bold cyan"), str(item.get("name")),
-                                            (f"  ({item.get('board')})", "dim")))
+        except ApiError as error:
+            if local:
+                return ""
+            self.ui.print(Text(f"I couldn't load your Trello lists ({error.message}). A review needs one. "
+                               f"Connect or reconnect Trello at {self.config.api_url}/v1/connections, "
+                               "then pick this option again.", style="yellow"))
+            return None
+        if not lists:
+            if local:
+                return ""
+            self.ui.print(Text("Your Trello account has no open lists. Create a list with a card that names the "
+                               "project, then pick this option again.", style="yellow"))
+            return None
+        self.ui.print("Your Trello lists:")
+        for number, item in enumerate(lists, start=1):
+            self.ui.print(Text.assemble((f"  {number}  ", "bold cyan"), str(item.get("name")),
+                                        (f"  ({item.get('board')})", "dim")))
+        if local:
             answer = self.prompt("Which list? (number, or Enter to skip): ")
             if answer.isdigit() and 0 < int(answer) <= len(lists):
                 return str(lists[int(answer) - 1]["id"])
-            return None
-        if self.is_local():
-            return None
-        answer = self.prompt(f"Trello list ID (Enter to skip; find it at {self.config.api_url}/v1/trello-picker): ")
-        return answer or None
+            return ""
+        chosen = self.ask_until_valid("Which list? (number): ", "",
+                                      lambda a: a.isdigit() and 0 < int(a) <= len(lists),
+                                      f"Type a number from 1 to {len(lists)}.")
+        return None if chosen is None else str(lists[int(chosen) - 1]["id"])
 
     def guided_readiness(self) -> int:
         project = self.pick_project()
         if not project:
             return 2
         trello = self.pick_trello_list()
+        if trello is None:
+            return 2
         return self.cmd_readiness([project] + (["--list", trello] if trello else []))
 
     def guided_review(self) -> int:
@@ -436,6 +454,8 @@ class Shell:
             return 2
         args = [project, day]
         trello = self.pick_trello_list()
+        if trello is None:
+            return 2
         if self.prompt("Also put the review meeting on your calendar? \\[y/N]: ").lower() in {"y", "yes"}:
             start_at = self.ask_until_valid("Start time, HH:MM (Enter for 10:00): ", "10:00",
                                             valid_time, "That isn't a time like 14:30.")
