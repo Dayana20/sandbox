@@ -1,6 +1,6 @@
 # Postmortem: the Milestone 2 release was blocked for six hours, Dec 2–3, 2026
 
-**Type:** real incident, blameless. **Author:** Shini. **Reviewed by:** _pending_. **Status:** six fixes done; three
+**Type:** real incident, blameless. **Author:** Shini. **Reviewed by:** Annie Jain (Dec 8). **Part of:** the [retrospective](../launch/RETROSPECTIVE.md), section 4. **Status:** six fixes done; three
 follow-ups open with owners, applied first to the `hw3-m2-1.2.0` release.
 
 Nothing here assigns blame. Every cause below is in the release process or the system, and each fix is a change to
@@ -26,7 +26,7 @@ Milestone 1 service kept answering the whole time.
   and a database backup had been taken and test-restored before the release started.
 - **The launch itself slipped.** The team's attention went to the release that evening, and the launch post was not
   posted to the class during the launch window. The launch-week traction report counts **0 external users**
-  ([TRACTION.md](../launch/TRACTION.md) once #148 is merged). This link is our reading of the timeline, not a
+  ([TRACTION.md](../launch/TRACTION.md)). This link is our reading of the timeline, not a
   measured cause.
 
 ## Timeline (UTC; ET is UTC−5)
