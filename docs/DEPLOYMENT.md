@@ -4,30 +4,33 @@ How the Document Storage API is run on Oracle Cloud (OCI), how to deploy a new v
 
 ## Status of this document
 
-- **Verified on Nov 28, 2026** (on the VM, and from a laptop outside it): Nginx already serves HTTPS on port 443 with a Let's Encrypt certificate for the VM's IP address, forwards to the API container on `127.0.0.1:8000`, and renews the certificate through cron with a reload hook. This was the older deployment, before the changes below.
-- **Added by the revision that rewrote this file, not yet deployed:** the container's port 8000 is private again in `compose.yaml`, the Nginx configuration and the renewal files are kept in `infra/`, Nginx asks for a login on everything except a few public URLs, `GET /` exists, and the deploy workflow checks all of this. An operator has to install the Nginx part by hand before the next deploy ([Operator checklist](#operator-checklist-for-this-revision)). Until that is done, the live service behaves as it did on Nov 28.
-- **Not done:** the final milestone's per-user authentication ([Limits](#limits-of-this-setup)), and anything that is not mentioned in this file. There is no Terraform and no automatic rollback in this repository. Metrics, structured logs and alerts are described in [OBSERVABILITY.md](OBSERVABILITY.md); there is no distributed tracing system.
+- **What runs today (Dec 8, 2026):** the Milestone 2 release [`hw3-m2-1.1.0`](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.1.0) (commit `b24857a`, deployed Dec 7): the API, the agent, PostgreSQL and the Slack bot in four containers, behind the Nginx gateway at `https://syncflow.duckdns.org`, with Slack sign-in and each user's own provider connections. The first Milestone 2 release ([`hw3-m2-1.0.0`](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.0.0)) went live on Dec 3 at 05:08 UTC. Releases are deployed by image digest and rolled back to a recorded digest: [HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract).
+- **Infrastructure as code:** the production VM, its network and its boot volume are in Terraform (`infra/terraform/envs/production`, imported Dec 1 with no change), and a disposable lab environment is created and destroyed from `infra/terraform/envs/disposable` ([HW3-M2-TERRAFORM.md](HW3-M2-TERRAFORM.md)). The Nginx files, the password file and certificate renewal are still installed by hand.
+- **Observability:** metrics on both services, structured logs with a request id, and an alert checker on the VM ([OBSERVABILITY.md](OBSERVABILITY.md), [runbook](runbooks/observability.md)); there is no distributed tracing system.
+- **The rest of this file,** from [Setup (once)](#setup-once) on, is the single-container Milestone 1 setup, verified on Nov 28. It is kept for setting up a new host and for teardown; the Milestone 2 release and rollback follow the release-engineering document above.
 
 ## Quick answers
 
-**Where is the service running?** On one OCI VM named `document-storage-api` (Ubuntu 24.04, VM.Standard.E2.1.Micro, 1 GB of memory, public IP `129.80.227.209`). Nginx runs on the VM itself. The API runs in a Docker container named `document-storage-api`, started from `~/sandbox` on the VM.
+**Where is the service running?** On one OCI VM named `document-storage-api` (Ubuntu 24.04, VM.Standard.E2.1.Micro, 1 GB of memory, public IP `129.80.227.209`). Nginx runs on the VM itself. The containers are `document-storage-api`, `document-storage-agent`, `document-storage-db` and `document-storage-slack`, run from `~/sandbox` on the VM by the release tool.
 
 **How do I access it?** Over HTTPS at `https://syncflow.duckdns.org` (trusted Let's Encrypt certificate). `https://129.80.227.209` keeps working during the move and is served by the same gateway ([Domain name](HW3-M2-DOMAIN-HTTPS.md)). A few URLs are open; everything else needs a login ([Public and protected endpoints](#public-and-protected-endpoints), [Calling the API](#calling-the-api)). Port 8000 is not reachable from outside the VM.
 
-**How do I deploy it?** Merge a reviewed PR into `hw3-milestone1`, then push a tag named `deploy-oci-<something unique>` ([Deploy a new version](#deploy-a-new-version)).
+**How do I deploy it?** Merge a reviewed PR into `hw3-milestone2`; publish the image from the branch tip with the *Publish immutable API image* workflow (a teammate approves it); then run *Deploy verified image digest to OCI* with that SHA and the publication run id ([release engineering](HW3-M2-RELEASE-ENGINEERING.md#every-release)). The tag-based Milestone 1 workflow ([Deploy a new version](#deploy-a-new-version)) is no longer used for releases.
 
-**Where are the logs?** Application: `sudo docker compose logs api`. Nginx: `/var/log/nginx/`. Certificate renewal: `/var/log/letsencrypt/letsencrypt.log` and the cron journal ([Logs and diagnosis](#logs-and-diagnosis)).
+**Where are the logs?** Each container: `sudo docker logs document-storage-api` (or `-agent`, `-db`, `-slack`); what to search for is in the [observability runbook](runbooks/observability.md). Nginx: `/var/log/nginx/`. Alerts fired and cleared: `/home/ubuntu/.docstore/alerts.jsonl`. Certificate renewal: `/var/log/letsencrypt/letsencrypt.log` and the cron journal ([Logs and diagnosis](#logs-and-diagnosis)).
 
 **How do I investigate a failure?** Work from the outside in: the public health check, then the listening ports, Nginx, the container, and last the logs ([Investigating a failure](#investigating-a-failure)).
 
-**How do I roll back or tear it down?** [Roll back](#roll-back) and [Teardown](#teardown). A rollback does not undo documents, events or cards that were already created.
+**How do I roll back or tear it down?** Milestone 2: back to the previous release's recorded image digest with `scripts/deploy_release.py` ([rollback](HW3-M2-RELEASE-ENGINEERING.md#stage-1c-rollback-architecture)); [Teardown](#teardown). A rollback does not undo documents, events or cards that were already created.
 
-## Milestone 2 (not yet deployed)
+## Milestone 2 (deployed Dec 3)
 
-This guide describes what runs today: Milestone 1, one API container. Milestone 2
-adds the agent and PostgreSQL and is released by image digest. Its procedure,
-including the one-way move from this setup, is in
-[HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract).
+Production moved from the single Milestone 1 container to the Milestone 2 release on Dec 3, 2026, 05:08 UTC (deploy
+run 47039934235), and to `hw3-m2-1.1.0` on Dec 7. Milestone 2 adds the agent, PostgreSQL and the Slack bot and is
+released by image digest. Its procedure, including the one-way move from the setup below, is in
+[HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract);
+how the first release was blocked and then deployed is in the
+[postmortem](https://github.com/Dayana20/sandbox/pull/152).
 
 ## How it fits together
 
@@ -213,7 +216,7 @@ TRELLO_LIST_ID=...
 Nginx terminates TLS, asks for the login, and forwards to the container. The whole configuration is `infra/nginx/document-storage.conf`; read its comments, they explain each decision.
 
 An optional, not-yet-deployed Slack session authentication map and its
-prerequisites are documented in [authentication.md](../authentication.md#production-slack-sign-in-not-yet-deployed).
+prerequisites are documented in [authentication.md](../authentication.md#production-slack-sign-in-deployed-dec-3).
 It replaces the existing map only after production session authentication and
 trusted proxy handling have been configured and tested; the default gateway
 continues to require its shared login.

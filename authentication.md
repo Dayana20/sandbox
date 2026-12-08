@@ -138,7 +138,7 @@ page and bearer header; the current Nginx configuration strips Authorization.
 The separate CLI-to-agent integration, agent-to-API routing, and live logout
 replay tests remain pending.
 
-## Production Slack sign-in (not yet deployed)
+## Production Slack sign-in (deployed Dec 3)
 
 Production Slack sign-in is separately gated by `PRODUCTION_SLACK_SIGN_IN=1`.
 It requires `ENV=production`, `AUTH_MODE=session`, PostgreSQL `DATABASE_URL`,

@@ -89,6 +89,12 @@ replaced (`tests/test_agent_production_workflow.py`).
 and a review preparation with the document verified in the user's own Dropbox. If either fails, the decision becomes
 **not ready** until it passes.
 
+**Outcome.** Stage 2 passed on Dec 3: the release was deployed to production at 05:08 UTC, after the blockers in the
+[postmortem](https://github.com/Dayana20/sandbox/pull/152); `hw3-m2-1.1.0` followed on Dec 7. Stage 3 passed on
+Dec 7: a readiness question and a review preparation completed on production with real providers and the real model, and
+the saved document was verified in Dropbox ([smoke test](evidence/launch/smoke-test-2026-12-07.md)). By this rule the
+launch opened on Dec 7; the deployed product was reachable from Dec 3.
+
 **Restrictions:**
 
 - at most 10 simultaneous users, with dedicated test accounts only (Slack test workspace; test Dropbox, Trello and Google
@@ -102,7 +108,7 @@ and a review preparation with the document verified in the user's own Dropbox. I
 
 | Remaining risk | User impact | Owner | Follow-up date |
 | --- | --- | --- | --- |
-| The integrated release is not yet verified on the deployed product: the agent's production path (HTTPS origin from its fixed address, the user's own projects and Trello list; #111) is proven by tests, not yet live | If the deploy or its settings are wrong (`10.254.254.3` missing from `FORWARDED_ALLOW_IPS`, no gateway address in `agent.env`), agent requests fail and users must use the CLI's direct workflow commands | Yashwanth (deploy), Annie (smoke test, stage 3) | Dec 3 |
+| The integrated release is not yet verified on the deployed product: the agent's production path (HTTPS origin from its fixed address, the user's own projects and Trello list; #111) is proven by tests, not yet live | If the deploy or its settings are wrong (`10.254.254.3` missing from `FORWARDED_ALLOW_IPS`, no gateway address in `agent.env`), agent requests fail and users must use the CLI's direct workflow commands | Yashwanth (deploy), Annie (smoke test, stage 3) | **Closed Dec 7**: the agent's production path works live ([smoke test](evidence/launch/smoke-test-2026-12-07.md)) |
 | Real-model latency: p95 20.6 s on Dec 1, 4.1 s in the Dec 2 re-run (one run of 35, probably a different Dropbox account, so not a new baseline); target 5 s | Users may wait up to about 20 s with no progress shown | Annie (measure on the deployed product), Laya (show a "working" state in the client) | Dec 6 |
 | Capacity on the 1 GB VM, measured with PostgreSQL and the agent on the disposable VM ([HW3-M2-CAPACITY.md](HW3-M2-CAPACITY.md)), **with controlled providers and the scripted model, not real providers or a real model**: the declared load passes with about 2 times of margin; the limits are CPU and large uploads, not memory. Admission refusals take 0.3 to 0.9 s (median) on the VM, not 8 ms; a retry of an accepted request could be refused with `429` when tested (fixed in `ad6ecb3`, not re-measured on the VM) | Slow answers if the launch restrictions are not kept (files over 10 MiB, more than about 6 req/s); no out-of-memory kill or restart occurred in the whole run | Yashwanth, Annie | Re-measure on the deployed release with real providers and the real model, Dec 4 |
 | Backup restore not yet run by a non-author (Shini's re-test on Dec 1 at schema 0006 passed: about 11 s to recover, about 1 s of data lost) | Until someone other than the author restores it, the recovery steps are unproven for the team | Yashwanth (restore on the test VM), Shini (support) | Dec 3 |
