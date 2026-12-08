@@ -45,9 +45,9 @@ Trello shows *Needs reconnecting*: click **Reconnect**.
 
 The agent reviews one project at a time, named by a short key such as `ATLAS`.
 
-- **Notes, in Dropbox.** Connecting Dropbox created a folder for our app under **Apps** in your
-  Dropbox. Inside it, create `projects/ATLAS/notes/` and put one or two text or Markdown files
-  there (meeting notes, a status update).
+- **Notes, in Dropbox.** At the top level of your Dropbox (not inside **Apps**), create
+  `projects/ATLAS/notes/` and put one or two text or Markdown files there (meeting notes, a
+  status update).
 - **Issues, in Trello.** On any board, in a list you choose, add a card or two whose **title
   contains the key**, e.g. `[ATLAS] Fix the login bug`. Only open cards whose title names the
   project are counted.
@@ -79,7 +79,7 @@ From the menu:
 2. **Prepare a review**: pick the project, the list and a date. You see each step (notes, issues,
    meetings) finish, then the **whole proposed document** and where it would be saved.
 3. Type **a** to approve, **r** to reject, or **l** to decide later. On approve it saves
-   `projects/ATLAS/reviews/<date>.md` in your Dropbox app folder, reads it back to check it, and
+   `projects/ATLAS/reviews/<date>.md` in your Dropbox, reads it back to check it, and
    says *Saved, and checked by reading it back*. Open it in Dropbox to see it.
 
 You can also ask in plain English, for example *What is missing for my ATLAS review?* or

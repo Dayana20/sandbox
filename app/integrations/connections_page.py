@@ -4,23 +4,31 @@ It only calls the existing endpoints: GET /v1/me for the CSRF token,
 GET /v1/connections/<provider> for each status, and
 POST /v1/connections/<provider>/start, whose authorization_url it opens.
 After allowing access, the provider returns here with ?connected=<provider>,
-which shows a short confirmation. Slack sign-in also lands here.
+which shows a short confirmation. Slack sign-in also lands here, so a
+browser that is not signed in is sent to sign in and comes back.
 A provider whose routes are not mounted (its flag is off) shows as unavailable.
 """
 
 import secrets
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from app.auth.errors import Unauthenticated
 from app.auth.slack import current_session
 
 router = APIRouter(prefix="/v1", tags=["Provider connections"])
 
 
 @router.get("/connections", response_class=HTMLResponse)
-def connections_page(request: Request) -> HTMLResponse:
-    current_session(request)
+def connections_page(request: Request) -> Response:
+    try:
+        current_session(request)
+    except Unauthenticated:
+        # Sign-in finishes on this page (app/auth/slack.py), so one click brings the user back.
+        return RedirectResponse(
+            "/v1/auth/slack/start", status_code=303, headers={"Cache-Control": "no-store"}
+        )
     nonce = secrets.token_urlsafe(24)
     html = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">

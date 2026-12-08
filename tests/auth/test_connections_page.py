@@ -40,8 +40,12 @@ def client(monkeypatch):
         yield c
 
 
-def test_the_page_needs_a_signed_in_browser(client):
-    assert client.get("/v1/connections").status_code == 401
+def test_a_signed_out_browser_is_sent_to_sign_in(client):
+    response = client.get("/v1/connections", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/v1/auth/slack/start"
+    assert response.headers["cache-control"] == "no-store"
+    assert "Connect your accounts" not in response.text
 
 
 def test_the_page_offers_a_button_for_each_provider(client):
