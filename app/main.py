@@ -16,7 +16,7 @@ from sqlalchemy.exc import ArgumentError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api.router import api_router
+from app.api.router import api_router, legacy_router
 from app.auth.errors import AuthError
 from app.core.config import settings
 from app.dependencies import get_document_storage
@@ -409,6 +409,10 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(api_router)
+    # Any container on the API's networks (the agent's included) reaches the API without the gateway, so a
+    # route that only the gateway's login protects is not mounted at all with production sign-in.
+    if not settings.production_slack_sign_in or settings.legacy_shared_routes:
+        app.include_router(legacy_router)
 
     if settings.local_slack_sign_in or settings.production_slack_sign_in:
         from app.auth.slack import LocalSlackStore, create_slack_oauth, router as slack_router

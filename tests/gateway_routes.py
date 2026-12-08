@@ -2,7 +2,8 @@
 
 Plain data, so the gateway tests can run without the app's dependencies.
 `tests/test_gateway_routes.py` fails when the application, in production
-session mode with every sign-in route mounted, has a route that is not listed
+session mode with every sign-in route and the Milestone 1 routes mounted
+(`LEGACY_SHARED_ROUTES=1`), has a route that is not listed
 here, so adding a route means deciding, on purpose, who authenticates it. The
 Nginx config itself does the opposite: a route it does not know needs the
 gateway login (infra/nginx/document-storage.conf).

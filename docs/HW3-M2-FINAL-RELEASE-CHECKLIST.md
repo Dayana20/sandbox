@@ -61,6 +61,7 @@ The core release does not depend on any of these.
 - [ ] M1 running with the first-deployment file; data stack `0011`; gateway installed (12.6 to 12.8)
 - [ ] Fail-closed deployment finalized; trust rebaselined and proven (13.2 to 13.4, G8)
 - [ ] Providers one at a time; production gate rows with two users (13.5, 13.7, G9)
+- [ ] From `hw3-m2-1.2.0`: the agent's internal check finds no legacy route on the lab and production, `404 route absent` twice and `[]` (10.8, 13.3, matrix `ISO-09`)
 - [ ] First production backup and off-host copy (12.9)
 - [ ] GitHub Release; freeze lifted (16)
 
