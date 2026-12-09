@@ -24,8 +24,8 @@ Milestone 1 service kept answering the whole time.
   storage API. Slack sign-in, provider connections and the agent were not available.
 - **No data was lost or at risk.** Every failure stopped before anything was replaced. Production `/health` stayed `200`,
   and a database backup had been taken and test-restored before the release started.
-- **The launch itself slipped.** The team's attention went to the release that evening, and the launch post was not
-  posted to the class during the launch window. The launch-week traction report counts **0 external users**
+- **The launch itself slipped.** The team's attention went to the release that evening, and the
+  [launch post](https://nyu-cwf8604.slack.com/archives/C0C13TUUZJ5/p1796351407856339) reached the class's #general channel only on Dec 3 at 9:30 PM ET, a day into the launch window. The launch-week traction report counts **0 external users**
   ([TRACTION.md](../launch/TRACTION.md)). This link is our reading of the timeline, not a
   measured cause.
 

@@ -58,13 +58,16 @@ requests and knew the expected answers.
 **Where people stopped:** no external person reached the first step. In the window there were **18 Slack sign-in
 starts; 4 completed** (the team account's sessions) and **14 did not**. An unfinished sign-in leaves no user record, so
 it cannot be tied to a person. All 14 fall within the production deployment and the team's own connection steps (Dec 3,
-05:00 to 06:00 UTC, and Dec 3, 22:00 to Dec 4, 03:00 UTC), so they are most likely team checks, not abandoned external
-users. This is an inference from the times, not a logged fact.
+05:00 to 06:00 UTC, and Dec 3, 22:00 to Dec 4, 03:00 UTC), so most are likely team checks. The launch post went out at
+Dec 4, 02:30 UTC, inside the second window, so a start after that time could also be a classmate who did not finish. The
+records cannot tell them apart; this is an inference from the times, not a logged fact.
 
-**Why the funnel is empty.** Sign-in is limited to one Slack workspace (`SLACK_ALLOWED_WORKSPACE_IDS`), and the
-workspace invite went only to course staff, in the Milestone 2 submission: the release was deployed after the Dec 2
-deadline under an extension, and the launch post was not posted to the class during the window. A classmate could not
-have signed in without that invite.
+**Why the funnel is empty.** The [launch post](https://nyu-cwf8604.slack.com/archives/C0C13TUUZJ5/p1796351407856339), with the workspace invite, went to the class's #general channel
+on Dec 3 at 9:30 PM ET (Dec 4, 02:30 UTC), a day after the release went live and with three days of the window left.
+Sign-in is limited to our Slack workspace (`SLACK_ALLOWED_WORKSPACE_IDS`), so a classmate first had to join it, then sign
+in, connect three accounts and install the terminal client. No one outside the team completed the first of those steps.
+The data cannot say which step stopped them; the smoke test found that the setup steps themselves had problems (section
+8, item 3).
 
 ## 4. Coming back
 
@@ -103,7 +106,7 @@ Dec 1, 2026 ([COST.md](../COST.md)):
 
 ## 8. What we do with this
 
-1. Post the launch post with the recording and the workspace invite, so classmates and staff can sign in.
+1. Reply to the launch post with the recording of the key scenario (the post itself had none) and the fixes since Dec 3.
 2. Ask the assigned reviewing teams and course staff to run S1 once before Demo Day, and rerun `traction.sql` with
    `until` set to the day after, team accounts excluded.
 3. Fix the onboarding findings from the smoke test first (Dropbox folder in the getting-started page, the
