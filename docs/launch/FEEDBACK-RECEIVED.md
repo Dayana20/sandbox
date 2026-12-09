@@ -36,10 +36,11 @@ disposition below, was answered on the issue and closed, and carries the `launch
 - **What the records say.** Preparing a review by asking the agent is the key scenario and the Demo Day live run
   ([DEMO-DAY.md](DEMO-DAY.md)). The numbered menu and the Slack bot's fixed workflow do not use the model and kept working,
   and the reviewer finished a review that way, so no one lost work.
-- **Strongest objection.** Do not touch production on Demo Day: 1.2.0 had just passed its acceptance checks (runbook 13.3
-  and ISO-09), and any change on the server puts that verified state at risk. Demo the numbered menu instead, which needs
-  no model. Considered by the captain; no reviewer raised it.
+- **Strongest objection (raised by Annie).** Do not touch production on Demo Day: 1.2.0 had just passed its acceptance
+  checks (runbook 13.3 and ISO-09), and any change on the server puts that verified state at risk. Demo the numbered menu,
+  which needs no model, and show the Dec 7 recording of the agent path
+  ([s1-prepare-review-2026-12-07.mp4](../evidence/launch/s1-prepare-review-2026-12-07.mp4)) instead.
 - **Decision.** Replace the key, as a configuration change only: no new image, no redeployment, the release unchanged.
-- **Trade-off.** A change to production after acceptance, in exchange for the key scenario working as designed. It was
-  limited to the model key, and the reporter's own steps were rerun afterwards.
+- **Trade-off.** A change to production after acceptance, in exchange for the key scenario working live as designed,
+  rather than a recording of it. It was limited to the model key, and the reporter's own steps were rerun afterwards.
 - **Why it stands.** The rerun passed. The menu remains the fallback if the model provider fails again.
