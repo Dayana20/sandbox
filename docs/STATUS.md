@@ -26,6 +26,7 @@ How launch-week values are collected: `python -m scripts.observability.status --
 | --- | --- | --- | --- | --- |
 | Nov 30 (planned drill) | Agent unavailable (simulated, local) | about 2 min | deliberate stop | [link](postmortems/2026-11-30-agent-outage-drill.md) |
 | Dec 2–3 (real) | Launch week opened on the Milestone 1 service: no Slack sign-in, provider connections or agent until the release was deployed. Nothing lost; the Milestone 1 API stayed up | about 5.5 h after the 6:30 PM ET deadline (live 12:08 AM ET Dec 3) | Six release blockers found one at a time on the first end-to-end run of the release path | [link](postmortems/2026-12-02-release-blocked-at-deadline.md) |
+| Dec 9 (real) | Requests in plain English to the agent failed with `401 expired_secret_key`. Sign-in, connections, the numbered menu and the Slack bot's fixed workflow kept working | Started between Dec 8, 21:23 UTC (last reading: 0 failed model calls) and Dec 9, 05:15 UTC (first report); fixed by 14:43 UTC | The model provider key on the server expired; replaced as a configuration change, no redeployment | none; [#163](https://github.com/Dayana20/sandbox/issues/163) |
 
 **Defects found in launch week** (not outages):
 
