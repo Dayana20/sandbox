@@ -7,6 +7,8 @@ team and course staff, never into a public issue.
 
 | Assigned team | Product | Reviewers | Issues filed | Scenarios tried | Words |
 | --- | --- | --- | --- | --- | --- |
+| Team 6 | Meeting Prep | Dayana | [#255](https://github.com/FaizalJnu/OSPSD-TEAM-6/issues/255), [#256](https://github.com/FaizalJnu/OSPSD-TEAM-6/issues/256); one problem sent privately to the team and course staff | Prepare a review from open issues, approve, reject, prepare by hand (did not complete; reported privately) | 240 |
+| Team 2 | Kickoff Handoff | Dayana | [#143](https://github.com/Airbus-A330/OSPSD-Team-2/issues/143), [#144](https://github.com/Airbus-A330/OSPSD-Team-2/issues/144) | Plan a kickoff from the Assistant: blocked at the Trello step in two runs (recorded in #143) | 298 |
 
 ## Template for each issue
 
