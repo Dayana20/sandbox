@@ -1033,11 +1033,14 @@ for method, path in (("GET", "/files/metadata"), ("POST", "/workflows/meeting"))
 curl -s http://127.0.0.1:8000/openapi.json | python3 -c 'import json,sys; print(sorted(p for p in json.load(sys.stdin)["paths"] if p.startswith(("/files", "/workflows/"))))'
 ```
 
-Go: all `200`; identity equals the manifest; three containers; both rollback tags; 20 of 20; authenticated provider check `200`;
+Go: `200` for everything except the agent's `/` (`8001 /`), which is `404` because the agent has no root route (it was the same
+at 1.1.0); identity equals the manifest; four containers healthy (`document-storage-api`, `-agent`, `-slack`, `-db`; three
+without the Slack bot); both rollback tags; 20 of 20; authenticated provider check `200`;
 for `1.2.0` and later, `404 route absent` twice and `[]`. **`ROUTE PRESENT` or a non-empty list is a security stop:** the
 agent can reach the shared accounts again; check `LEGACY_SHARED_ROUTES` in the API's environment, then roll back by digest
 (15) if it is not set.
-Expected while fail-closed: `https://$PROD_DOMAIN/v1/auth/slack/start` is refused by the API (`403`).
+`https://$PROD_DOMAIN/v1/auth/slack/start`: `302` to Slack once sign-in is active; `403` (refused by the API)
+only while still fail-closed, before activation (13.4).
 
 ### 13.4 Trust: discover, rebaseline once, prove
 
