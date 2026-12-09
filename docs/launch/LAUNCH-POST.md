@@ -29,7 +29,8 @@ it is saved to your Dropbox and checked by reading it back.
 - At most about 10 people at once; documents of 10 MiB or less.
 - Trello access lasts one day; reconnect from the Connect page after that.
 - Every review and readiness question reads **one Trello list you choose**; the agent or the CLI asks which one, and there is no
-  skipping it on the real server.
+  skipping it on the real server. In Slack, add `--list <Trello list id>` to `/docagent readiness` and `/docagent review`
+  (signed in, `https://syncflow.duckdns.org/v1/connections/trello/lists` shows each list's id).
 - The agent sees only meetings it scheduled itself (the shared calendar contract cannot list a calendar).
 - Answers take about 5 to 20 seconds.
 
