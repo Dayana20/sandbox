@@ -1142,7 +1142,14 @@ finalized is a manual emergency procedure (stop the M2 containers, check out `48
 # [Git Bash] the tag must NOT start with deploy-oci-
 gh release create hw3-m2-<version> --target "$RELEASE_SHA" --title "HW3 Milestone 2: <version>" --notes-file release-notes.md
 gh release upload hw3-m2-<version> "release-$PUBLISH_RUN_ID/release-manifest.json"
+# From 1.2.0: the terminal client, built at RELEASE_SHA, with its checksums
+git checkout "$RELEASE_SHA" && python scripts/build_cli_release.py dist/cli
+gh release upload hw3-m2-<version> dist/cli/*
 ```
+
+The version in `clients/cli/pyproject.toml` must equal the release's (`1.2.0` for `hw3-m2-1.2.0`); the script refuses to
+build when the client would print another one. Copy the release's section of [CHANGELOG.md](../CHANGELOG.md) into the
+notes. Then check the getting-started install command from a clean terminal: it downloads the wheel from this release.
 
 Notes (sanitized): commit, image reference by digest, image ID, publication and deployment run ids, migration head `0011`, matrix
 summary, known limitations (checklist section 4), rollback identity. Then lift the freeze; merge the evidence PRs and #112 if held.

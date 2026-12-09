@@ -57,12 +57,16 @@ The agent reviews one project at a time, named by a short key such as `ATLAS`.
 ## 4. Install and open the terminal client
 
 ```bash
-uv tool install "git+https://github.com/Dayana20/sandbox@hw3-milestone2#subdirectory=clients/cli"
+uv tool install https://github.com/Dayana20/sandbox/releases/download/hw3-m2-1.2.0/documentagent-1.2.0-py3-none-any.whl
 documentagent
 ```
 
-The first command installs `documentagent` once; from then on, open it from any terminal with
-`documentagent`. It connects to **https://syncflow.duckdns.org** by itself. No `uv`? Install it
+The first command installs `documentagent` once from the
+[1.2.0 release](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.2.0): the same file works on macOS, Linux and
+Windows, and `uv` fetches the Python version it needs. From then on, open it from any terminal with
+`documentagent`. To check the download, compare its SHA-256 with `SHA256SUMS` on the release page
+(`shasum -a 256 <file>` on macOS and Linux, `Get-FileHash <file>` in PowerShell). What changed in each release:
+[CHANGELOG.md](../CHANGELOG.md). It connects to **https://syncflow.duckdns.org** by itself. No `uv`? Install it
 with `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS, Linux) or
 `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"` (Windows), then open a new terminal.
 
