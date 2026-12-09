@@ -47,6 +47,12 @@ STATUS_STYLE: dict[str, tuple[str, str]] = {
     "cancelled": ("cancelled", "yellow"),
 }
 
+# Tool error codes that mean "the user has to choose", not "something broke" -> what to show.
+NEEDS_CHOICE: dict[str, str] = {
+    "trello_list_required": "which Trello list to read",
+    "ambiguous_project": "which project you mean",
+}
+
 # Workflow, proposal or run status -> (tag, style, plain-English meaning)
 OVERALL: dict[str, tuple[str, str, str]] = {
     "running": ("working", "cyan", "Still working."),
@@ -113,11 +119,17 @@ def agent_step_line(step: dict[str, Any]) -> Text:
     """One agent tool call: [done] Check notes, issues and meetings."""
     tool, outcome = str(step.get("tool", "?")), str(step.get("outcome", "?"))
     label, style = STATUS_STYLE.get(outcome, (outcome, ""))
+    code = step.get("error_code")
+    if code in NEEDS_CHOICE:
+        # Nothing failed: the tool refused to guess and the agent is about to ask (launch smoke test).
+        label, style = "needs your choice", "yellow"
     line = Text("  ")
     line.append_text(tag(label, style))
     line.append(f" {TOOL_LABELS.get(tool, tool)}")
-    if step.get("error_code"):
-        line.append(f" ({step['error_code']})", style="red")
+    if code in NEEDS_CHOICE:
+        line.append(f": {NEEDS_CHOICE[code]}", style="yellow")
+    elif code:
+        line.append(f" ({code})", style="red")
     return line
 
 
