@@ -1,7 +1,9 @@
 # Launch post
 
-The text for the class Slack channel, kept here so the submission can link it. When it is posted, add the date and the
-link to the message here; the recording of the key scenario goes in `docs/evidence/launch/`.
+The text for the class Slack channel, kept here so the submission can link it. **Posted** by Dayana in the class's #general
+channel on Dec 3, 2026, at 9:30 PM ET: [the message](https://nyu-cwf8604.slack.com/archives/C0C13TUUZJ5/p1796351407856339) (it carries the workspace invite, which stays out of this
+public repository). The posted message had no recording; the recording of the key scenario, made on Dec 7, is
+[s1-prepare-review-2026-12-07.mp4](../evidence/launch/s1-prepare-review-2026-12-07.mp4) and goes out as a reply to the post.
 
 ---
 
@@ -26,6 +28,8 @@ it is saved to your Dropbox and checked by reading it back.
 
 - At most about 10 people at once; documents of 10 MiB or less.
 - Trello access lasts one day; reconnect from the Connect page after that.
+- Every review and readiness question reads **one Trello list you choose**; the agent or the CLI asks which one, and there is no
+  skipping it on the real server.
 - The agent sees only meetings it scheduled itself (the shared calendar contract cannot list a calendar).
 - Answers take about 5 to 20 seconds.
 

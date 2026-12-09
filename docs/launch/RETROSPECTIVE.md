@@ -32,9 +32,10 @@ would have shown all three blockers two days earlier.
 ## 3. Something users did that we did not expect
 
 **No external user signed in during launch week** ([TRACTION.md, section 3](TRACTION.md#3-funnel)). We expected
-classmates to try the product once it was deployed; the funnel stopped before sign-in, because sign-in is limited to one
-Slack workspace and the invite was not shared with the class in the window. Of 18 Slack sign-in starts, 14 did not
-complete, all during the team's own deployment and connection hours.
+classmates to try the product once the [launch post](https://nyu-cwf8604.slack.com/archives/C0C13TUUZJ5/p1796351407856339) with the workspace invite reached #general (Dec 3, 9:30 PM
+ET). None completed sign-in in the three days left. Of 18 Slack sign-in starts, 14 did not complete, almost all during the
+team's own deployment and connection hours. Joining a second Slack workspace, signing in, connecting three accounts and
+installing a terminal client is a long path before the first result.
 
 The closest evidence of real use is the team's launch smoke test on production
 ([smoke-test-2026-12-07.md](../evidence/launch/smoke-test-2026-12-07.md)). Two things there were not in our scenarios:
@@ -74,4 +75,4 @@ Trello list choice (10/10).
 - **What I would decide differently, given launch week:** the guard worked: on production, 8 of 9 runs asked
   instead of guessing, and code refused to guess in 7 (team runs). But no outside user reached it, and the smoke test's
   problems were all in setup (the Dropbox folder, the raw Trello list id, a list question shown as `[failed]`). I would
-  keep the guard and put the next day of effort into onboarding and the invite, before any further guard.
+  keep the guard and put the next day of effort into onboarding (fewer steps before the first result), before any further guard.
