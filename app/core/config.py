@@ -82,8 +82,9 @@ class Settings:
 
     app_name: str = os.getenv(
         "APP_NAME",
-        "Document Storage Service",
+        "Project Review Agent",
     )
+    app_version: str = os.getenv("APP_VERSION", "1.2.1")
 
     calendar_impl: str = os.getenv(
         "CALENDAR_IMPL",
