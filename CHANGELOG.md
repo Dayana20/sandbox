@@ -4,6 +4,32 @@ Releases of the Project Review Agent, newest first. Each is a GitHub Release on 
 built from. The terminal client (`documentagent`) is attached to each release from 1.2.0 on as a wheel that installs on
 macOS, Linux and Windows, with `SHA256SUMS` to check the download.
 
+## hw3-m2-1.2.1
+
+Not yet released. Fixes from Team 6's launch feedback ([#169](https://github.com/Dayana20/sandbox/issues/169)).
+
+**Terminal client 1.2.1**
+
+- The welcome screen counts a service that asks for sign-in as up, like "Check the services"; it no longer says the
+  agent is down when you are signed out.
+- Signed out on the real server, commands point to Slack sign-in (`/login` or menu 1), not to the local dev sign-in.
+- `/files` and `/meeting` use the Milestone 1 routes that production no longer serves (#157): on the real server they say
+  so instead of failing, and they are left out of `/help` and the menu.
+
+**API and gateway**
+
+- A browser opening `https://syncflow.duckdns.org/` is sent to the Connect page (Slack sign-in when signed out); API
+  clients still get the JSON status.
+- `/docs` and `/openapi.json` are titled "Project Review Agent" with the release version.
+- The gateway no longer shows the nginx version in error pages or the `Server` header (`server_tokens off`).
+
+**Web and documentation**
+
+- The Connect page installs the client from the release wheel, says how to fix `documentagent: command not found`, and
+  says that Google Calendar access lasts seven days while the Google app is in testing.
+- The getting-started page and the launch post say the same, and the launch post says a review meeting is scheduled only
+  when you give a start and end time.
+
 ## hw3-m2-1.2.0
 
 **Security**

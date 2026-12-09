@@ -39,7 +39,8 @@ Google Calendar and Trello, each with its status and a **Connect** button.
    how to install the terminal client (step 4).
 
 Come back to this page at any time to check all three. Trello access lasts one day; after that
-Trello shows *Needs reconnecting*: click **Reconnect**.
+Trello shows *Needs reconnecting*: click **Reconnect**. Google Calendar access lasts seven days while our Google app is
+in testing mode; after that, click **Reconnect** next to Google Calendar.
 
 ## 3. Give it a project to review (Dropbox and Trello)
 
@@ -68,7 +69,8 @@ Windows, and `uv` fetches the Python version it needs. From then on, open it fro
 (`shasum -a 256 <file>` on macOS and Linux, `Get-FileHash <file>` in PowerShell). What changed in each release:
 [CHANGELOG.md](../CHANGELOG.md). It connects to **https://syncflow.duckdns.org** by itself. No `uv`? Install it
 with `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS, Linux) or
-`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"` (Windows), then open a new terminal.
+`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"` (Windows), then open a new terminal. If the terminal
+says `documentagent` is not found after the install, run `uv tool update-shell` and open a new terminal.
 
 You see a welcome screen and a numbered menu. Choose **1 (sign in)**: your browser opens, sign in
 with Slack and click **Authorize**. The terminal then says you are signed in. Your sign-in is kept

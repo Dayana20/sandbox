@@ -6,4 +6,4 @@ issue tracker or the database directly, never holds provider tokens, and
 holds no product rules: approvals are shown here but enforced by the API.
 """
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"

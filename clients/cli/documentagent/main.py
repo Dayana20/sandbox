@@ -2,7 +2,7 @@
 
     documentagent                      open the interactive session (the deployed product)
     documentagent --local              the same, against clients/cli/dev/local_stack.py
-    documentagent login alice          sign in (dev sign-in)
+    documentagent login                sign in with Slack
     documentagent ask "..."            one request to the agent, then exit
     documentagent readiness ATLAS      fixed workflow, no AI, saves nothing
     documentagent review ATLAS 2026-12-05   fixed workflow, no AI, asks before saving
@@ -22,7 +22,7 @@ from documentagent.shell import Shell
 
 # one-shot command -> (positional args, help)
 ONE_SHOT: dict[str, tuple[list[str], str]] = {
-    "login": (["name?"], "Sign in (dev sign-in)"),
+    "login": (["name?"], "Sign in with Slack (a name on the local stack)"),
     "logout": ([], "Sign out on this device"),
     "whoami": ([], "Show who the server thinks you are"),
     "readiness": (["project"], "What's missing for a review (no AI, saves nothing)"),
@@ -31,8 +31,8 @@ ONE_SHOT: dict[str, tuple[list[str], str]] = {
     "reject": (["proposal_id"], "Reject a proposed change"),
     "runs": (["id"], "Show a workflow, agent run or proposal"),
     "cancel": (["id"], "Cancel an agent run or a waiting workflow"),
-    "files": (["folder?"], "List files in your Dropbox"),
-    "meeting": (["title", "start", "end"], "Milestone 1 workflow: event, notes, issue"),
+    "files": (["folder?"], "List files in your Dropbox (local stack only)"),
+    "meeting": (["title", "start", "end"], "Milestone 1 workflow (local stack only)"),
     "health": ([], "Check the API and agent are reachable"),
 }
 

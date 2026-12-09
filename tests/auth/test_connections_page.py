@@ -107,6 +107,8 @@ def test_the_page_guides_a_new_user(client):
     # Once all three are connected: how to install and open the terminal client.
     assert 'id="done" hidden' in page
     assert "uv tool install" in page and "documentagent" in page
+    assert "releases/download/" in page and "git+" not in page
+    assert "uv tool update-shell" in page and "seven days" in page
 
 
 def test_a_provider_returns_to_the_page_with_its_name(client):

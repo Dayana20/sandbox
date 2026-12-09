@@ -50,16 +50,20 @@ pre { background: #f2f2f2; padding: .75rem; overflow-x: auto; }
 <p>The Project Review Agent reads your notes from Dropbox, your issues from Trello and the
 review meetings it scheduled in Google Calendar. Connect all three, then go back to the
 terminal client. Each button takes you to that provider to allow access, then back here.</p>
+<p>Trello access lasts one day and Google Calendar access seven days (the Google app is in
+testing); after that, come back here and click <strong>Reconnect</strong>.</p>
 <p id="notice" class="notice" role="status" hidden></p>
 <ul id="providers"></ul>
 <p id="status" role="status"></p>
 <section id="done" hidden>
 <h2>All set</h2>
 <p>All three accounts are connected. Next, open the terminal client. Install it once:</p>
-<pre>uv tool install "git+https://github.com/Dayana20/sandbox@hw3-milestone2#subdirectory=clients/cli"</pre>
+<pre>uv tool install https://github.com/Dayana20/sandbox/releases/download/hw3-m2-1.2.0/documentagent-1.2.0-py3-none-any.whl</pre>
 <p>then run <code>documentagent</code>, choose <strong>1 (sign in)</strong> and try
 <em>Prepare my Friday review for ATLAS</em>. No <code>uv</code>? See
-<a href="https://docs.astral.sh/uv/getting-started/installation/">how to install it</a>.</p>
+<a href="https://docs.astral.sh/uv/getting-started/installation/">how to install it</a>.
+If the terminal then says <code>documentagent</code> is not found, run <code>uv tool update-shell</code>
+and open a new terminal.</p>
 </section>
 </main><script nonce="NONCE">
 const PROVIDERS = [["dropbox", "Dropbox"], ["calendar", "Google Calendar"], ["trello", "Trello"]];

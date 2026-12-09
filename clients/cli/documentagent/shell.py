@@ -78,6 +78,7 @@ DEV_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 CLI_TOKEN = re.compile(r"sfcli_[A-Za-z0-9_-]{43}")
 TRELLO_LIST_ID = re.compile(r"[0-9a-f]{24}")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+LOCAL_ONLY_COMMANDS = {"files", "meeting"}
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # ASCII digits only: \d also matches other scripts' digits
 # Final statuses that mean "it ended the way the user asked" (exit code 0).
 # Typed out of habit (launch smoke test: "clear" went to the agent as a question).
@@ -300,6 +301,9 @@ class Shell:
             try:
                 service.health(timeout=3.0)
             except ApiError as error:
+                if error.status == 401:
+                    # The deployed gateway wants a sign-in first; it answered, so the service is up.
+                    continue
                 down.append(f"{label} ({error.code})")
         if not down:
             return Text("Everything's awake and ready. ✨", style="green")
@@ -325,7 +329,7 @@ class Shell:
                 ("Check the services", "Are the API and the agent running?", lambda: self.cmd_health([])),
                 ("Help", "Every command, for people who like typing", lambda: self.cmd_help([])),
             ]
-        return [
+        items = [
             ("What's missing?", "Check a project's notes, issues and meetings. Saves nothing", self.guided_readiness),
             ("Prepare a review", "Build the review document; you approve before it's saved", self.guided_review),
             ("Ask in plain English", "Let the agent work it out, e.g. \"Prepare my Friday review\"", self.guided_ask),
@@ -336,6 +340,9 @@ class Shell:
             ("Sign out", f"Signed in as {self.session['email']}", self.guided_logout),
             ("Help", "Every command, for people who like typing", lambda: self.cmd_help([])),
         ]
+        if not self.is_local():
+            items = [item for item in items if item[0] != "Browse files"]
+        return items
 
     def show_menu(self) -> None:
         table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 2))
@@ -514,7 +521,9 @@ class Shell:
         self.ui.print("[bold]Or use the fixed workflow[/] (no AI): [cyan]/readiness ATLAS[/], "
                       "[cyan]/review ATLAS 2026-12-05[/]\n")
         self.ui.print("[bold]Commands[/]")
-        for command in self.commands.values():
+        for name, command in self.commands.items():
+            if name in LOCAL_ONLY_COMMANDS and not self.is_local():
+                continue
             self.ui.print(Text.assemble(("  " + command.usage.ljust(44), "cyan"), command.summary))
         self.ui.print(f"\n[dim]Connected to {self.config.api_url} (agent {self.config.agent_url}). "
                       "Start with --local for the services on this computer, "
@@ -522,6 +531,11 @@ class Shell:
         return 0
 
     # --- account ----------------------------------------------------------------
+
+    def sign_in_hint(self) -> str:
+        if self.is_local():
+            return "Run /login <name> first."
+        return "Run /login (or pick Sign in from the menu) to sign in with Slack."
 
     def is_local(self) -> bool:
         """The local stack (dev sign-in) rather than a real server."""
@@ -894,7 +908,17 @@ class Shell:
 
     # --- other ------------------------------------------------------------------------
 
+    def local_only(self, name: str) -> bool:
+        """/files and /meeting use the Milestone 1 routes, which only the local stack serves."""
+        if self.is_local():
+            return True
+        self.ui.print(f"[yellow]/{name} only works on the local stack (documentagent --local).[/] "
+                      "On the deployed product, use /readiness or /review.")
+        return False
+
     def cmd_files(self, args: list[str]) -> int:
+        if not self.local_only("files"):
+            return 2
         path = args[0] if args else "/"
         with self.ui.working("Loading files..."):
             files = self.api.list_files(path)
@@ -902,6 +926,8 @@ class Shell:
         return 0
 
     def cmd_meeting(self, args: list[str]) -> int:
+        if not self.local_only("meeting"):
+            return 2
         if len(args) != 3:
             self.ui.print(Text("Times are RFC 3339 with an offset, e.g. 2026-11-27T10:00:00-05:00", style="dim"))
             return self.usage("meeting")
@@ -940,7 +966,7 @@ class Shell:
     def require_login(self) -> bool:
         if self.session:
             return True
-        self.ui.print("[yellow]You're not signed in.[/] Run /login <name> first.")
+        self.ui.print(f"[yellow]You're not signed in.[/] {self.sign_in_hint()}")
         return False
 
     def ask_until_valid(self, text: str, default: str, check: Callable[[str], bool], problem: str,

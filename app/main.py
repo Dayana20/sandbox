@@ -396,7 +396,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
+        version=settings.app_version,
         # Served by app.api.routes.docs_page, which adds the gateway login
         # the default page cannot send. The OpenAPI document is unchanged.
         docs_url=None,

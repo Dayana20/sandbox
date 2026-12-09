@@ -25,7 +25,7 @@ class ApiError(Exception):
 NEXT_STEPS: dict[str, str] = {
     # Execution API (app/main.py ERRORS, app/errors.py, app/auth/errors.py)
     "invalid_request": "Check the values you entered (/help shows the format) and try again.",
-    "unauthenticated": "You're not signed in, or your session ended. Run /login.",
+    "unauthenticated": "You're not signed in, or your session ended. Run /login (or pick Sign in from the menu).",
     "forbidden": "Your account isn't allowed to do that.",
     "permission_denied": "The provider refused access. Check that your account can use that folder or board.",
     "not_found": "That item doesn't exist, or it belongs to another user. Check the ID and try again.",

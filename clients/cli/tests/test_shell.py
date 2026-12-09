@@ -572,3 +572,39 @@ def test_questions_that_start_like_english_still_go_to_the_agent() -> None:
     assert not looks_like_shell("What's missing for ATLAS?")
     assert not looks_like_shell("clear the review notes for ATLAS")  # only a bare "clear" clears
     assert looks_like_shell("LS")
+
+
+def deployed_shell(routes: Routes) -> tuple[Shell, Terminal]:
+    terminal = Terminal()
+    shell = Shell(Config("https://reviews.example", "https://reviews.example/agent"), MemoryStore(),
+                  ui=terminal.ui, transport=httpx.MockTransport(routes), sleep=lambda _: None, poll_interval=0)
+    return shell, terminal
+
+
+def test_gateway_asking_for_sign_in_counts_as_up_on_the_welcome_screen() -> None:
+    routes = Routes()
+    routes.on("GET", "/health", lambda r: respond(401, {"error": {"code": "unauthenticated", "message": "x"}}))
+    routes.on("GET", "/agent/health", lambda r: respond(401, {"error": {"code": "unauthenticated", "message": "x"}}))
+    shell, _ = deployed_shell(routes)
+
+    assert "Everything's awake and ready" in shell.service_mood().plain
+
+
+def test_signed_out_hint_points_to_slack_sign_in_on_a_real_server() -> None:
+    shell, terminal = deployed_shell(Routes())
+
+    assert shell.handle("/readiness ATLAS") == 1
+    out = terminal.read()
+    assert "sign in with Slack" in out and "/login <name>" not in out
+
+
+def test_milestone_one_commands_are_local_only_on_a_real_server() -> None:
+    shell, terminal = deployed_shell(Routes())
+
+    assert shell.handle("/files") == 2
+    assert shell.handle('/meeting "Atlas" 2026-12-05T10:00:00-05:00 2026-12-05T11:00:00-05:00') == 2
+    assert "only works on the local stack" in terminal.read()
+
+    shell.handle("/help")
+    help_text = terminal.read()
+    assert "/readiness" in help_text and "/files" not in help_text and "/meeting" not in help_text
