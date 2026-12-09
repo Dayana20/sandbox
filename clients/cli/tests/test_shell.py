@@ -525,3 +525,50 @@ def test_guided_review_reasks_a_date_with_non_ascii_digits(cli: Cli) -> None:
     assert code == 0
     assert "That isn't a date like 2026-12-05." in out
     assert REVIEW_PATH in cli.stack.storage.files
+
+
+# --- launch smoke test (docs/evidence/launch/smoke-test-2026-12-07.md) -----------
+
+
+def test_a_question_from_a_tool_reads_as_needs_your_choice_not_failed() -> None:
+    from documentagent.formatter import agent_step_line
+
+    asked = agent_step_line({"tool": "review_readiness", "outcome": "error", "error_code": "trello_list_required"})
+    assert "[needs your choice]" in asked.plain and "which Trello list" in asked.plain
+    assert "failed" not in asked.plain and "trello_list_required" not in asked.plain
+
+    broken = agent_step_line({"tool": "review_readiness", "outcome": "error", "error_code": "invalid_arguments"})
+    assert "[failed]" in broken.plain and "(invalid_arguments)" in broken.plain
+
+
+def test_clear_clears_the_screen_instead_of_asking_the_agent(stack: Stack) -> None:
+    cli = Cli(stack, [])  # a scripted model with no turns: anything sent to the agent would fail
+    cli.login()
+    code, out = cli.run("clear")
+    assert code == 0 and cli.shell.last_item is None  # no agent run was started
+
+
+def test_terminal_commands_are_not_sent_to_the_agent(stack: Stack) -> None:
+    cli = Cli(stack, [])
+    cli.login()
+    for line in ("ls", "cd ~/notes", "git status"):
+        code, out = cli.run(line)
+        assert code == 2 and "looks like a terminal command" in out
+    assert cli.shell.last_item is None
+
+
+def test_shell_words_are_still_answers_when_the_agent_asked_something(stack: Stack) -> None:
+    cli = Cli(stack, [[call("ask_user", question="Which folder?")], [ModelTurn(text="OK, ls.")]])
+    cli.login()
+    cli.run("Where are my notes?")
+
+    code, out = cli.run("ls")
+    assert code == 0 and "OK, ls." in out
+
+
+def test_questions_that_start_like_english_still_go_to_the_agent() -> None:
+    from documentagent.shell import looks_like_shell
+
+    assert not looks_like_shell("What's missing for ATLAS?")
+    assert not looks_like_shell("clear the review notes for ATLAS")  # only a bare "clear" clears
+    assert looks_like_shell("LS")

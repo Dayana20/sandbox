@@ -80,6 +80,10 @@ TRELLO_LIST_ID = re.compile(r"[0-9a-f]{24}")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # ASCII digits only: \d also matches other scripts' digits
 # Final statuses that mean "it ended the way the user asked" (exit code 0).
+# Typed out of habit (launch smoke test: "clear" went to the agent as a question).
+CLEAR_WORDS = {"clear", "cls"}
+SHELL_WORDS = {"ls", "cd", "pwd", "git", "sudo", "mkdir", "rm", "cp", "mv", "vim", "nano",
+               "pip", "pip3", "python", "python3", "uv", "docker", "npm", "brew", "documentagent"}
 GOOD_ENDINGS = {"completed", "verified_completed", "rejected", "awaiting_approval", "awaiting_clarification"}
 
 
@@ -97,6 +101,13 @@ class Ui:
         if self._ask is not None:
             return self._ask(prompt)
         return self.console.input(prompt)
+
+    def clear(self) -> None:
+        """Like the terminal's own clear: blank the screen and its scroll-back."""
+        self.console.clear()
+        if self.console.is_terminal:
+            self.console.file.write("\033[3J")
+            self.console.file.flush()
 
     @contextmanager
     def working(self, message: str) -> Iterator[None]:
@@ -214,6 +225,14 @@ class Shell:
                 return self.run_command(line[1:])
             if not self.clarifying_run and (line.isdigit() or line.lower() in {"m", "menu"}):
                 return self.choose(line)
+            if not self.clarifying_run and line.strip().lower() in CLEAR_WORDS:
+                self.ui.clear()
+                return 0
+            if not self.clarifying_run and looks_like_shell(line):
+                self.ui.print(Text("That looks like a terminal command, so I didn't send it to the agent. "
+                                   "Leave with /quit to use your terminal, or type a question or a menu number.",
+                                   style="yellow"))
+                return 2
             return self.ask(line)
         except ApiError as error:
             self.show_error(error)
@@ -1011,3 +1030,9 @@ def normal_time(text: str) -> str:
 def valid_minutes(text: str) -> bool:
     """A whole number of minutes from 5 to 480, ASCII digits only (str.isdigit() also accepts e.g. '²')."""
     return re.fullmatch(r"[0-9]{1,3}", text) is not None and 5 <= int(text) <= 480
+
+
+def looks_like_shell(line: str) -> bool:
+    """A terminal command typed into the shell by habit, e.g. "ls" or "cd ~/notes"."""
+    words = line.split()
+    return bool(words) and words[0].lower() in SHELL_WORDS
