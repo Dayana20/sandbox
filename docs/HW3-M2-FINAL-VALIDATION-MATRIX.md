@@ -123,3 +123,11 @@ reviewed; then a **separate** publication, lab test and production deployment.
 | Isolation | ISO-01 to 05, 07 | ISO-06, 08 | Fake providers; Sim | Two real users |
 | Agent | AGT-01, 08 | AGT-03 to 07 | Sim; former `xfail`s pass | Signed-in runs with real providers |
 | Observability | OBS-01, 02, 09 | OBS-06 | Local drills; Phase 2 | Drill by a non-author; stop switches on a host |
+
+## 8. Browser onboarding (added 2026-12-09)
+
+Added after the plan above: the new-user pages from #147, live since `hw3-m2-1.2.0`.
+
+| ID | Env | Objective | Steps | Expected | Evidence | On failure | Existing evidence | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ONB-01 M | Prod | A new browser session reaches the Connect page and finishes setup | `[browser]` private window: `https://<origin>/v1/connections` signed out; sign in with Slack; reconnect an expired provider (Trello) | Signed out: sent to Slack sign-in, not raw JSON. After sign-in: **Connect your accounts**, not JSON. Each provider shows its status. After a reconnect: "✓ Trello connected." and, with all three connected, the **All set** box | Notes only | Dayana | Tests (#147, the signed-out redirect); local click-through on the PR branch | 2026-12-09, Prod `4c93749` (`hw3-m2-1.2.0`, image ID `4f885976`): **pass**. Dayana, private window, her own Slack login: all five steps matched the expected results. The reconnect used her main Trello account. Not tested: a first-time user with no provider connected, and the Calendar reconnect |
