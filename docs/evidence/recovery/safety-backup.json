@@ -1,0 +1,8 @@
+{
+ "backup_id": "docstore-20261201T231633Z-7e895d22",
+ "size_bytes": 240586,
+ "schema": "0006",
+ "tool": "scripts/db/backup.sh (Shini)",
+ "verification": "restored by scripts/db/restore.sh into a scratch container on an internal network; every table's baseline rows and the canary records hash the same as the baseline; the scratch container was removed",
+ "not_claimed": "No restoration time or data-loss window (RPO/RTO) was measured: the database was tiny and the restore targeted a scratch copy, not the live database. The private key stays on the disposable VM and is not in the repository."
+}

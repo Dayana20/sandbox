@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars (ignored by Git). Everything below is a placeholder.
+
+region              = "us-ashburn-1"
+compartment_ocid    = "ocid1.compartment.oc1..REPLACE_ME"
+availability_domain = "xxxx:US-ASHBURN-AD-2"
+image_ocid          = "ocid1.image.oc1.iad.REPLACE_ME"
+
+environment_name = "rehearsal-1"
+owner            = "your-name"
+purpose          = "rollback rehearsal"
+expires_on       = "2026-12-05"
+
+ssh_source_cidr     = "198.51.100.7/32"
+ssh_authorized_keys = ["ssh-ed25519 AAAA...REPLACE_ME disposable"]
+
+# Set only after checking quota and cost.
+# cost_and_quota_reviewed = true

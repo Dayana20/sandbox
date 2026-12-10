@@ -4,23 +4,33 @@ How the Document Storage API is run on Oracle Cloud (OCI), how to deploy a new v
 
 ## Status of this document
 
-- **Verified on Nov 28, 2026** (on the VM, and from a laptop outside it): Nginx already serves HTTPS on port 443 with a Let's Encrypt certificate for the VM's IP address, forwards to the API container on `127.0.0.1:8000`, and renews the certificate through cron with a reload hook. This was the older deployment, before the changes below.
-- **Added by the revision that rewrote this file, not yet deployed:** the container's port 8000 is private again in `compose.yaml`, the Nginx configuration and the renewal files are kept in `infra/`, Nginx asks for a login on everything except a few public URLs, `GET /` exists, and the deploy workflow checks all of this. An operator has to install the Nginx part by hand before the next deploy ([Operator checklist](#operator-checklist-for-this-revision)). Until that is done, the live service behaves as it did on Nov 28.
-- **Not done:** the final milestone's per-user authentication ([Limits](#limits-of-this-setup)), and anything that is not mentioned in this file. There is no Terraform, no automatic rollback, no metrics and no tracing in this repository.
+- **What runs today (Dec 8, 2026):** the Milestone 2 release [`hw3-m2-1.1.0`](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.1.0) (commit `b24857a`, deployed Dec 7): the API, the agent, PostgreSQL and the Slack bot in four containers, behind the Nginx gateway at `https://syncflow.duckdns.org`, with Slack sign-in and each user's own provider connections. The first Milestone 2 release ([`hw3-m2-1.0.0`](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.0.0)) went live on Dec 3 at 05:08 UTC. Releases are deployed by image digest and rolled back to a recorded digest: [HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract).
+- **Infrastructure as code:** the production VM, its network and its boot volume are in Terraform (`infra/terraform/envs/production`, imported Dec 1 with no change), and a disposable lab environment is created and destroyed from `infra/terraform/envs/disposable` ([HW3-M2-TERRAFORM.md](HW3-M2-TERRAFORM.md)). The Nginx files, the password file and certificate renewal are still installed by hand.
+- **Observability:** metrics on both services, structured logs with a request id, and an alert checker on the VM ([OBSERVABILITY.md](OBSERVABILITY.md), [runbook](runbooks/observability.md)); there is no distributed tracing system.
+- **The rest of this file,** from [Setup (once)](#setup-once) on, is the single-container Milestone 1 setup, verified on Nov 28. It is kept for setting up a new host and for teardown; the Milestone 2 release and rollback follow the release-engineering document above.
 
 ## Quick answers
 
-**Where is the service running?** On one OCI VM named `document-storage-api` (Ubuntu 24.04, VM.Standard.E2.1.Micro, 1 GB of memory, public IP `129.80.227.209`). Nginx runs on the VM itself. The API runs in a Docker container named `document-storage-api`, started from `~/sandbox` on the VM.
+**Where is the service running?** On one OCI VM named `document-storage-api` (Ubuntu 24.04, VM.Standard.E2.1.Micro, 1 GB of memory, public IP `129.80.227.209`). Nginx runs on the VM itself. The containers are `document-storage-api`, `document-storage-agent`, `document-storage-db` and `document-storage-slack`, run from `~/sandbox` on the VM by the release tool.
 
-**How do I access it?** Over HTTPS at `https://129.80.227.209`. A few URLs are open; everything else needs a login ([Public and protected endpoints](#public-and-protected-endpoints), [Calling the API](#calling-the-api)). Port 8000 is not reachable from outside the VM.
+**How do I access it?** Over HTTPS at `https://syncflow.duckdns.org` (trusted Let's Encrypt certificate). `https://129.80.227.209` keeps working during the move and is served by the same gateway ([Domain name](HW3-M2-DOMAIN-HTTPS.md)). A few URLs are open; everything else needs a login ([Public and protected endpoints](#public-and-protected-endpoints), [Calling the API](#calling-the-api)). Port 8000 is not reachable from outside the VM.
 
-**How do I deploy it?** Merge a reviewed PR into `hw3-milestone1`, then push a tag named `deploy-oci-<something unique>` ([Deploy a new version](#deploy-a-new-version)).
+**How do I deploy it?** Merge a reviewed PR into `hw3-milestone2`; publish the image from the branch tip with the *Publish immutable API image* workflow (a teammate approves it); then run *Deploy verified image digest to OCI* with that SHA and the publication run id ([release engineering](HW3-M2-RELEASE-ENGINEERING.md#every-release)). The tag-based Milestone 1 workflow ([Deploy a new version](#deploy-a-new-version)) is no longer used for releases.
 
-**Where are the logs?** Application: `sudo docker compose logs api`. Nginx: `/var/log/nginx/`. Certificate renewal: `/var/log/letsencrypt/letsencrypt.log` and the cron journal ([Logs and diagnosis](#logs-and-diagnosis)).
+**Where are the logs?** Each container: `sudo docker logs document-storage-api` (or `-agent`, `-db`, `-slack`); what to search for is in the [observability runbook](runbooks/observability.md). Nginx: `/var/log/nginx/`. Alerts fired and cleared: `/home/ubuntu/.docstore/alerts.jsonl`. Certificate renewal: `/var/log/letsencrypt/letsencrypt.log` and the cron journal ([Logs and diagnosis](#logs-and-diagnosis)).
 
 **How do I investigate a failure?** Work from the outside in: the public health check, then the listening ports, Nginx, the container, and last the logs ([Investigating a failure](#investigating-a-failure)).
 
-**How do I roll back or tear it down?** [Roll back](#roll-back) and [Teardown](#teardown). A rollback does not undo documents, events or cards that were already created.
+**How do I roll back or tear it down?** Milestone 2: back to the previous release's recorded image digest with `scripts/deploy_release.py` ([rollback](HW3-M2-RELEASE-ENGINEERING.md#stage-1c-rollback-architecture)); [Teardown](#teardown). A rollback does not undo documents, events or cards that were already created.
+
+## Milestone 2 (deployed Dec 3)
+
+Production moved from the single Milestone 1 container to the Milestone 2 release on Dec 3, 2026, 05:08 UTC (deploy
+run 47039934235), and to `hw3-m2-1.1.0` on Dec 7. Milestone 2 adds the agent, PostgreSQL and the Slack bot and is
+released by image digest. Its procedure, including the one-way move from the setup below, is in
+[HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract);
+how the first release was blocked and then deployed is in the
+[postmortem](https://github.com/Dayana20/sandbox/pull/152).
 
 ## How it fits together
 
@@ -45,11 +55,17 @@ Consumer ──HTTPS :443──> OCI network rules ──> VM firewall ──> N
 | Deploy pipeline | GitHub Actions | `.github/workflows/deploy-oci.yml` |
 | Test pipeline | GitHub Actions | `.github/workflows/ci.yml` (tests, lint, types, Docker build, shared conformance suite) |
 
-The API has no caller authentication of its own. The login lives in Nginx and is a stopgap ([Limits](#limits-of-this-setup)); use test accounts only.
+The default deployment relies on Nginx Basic authentication. The gateway also
+lets the application's own sign-in routes (selected `/v1` routes and the agent's
+run routes) through without it; they work only when the API runs with production
+sign-in enabled, and it is not a complete production flow until verified on the
+lab ([HW3-M2-GATEWAY-AUTH.md](HW3-M2-GATEWAY-AUTH.md),
+[authentication.md](../authentication.md)).
+Legacy provider routes remain behind the Nginx login; use test accounts only.
 
 ## Public and protected endpoints
 
-Base URL: `https://129.80.227.209`.
+Base URL: `https://syncflow.duckdns.org`. The older `https://129.80.227.209` answers the same routes with the same rules until every client has moved ([HW3-M2-DOMAIN-HTTPS.md](HW3-M2-DOMAIN-HTTPS.md)). The examples below that still use the address work as written.
 
 **Open, no login:**
 
@@ -199,6 +215,12 @@ TRELLO_LIST_ID=...
 
 Nginx terminates TLS, asks for the login, and forwards to the container. The whole configuration is `infra/nginx/document-storage.conf`; read its comments, they explain each decision.
 
+An optional, not-yet-deployed Slack session authentication map and its
+prerequisites are documented in [authentication.md](../authentication.md#production-slack-sign-in-deployed-dec-3).
+It replaces the existing map only after production session authentication and
+trusted proxy handling have been configured and tested; the default gateway
+continues to require its shared login.
+
 **Install.** The commands below use Ubuntu's `sites-available` and `sites-enabled` layout. The config needs the TLS certificate to exist already, so on a **new** VM do the next section first.
 
 ```bash
@@ -219,6 +241,8 @@ sudo rm /etc/nginx/sites-enabled/<the old link, if it has another name>
 `git fetch` and `git show` do not touch the checked-out files, so they do not upset the deploy pipeline's "clean working tree" check.
 
 **Another IP address.** Change the two `server_name 129.80.227.209;` lines to the new address. If the certificate has a different name than `docstore-ip`, change the two `/etc/letsencrypt/live/docstore-ip/` lines as well. Nothing else in the file depends on the address. Then update the address in this document, `docs/HW3-M1-EVIDENCE.md` and the GitHub `OCI_HOST` secret.
+
+**The domain name.** `infra/nginx/document-storage-domain.conf` adds `syncflow.duckdns.org` as a second 443 server, with its own certificate, next to the file above. It needs that certificate first, and it is not part of the bootstrap script: a VM without the certificate is unaffected. Install it, issue the certificate and verify it as in [HW3-M2-DOMAIN-HTTPS.md](HW3-M2-DOMAIN-HTTPS.md).
 
 **The login (password file).** The file must exist before Nginx reloads, or no protected request can succeed (they get 401, or 403 if a login is sent; nothing reaches the API). Passwords are typed at a prompt, never on the command line and never in git:
 
@@ -288,7 +312,7 @@ sudo chown root:root /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh && su
 
 Both are plain LF text (`.gitattributes` keeps them so; a CRLF in the hook would stop it working). The hook is committed with the executable bit.
 
-**How renewal works.** The cron line runs at 01:17, 09:17 and 17:17 every day, as root: `certbot renew --cert-name docstore-ip --quiet`. Certbot only renews a certificate that is close to its end, so most runs do nothing. The certificate inspected on Nov 28 expires on Dec 5, a week later, so there is little slack: a renewal that stops working shows up as an expired certificate within days. Running the check three times a day means a failed attempt is retried within hours. After a real renewal, Certbot runs every script in `renewal-hooks/deploy/`. This one runs `nginx -t`, then `systemctl reload nginx`: the reload is skipped if the configuration is invalid (`set -e`), and a reload does not drop connections. Nginx never restarts or stops.
+**How renewal works.** There are two certificates: `docstore-ip` (the address, a short-lived certificate of about a week, renewed from the window Let's Encrypt suggests) and `docstore-domain` (`syncflow.duckdns.org`, 90 days). The cron file has one line for each, as root, three times a day: `certbot renew --cert-name docstore-ip --quiet` at 01:17, 09:17 and 17:17, and the same for `docstore-domain` at 01:47, 09:47 and 17:47. Each names its certificate, so the expired test certificate `docstore-ip-stage` is never touched, and the two runs are 30 minutes apart so they do not hold Certbot's lock together. When run without a terminal, Certbot waits a random time of up to about eight minutes before it starts, so a run takes several minutes. Certbot only renews a certificate that is close to its end, so most runs do nothing. The certificate inspected on Nov 28 expires on Dec 5, a week later, so there is little slack: a renewal that stops working shows up as an expired certificate within days. **Verified:** the address certificate was renewed by the scheduled job on 2026-12-02 (valid 2026-12-02 00:25 to 2026-12-08 16:25 UTC, read-only host inspection); check `certbot certificates` again before 2026-12-08. Running the check three times a day means a failed attempt is retried within hours. After a real renewal, Certbot runs every script in `renewal-hooks/deploy/`. This one runs `nginx -t`, then `systemctl reload nginx`: the reload is skipped if the configuration is invalid (`set -e`), and a reload does not drop connections. Nginx never restarts or stops.
 
 **Is it set up and running?**
 
@@ -320,7 +344,7 @@ echo | openssl s_client -connect 129.80.227.209:443 2>/dev/null | openssl x509 -
 **Testing renewal safely.** Never test by forcing a real renewal; that uses Let's Encrypt's rate limits and replaces the live certificate.
 
 - Check the hook on its own. It validates the config and does a graceful reload, which changes no certificate: `sudo sh /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh`.
-- A dry run talks to Let's Encrypt's **staging** server and does not replace the live certificate: `sudo /opt/certbot/bin/certbot renew --cert-name docstore-ip --dry-run`. Two cautions. A dry run **skips deploy hooks** (it prints that), so it says nothing about the reload. And whether staging accepts this IP certificate has not been tried from this repository: if the dry run fails, read `/var/log/letsencrypt/letsencrypt.log` before concluding that the real renewal is broken.
+- A dry run talks to Let's Encrypt's **staging** server and does not replace the live certificate: `sudo /opt/certbot/bin/certbot renew --cert-name docstore-domain --dry-run --run-deploy-hooks` (and the same with `docstore-ip`). Without `--run-deploy-hooks` a dry run skips the deploy hooks, so it says nothing about the reload; with it, the hook runs `nginx -t` and a graceful reload. Both certificates passed a dry run on Dec 1 ([record](HW3-M2-DOMAIN-HTTPS.md#verification-results)). If one fails, read `/var/log/letsencrypt/letsencrypt.log` before concluding that the real renewal is broken. Expect it to sit for several minutes at the start: that is the random delay above.
 - The best evidence is the real thing: after a renewal, `certbot certificates` shows a new expiry, the public check above shows the same date, and the log shows the hook ran.
 
 **If the certificate expired or is about to.** Clients will see a certificate error; do not ask them to turn verification off. Work through this list:

@@ -1,0 +1,246 @@
+{
+ "label": "baseline",
+ "taken_at": "2026-12-01T23:14:16Z",
+ "t0": "2026-12-01T23:14:16.158584Z",
+ "release": {
+  "known_good": {
+   "deployment_id": "rehearsal-1",
+   "git_commit_sha": "cb35988e4aac6bb6d59120b11bbe496a2496e424",
+   "image_id": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d",
+   "image_digest": "sha256:042a9453253279b1dc44d670519fe31e576d768a2fed2613e8a15e0752a22b90",
+   "status": "succeeded",
+   "rehearsal": true,
+   "rebaselined_by": "rehearsal-cap-restore-1"
+  },
+  "current_is_known_good": true,
+  "last_outcome": {
+   "deployment_id": "rehearsal-1",
+   "result": "succeeded",
+   "rollback_result": null,
+   "host_recovery": null,
+   "external_recovery_verification": null
+  },
+  "compatibility_id": "sha256:6f77d1c29c967b243b714a15562952e21213f4c6616142b1d050e7e3356944c2",
+  "fingerprints": {
+   "runtime_configuration_fingerprint": "hmac-sha256:434da485b9bb4fbc8d8c6d13fa3ceab8f9ec8dea1b7f2a2c9efb7fc95b535f02",
+   "agent_configuration_fingerprint": "hmac-sha256:385c73003bb18893bd6e452e28caa6019b1228ce732789a963c7fff80a237b88",
+   "compose_file_sha256": "07a55a59086a611fdbef03c25a20227c2fa8d62bca0d6c7e6289fa278ae983bd"
+  },
+  "history": [
+   "rehearsal-1",
+   "rehearsal-cap-restore-1",
+   "rehearsal-restore-1"
+  ]
+ },
+ "containers": {
+  "document-storage-api": {
+   "state": "running",
+   "health": "healthy",
+   "restarts": 0,
+   "oom_killed": "false",
+   "started_at": "2026-12-01T21:51:35.722945117Z",
+   "image_id": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d",
+   "image_reference": "localhost:5000/rehearsal/document-storage@sha256:042a9453253279b1dc44d670519fe31e576d768a2fed2613e8a15e0752a22b90",
+   "memory_limit": 536870912,
+   "pids_limit": 128,
+   "compose_config_hash": "d3fc70d5c0f3f74e",
+   "container_id": "5b7ef5c35cff"
+  },
+  "document-storage-agent": {
+   "state": "running",
+   "health": "healthy",
+   "restarts": 0,
+   "oom_killed": "false",
+   "started_at": "2026-12-01T21:52:33.028280171Z",
+   "image_id": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d",
+   "image_reference": "localhost:5000/rehearsal/document-storage@sha256:042a9453253279b1dc44d670519fe31e576d768a2fed2613e8a15e0752a22b90",
+   "memory_limit": 201326592,
+   "pids_limit": 128,
+   "compose_config_hash": "7c2fd298d4713548",
+   "container_id": "0327df4b71ec"
+  },
+  "document-storage-db": {
+   "state": "running",
+   "health": "healthy",
+   "restarts": 0,
+   "oom_killed": "false",
+   "started_at": "2026-12-01T15:05:45.436285221Z",
+   "image_id": "sha256:fa7e2700e906190f900a3c9d47e87f9032cfa38b60d9ac25129a357f85c2da8c",
+   "image_reference": "postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73",
+   "memory_limit": 201326592,
+   "pids_limit": 64,
+   "compose_config_hash": "9133f28f85c4ce9c",
+   "container_id": "eb64615fd63c"
+  }
+ },
+ "database": {
+  "revision": "0006",
+  "tables": [
+   "agent_runs",
+   "alembic_version",
+   "approvals",
+   "audit_events",
+   "auth_sessions",
+   "proposals",
+   "provider_connections",
+   "provider_oauth_transactions",
+   "slack_identities",
+   "slack_oauth_transactions",
+   "tracked_events",
+   "users",
+   "workflow_steps",
+   "workflows"
+  ],
+  "per_table": {
+   "agent_runs": {
+    "at_or_before_t0": {
+     "rows": 493,
+     "md5": "a34b5443a70bcf30e8104b5342763435"
+    },
+    "canary": {
+     "rows": 2,
+     "md5": "2ef834081c1d62ab099a783c86bf186a"
+    },
+    "rows_now": 493
+   },
+   "approvals": {
+    "at_or_before_t0": {
+     "rows": 3,
+     "md5": "5999537b3f599db5bf57fe647e46c27d"
+    },
+    "canary": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "rows_now": 3
+   },
+   "audit_events": {
+    "at_or_before_t0": {
+     "rows": 675,
+     "md5": "aa6e82d1a4c0c76c28d25bb77ba8fb0d"
+    },
+    "canary": {
+     "rows": 3,
+     "md5": "8be42d8ebd1472784791c3fdf33d005a"
+    },
+    "rows_now": 675
+   },
+   "auth_sessions": {
+    "at_or_before_t0": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "canary": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "rows_now": 0
+   },
+   "proposals": {
+    "at_or_before_t0": {
+     "rows": 3,
+     "md5": "b89d55d55ea58f4c2a5f482188edd1fa"
+    },
+    "canary": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "rows_now": 3
+   },
+   "provider_connections": {
+    "at_or_before_t0": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "canary": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "rows_now": 0
+   },
+   "provider_oauth_transactions": {
+    "at_or_before_t0": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "canary": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "rows_now": 0
+   },
+   "slack_identities": {
+    "at_or_before_t0": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "canary": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "rows_now": 0
+   },
+   "slack_oauth_transactions": {
+    "at_or_before_t0": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "canary": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "rows_now": 0
+   },
+   "tracked_events": {
+    "at_or_before_t0": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "canary": {
+     "rows": 0,
+     "md5": "-"
+    },
+    "rows_now": 0
+   },
+   "users": {
+    "at_or_before_t0": {
+     "rows": 184,
+     "md5": "353fa1b58951c8e0c753463eb255e9b8"
+    },
+    "canary": {
+     "rows": 3,
+     "md5": "2885dfaecf296bd0e8666eaa8d6d4875"
+    },
+    "rows_now": 184
+   },
+   "workflow_steps": {
+    "at_or_before_t0": {
+     "rows": 2034,
+     "md5": "46bd6eb79d26adfb7ab997e5f4483a38"
+    },
+    "canary": {
+     "rows": 18,
+     "md5": "ab6e875b2f8c8e13a292bde0bb6f64b7"
+    },
+    "rows_now": 2034
+   },
+   "workflows": {
+    "at_or_before_t0": {
+     "rows": 678,
+     "md5": "0aa1d82940f08cb66ff81e7406a2733c"
+    },
+    "canary": {
+     "rows": 6,
+     "md5": "885812fc9fa9e660ce0e209ddc7335f4"
+    },
+    "rows_now": 678
+   }
+  }
+ },
+ "host": {
+  "mem_available_mib": 553,
+  "swap_used_mib": 276,
+  "disk_free_gib": 41.5,
+  "load1": 0.29
+ }
+}
