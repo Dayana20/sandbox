@@ -4,7 +4,8 @@
 `https://syncflow.duckdns.org`. **Owner of this report:** Annie. **Query run:** Dec 8, 2026, on the production database
 (Yashwanth).
 
-**Result: no classmate or course-staff member used the product during launch week.** Production has two accounts, both
+**Result: no classmate or course-staff member used the product during launch week.** The first outside users came on
+Dec 9, after the window; what they did is in [section 9](#9-after-the-window-the-first-outside-users-dec-9). Production has two accounts, both
 the team's. Every number below is reported with its denominator; where the denominator is 0, the rate is not computed.
 
 Every number comes from the production database through [`traction.sql`](../../scripts/observability/traction.sql)
@@ -76,7 +77,7 @@ External: 0 of 0 active people. Team, through Dec 8: 1 of 2 accounts had two or 
 
 ## 5. What users said
 
-Launch-feedback issues as of Dec 7: **0**. Observations from the team's own launch smoke test are recorded in
+Launch-feedback issues as of Dec 7: **0**. Four were filed on Dec 9 (section 9). Observations from the team's own launch smoke test are recorded in
 [smoke-test-2026-12-07.md](../evidence/launch/smoke-test-2026-12-07.md) and are not counted as usage.
 
 ## 6. Model cost
@@ -111,3 +112,24 @@ Dec 1, 2026 ([COST.md](../COST.md)):
    `until` set to the day after, team accounts excluded.
 3. Fix the onboarding findings from the smoke test first (Dropbox folder in the getting-started page, the
    `[failed]` label on the list question, the raw Trello list id in the CLI menu): they sit before the first success.
+
+## 9. After the window: the first outside users (Dec 9)
+
+Two people outside the team used the deployed product on Dec 9 by following only the launch post and the
+getting-started page. What they did comes from the issues they filed, not from a database query, so this section has no
+rates.
+
+| Who | What they did | Where they stopped | Issues |
+| --- | --- | --- | --- |
+| An outside reviewer (GitHub `peoplepeople000`), about 05:00 UTC | Installed the CLI from the release, signed in with Slack, connected Dropbox, Trello and Calendar, added an ATLAS note and card, asked *"Prepare my Friday review for ATLAS"*, then prepared a review from the numbered menu, approved it and checked the document in Dropbox | The plain-English request failed with `401 expired_secret_key` (our model key had expired). Sign-in ended on a JSON page, and the Connect page returned `502` twice during the 1.2.0 deployment | [#163](https://github.com/Dayana20/sandbox/issues/163), [#164](https://github.com/Dayana20/sandbox/issues/164), [#165](https://github.com/Dayana20/sandbox/issues/165) |
+| Faiz (Team 6), 22:15 to 22:25 UTC | Installed the CLI from the release on Linux and macOS, checked its SHA-256, tried every CLI command and every API path signed out | Before sign-in: the welcome screen said the agent was down, the sign-in hint named the dev sign-in, the home page was raw JSON, and `documentagent` was not on the macOS PATH | [#169](https://github.com/Dayana20/sandbox/issues/169) |
+
+**Against the brief's metrics.** S1, one outside attempt: finished through the menu, not through the agent. The
+approval guardrail held for an outside user: nothing was saved until the reviewer approved, and the saved document
+matched the preview. S2 and S3 had no outside attempts.
+
+**What it shows.** Both users reached the product only once a reviewing team was assigned to it, which supports
+section 3: distribution, not the product, was the first bottleneck. Every problem they hit sat before or around the
+first result (sign-in, setup, an expired key, install), none in the review itself. All four issues have a decision in
+[FEEDBACK-RECEIVED.md](FEEDBACK-RECEIVED.md); the model key was replaced the same day and the sign-in page fix was
+already in 1.2.0.

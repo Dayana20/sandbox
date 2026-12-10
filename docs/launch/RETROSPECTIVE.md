@@ -46,6 +46,11 @@ The closest evidence of real use is the team's launch smoke test on production
 - **A shell command was typed as a request.** `clear` was sent to the agent, which asked what help was wanted. The CLI
   treats every line as a request.
 
+When outside users did arrive, on Dec 9 ([TRACTION.md, section 9](TRACTION.md#9-after-the-window-the-first-outside-users-dec-9)),
+one more thing surprised us: **when the agent failed, the reviewer finished the job through the numbered menu** and
+approved a review without the model. We built the menu as a fallback for us, not as a path we expected users to choose.
+It is why the expired model key (#163) cost a scenario but not a user.
+
 ## 4. One change to how we would plan the work
 
 **Freeze the release branch before publishing, and keep evidence and documentation changes off it.** On Dec 2 the
