@@ -1,26 +1,29 @@
-# Demo Day plan (Dec 9): three minutes
+# Demo Day: the product demo video
 
-Rubric 15: who and which task in the first 30 seconds; the insight; a live run on the deployed agent with the result
-verified; one launch-week observation and the decision it led to; then questions, where every member explains what they
-built and how they checked it.
+**Recording:** https://youtu.be/jdWoG4s6LXA (three minutes). We submitted a recording instead of presenting live.
 
-## Before going on stage
+Rubric 15: the problem and our insight, one key scenario run on the deployed product with its result checked, what we
+learned from launch and what we would build next, with each presenter covering the parts they built. Presenters: Laya,
+Dayana, Annie and Shini. Yashwanth (deployment, release and capacity) was not available for the recording; the TA
+confirmed that this is fine. His work is listed under questions below.
 
-- Signed in on the deployed product with all three providers connected; a project `ATLAS` with one note in Dropbox and
-  one `[ATLAS]` card in Trello.
-- Dropbox open in a browser tab at `projects/ATLAS/reviews/`, empty for today's date (the starting state).
-- The CLI open, connected to `https://syncflow.duckdns.org`.
-- A screen recording of the same run, to show only if a provider is down (and say so).
+## What the video shows
 
-## Script
-
-| Time | Who | What is said or shown |
+| Time | Part | What is shown |
 | --- | --- | --- |
-| 0:00 to 0:30 | Laya | **Who and what.** A student or small-team lead preparing a weekly project review copies notes, issues and meetings from three tools by hand, and nothing checks the inputs before the meeting. The Project Review Agent prepares that review from their own Dropbox, Trello and Calendar. |
-| 0:30 to 0:50 | Dayana | **The insight.** Leads want a document they can check, not one written for them: so the agent proposes and the user approves the exact document before anything is saved. That changes the job from "assemble" to "review". |
-| 0:50 to 2:00 | Annie | **Live run.** Show the empty reviews folder (starting state) and say what success looks like. In the CLI: *"Prepare my Friday review for ATLAS."* The agent asks which Trello list; answer. Show the proposed document; approve. Refresh Dropbox: the file is there and the CLI says it was checked by reading it back. |
-| 2:00 to 2:35 | Shini | **Launch week.** From the [traction report](TRACTION.md): no external user signed in during launch week, although the launch post with the workspace invite went to #general on Dec 3: joining our workspace, signing in, connecting three accounts and installing the CLI is a long path before the first result. On production, the team's runs gave 3 of 3 proposals approved and verified, and 8 of 9 runs asked instead of guessing. What changed: onboarding comes before any new feature. **Unit economics:** a task costs about $0.0008 in model calls, about $0.01 per user a month; the cost driver is the one shared VM, free today and about $29 a month on a paid shape ([unit economics](../extensions/UNIT-ECONOMICS.md)). |
-| 2:35 to 3:00 | Yashwanth | **Next step, from that evidence.** The decision it led to (shipped or planned) and why it comes before any new feature. |
+| 0:00 to 0:38 | Who and the problem | A student or small-team lead who prepares a weekly project review copies notes, issues and meetings from three tools by hand. |
+| 0:38 to 0:55 | The insight (Annie) | Leads want a document they can check, not an AI that acts for them: the agent proposes and the user approves before anything is saved. |
+| 0:55 to 1:25 | Sign in and connect (Annie) | Slack sign-in on `https://syncflow.duckdns.org`, then the Connect page with Dropbox, Google Calendar and Trello connected. |
+| 1:25 to 1:42 | Install and open the app (Annie) | The one-command install from the release, then sign-in from the terminal client. |
+| 1:42 onward | The key scenario, live (Shini) | *"Prepare my Friday review for ATLAS"* on the deployed agent: it asks which Trello list, shows the proposed document, and saves it only after approval; Dropbox then shows the file, checked by reading it back. |
+| Close | Launch week and next | What launch week showed ([TRACTION.md](TRACTION.md)): the first outside users came on Dec 9 and every problem they hit was before the first result, so onboarding comes before new features. |
+
+## Setup used for the recording
+
+- Signed in on the deployed product (`hw3-m2-1.2.0`) with Dropbox, Trello and Google Calendar connected; a project
+  `ATLAS` with one note in Dropbox and one `[ATLAS]` card in Trello.
+- Dropbox open at `projects/ATLAS/reviews/`, empty for the review date (the starting state).
+- The terminal client connected to `https://syncflow.duckdns.org`.
 
 ## Questions: who answers what, and the evidence to point to
 
@@ -33,8 +36,3 @@ built and how they checked it.
 | Deployment, release, capacity, rollback | Yashwanth | `docs/evidence/release/`, `docs/HW3-M2-CAPACITY.md` |
 
 When the honest answer is that we have not measured something, say "we don't know yet" and what would measure it.
-
-## Rehearsal
-
-Present once to someone outside the team, then ask them to state the user, the problem and the evidence. Anything they
-cannot state is missing from the three minutes.
