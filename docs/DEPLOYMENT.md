@@ -26,7 +26,7 @@ How the Document Storage API is run on Oracle Cloud (OCI), how to deploy a new v
 ## Milestone 2 (deployed Dec 3)
 
 Production moved from the single Milestone 1 container to the Milestone 2 release on Dec 3, 2026, 05:08 UTC (deploy
-run 47039934235), and to `hw3-m2-1.1.0` on Dec 7. Milestone 2 adds the agent, PostgreSQL and the Slack bot and is
+run 47039934235), to `hw3-m2-1.1.0` on Dec 7, to `hw3-m2-1.2.0` on Dec 9 and to `hw3-m2-1.2.1` on Dec 15 (current). Milestone 2 adds the agent, PostgreSQL and the Slack bot and is
 released by image digest. Its procedure, including the one-way move from the setup below, is in
 [HW3-M2-RELEASE-ENGINEERING.md](HW3-M2-RELEASE-ENGINEERING.md#stage-1f-the-api-and-agent-release-current-contract);
 how the first release was blocked and then deployed is in the
@@ -52,7 +52,7 @@ Consumer ──HTTPS :443──> OCI network rules ──> VM firewall ──> N
 | Team 5 Google Calendar token | `~/sandbox/secrets/` on the VM, mounted read-only into the container at `/app/secrets` | never in the image (`.dockerignore` excludes `secrets`) or in git (`.gitignore`) |
 | Login passwords | `/etc/nginx/.htpasswd` on the VM | never in git |
 | TLS certificate and key | `/etc/letsencrypt/` on the VM | never in git |
-| Deploy pipeline | GitHub Actions | `.github/workflows/deploy-oci.yml` |
+| Deploy pipeline | GitHub Actions | Milestone 2 on (production now): `.github/workflows/publish-image.yml` builds and tests the image once and publishes it by digest; `.github/workflows/deploy-image-oci.yml` deploys that digest after an approval and rolls back on a failed check. `.github/workflows/deploy-oci.yml` is the Milestone 1 deployment (rebuild on the VM from a `deploy-oci-*` tag) and is no longer used for production |
 | Test pipeline | GitHub Actions | `.github/workflows/ci.yml` (tests, lint, types, Docker build, shared conformance suite) |
 
 The default deployment relies on Nginx Basic authentication. The gateway also

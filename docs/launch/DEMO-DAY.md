@@ -1,22 +1,27 @@
 # Demo Day: the product demo video
 
-**Recording:** https://youtu.be/jdWoG4s6LXA (three minutes). We submitted a recording instead of presenting live.
+**Recording:** https://youtu.be/FyTulZUC2hY (about five minutes, one minute per team member). We submitted a recording
+instead of presenting live; the TA confirmed that the length may run past three minutes. An earlier three-minute cut,
+without Yashwanth, is https://youtu.be/jdWoG4s6LXA.
 
 Rubric 15: the problem and our insight, one key scenario run on the deployed product with its result checked, what we
-learned from launch and what we would build next, with each presenter covering the parts they built. Presenters: Laya,
-Dayana, Annie and Shini. Yashwanth (deployment, release and capacity) was not available for the recording; the TA
-confirmed that this is fine. His work is listed under questions below.
+learned from launch and what we would build next, with each presenter covering the parts they built. Presenters, in
+order: Dayana, Shini, Annie, Laya and Yashwanth.
+
+**Recorded on `hw3-m2-1.2.0`**, the release in production at the time. Production has run `hw3-m2-1.2.1` since Dec 15;
+its rollback target is 1.2.0. **"About $29 a month" is the server cost on a paid VM.** Production runs on Oracle's
+Always Free tier at $0 today ([COST.md](../COST.md)); about 6 users paying $5 would cover a paid VM
+([UNIT-ECONOMICS.md](../extensions/UNIT-ECONOMICS.md)).
 
 ## What the video shows
 
-| Time | Part | What is shown |
-| --- | --- | --- |
-| 0:00 to 0:38 | Who and the problem | A student or small-team lead who prepares a weekly project review copies notes, issues and meetings from three tools by hand. |
-| 0:38 to 0:55 | The insight (Annie) | Leads want a document they can check, not an AI that acts for them: the agent proposes and the user approves before anything is saved. |
-| 0:55 to 1:25 | Sign in and connect (Annie) | Slack sign-in on `https://syncflow.duckdns.org`, then the Connect page with Dropbox, Google Calendar and Trello connected. |
-| 1:25 to 1:42 | Install and open the app (Annie) | The one-command install from the release, then sign-in from the terminal client. |
-| 1:42 onward | The key scenario, live (Shini) | *"Prepare my Friday review for ATLAS"* on the deployed agent: it asks which Trello list, shows the proposed document, and saves it only after approval; Dropbox then shows the file, checked by reading it back. |
-| Close | Launch week and next | What launch week showed ([TRACTION.md](TRACTION.md)): the first outside users came on Dec 9 and every problem they hit was before the first result, so onboarding comes before new features. |
+| Order | Who | Part | What is shown |
+| --- | --- | --- | --- |
+| 1 | Dayana | The problem and the insight | A student or small-team lead copies notes, issues and meetings from Dropbox, Trello and Calendar into a weekly review by hand. The agent drafts the review, and nothing is saved until the user approves it. Each user sees only their own data. |
+| 2 | Shini | Sign in, connect, and what we learned | Slack sign-in on `https://syncflow.duckdns.org`, then the Connect page with Dropbox, Google Calendar and Trello connected. Launch week ([TRACTION.md](TRACTION.md)): the review worked, but people got stuck in setup, so 1.2.0 made sign-in lead straight to this page and the client install a single command. |
+| 3 | Annie | The key scenario through the agent | *"Prepare my Friday review for ATLAS"* in the terminal client: the agent asks which Trello list, shows the proposed document, and saves it only after approval; Dropbox then shows the file. How the agent is limited, evaluated and monitored. |
+| 4 | Laya | The Slack bot | `/docagent readiness ATLAS` and `/docagent review ATLAS` for another date, approved with the button; the second review appears in Dropbox. Requests are checked to come from Slack. |
+| 5 | Yashwanth | Release, cost and what's next | Releases built from a specific commit, approved by a second person, with automatic rollback. Cost per review and per user. Next: sign in with your own Slack workspace, without joining ours first. |
 
 ## Setup used for the recording
 

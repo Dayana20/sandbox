@@ -6,7 +6,9 @@ macOS, Linux and Windows, with `SHA256SUMS` to check the download.
 
 ## hw3-m2-1.2.1
 
-Not yet released. Fixes from Team 6's launch feedback ([#169](https://github.com/Dayana20/sandbox/issues/169)).
+Released Dec 15, 2026 from `f871d1d` and deployed to production the same day (02:54 UTC); the rollback target is 1.2.0
+([release](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.2.1)). Fixes from Team 6's launch feedback
+([#169](https://github.com/Dayana20/sandbox/issues/169)).
 
 **Terminal client 1.2.1**
 
