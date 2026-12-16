@@ -85,7 +85,7 @@ launch.** Our launch post went out on Dec 3, but the first outsider we know to h
 found what our own tests had missed: sign-in ended on raw JSON (#164) and the agent's model key had expired
 (#163). The key failure lasted from Dec 9, 04:39 UTC at the latest until 14:30 UTC ([STATUS.md](../STATUS.md)), and a user's report is
 how we have it on record. The same plan should list every credential that can expire (model key, Trello, Google), with
-an owner and a date.
+an owner and a date. Without that list, the model key expired a second time by Dec 16 ([STATUS.md](../STATUS.md)).
 
 ## 5. The informed captain reflects on one major decision
 
