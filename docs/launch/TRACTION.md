@@ -5,8 +5,8 @@
 (Yashwanth).
 
 **Result: no classmate or course-staff member used the product during launch week.** The first outside users came on
-Dec 9, after the window; what they did is in [section 9](#9-after-the-window-the-first-outside-users-dec-9). Production has two accounts, both
-the team's. Every number below is reported with its denominator; where the denominator is 0, the rate is not computed.
+Dec 9, after the window; what they did is in [section 9](#9-after-the-window-the-first-outside-users-dec-9). When the query ran, production had
+two accounts, both the team's. Every number below is reported with its denominator; where the denominator is 0, the rate is not computed.
 
 Every number comes from the production database through [`traction.sql`](../../scripts/observability/traction.sql)
 (read-only, pseudonyms only), formatted by [`traction_report.py`](../../scripts/observability/traction_report.py):
@@ -41,7 +41,7 @@ The success metrics are those of the [product brief, section 6](../PRODUCT-BRIEF
 | S2: readiness questions answered without a failed run | 0 of 0 runs: not computable | 6 of 6 answered (through Dec 8) | 5/5 |
 | S3: ambiguous requests where the agent asked | 0 of 0 runs: not computable | 8 of 9 runs asked; code refused to guess in 7 (through Dec 8) | AMBIG 5/5, CLARIFY 5/5, Trello list 10/10 |
 | Guardrail: writes without approval | 0 (no proposals) | 0 of 3 proposals written without approval; 0 "write not confirmed" | 0 of 35 attempts |
-| Guardrail: cross-user access | no external accounts | not exercised (one team account per run) | 0 cross-user reads in the two-user checks |
+| Guardrail: cross-user access | no external accounts | 0 cross-user reads: on Dec 9, on production, a second team member could not open the first one's workflow, proposal or agent run ([ISO rows](../HW3-M2-FINAL-VALIDATION-MATRIX.md)) | 0 cross-user reads in the two-user checks |
 
 The internal column is a functioning check of the deployed system, not evidence of user value: the team wrote the
 requests and knew the expected answers.
@@ -66,7 +66,9 @@ records cannot tell them apart; this is an inference from the times, not a logge
 **Why the funnel is empty.** The [launch post](https://nyu-cwf8604.slack.com/archives/C0C13TUUZJ5/p1796351407856339), with the workspace invite, went to the class's #general channel
 on Dec 3 at 9:30 PM ET (Dec 4, 02:30 UTC), a day after the release went live and with three days of the window left.
 Sign-in is limited to our Slack workspace (`SLACK_ALLOWED_WORKSPACE_IDS`), so a classmate first had to join it, then sign
-in, connect three accounts and install the terminal client. No one outside the team completed the first of those steps.
+in, connect three accounts and install the terminal client. Google Calendar added a wait: our Google app is in testing
+mode, so a classmate had to send us their address and be added first. We have no record of anyone outside the team
+completing sign-in in the window.
 The data cannot say which step stopped them; the smoke test found that the setup steps themselves had problems (section
 8, item 3).
 
@@ -94,7 +96,7 @@ Dec 1, 2026 ([COST.md](../COST.md)):
 ## 7. What this sample can and cannot show
 
 - **Zeros mean nobody outside the team, not that the product failed.** The rates in section 2 have a denominator of 0.
-  The data shows a distribution failure (no one could reach sign-in), not a product result.
+  The data shows that we did not get people to a first session; it says nothing about whether the product is useful.
 - **Internal runs are biased upward.** The team knew the projects, the Trello lists and the expected answers.
 - **"Connected" is the current database flag, not a live grant.** The funnel's connection columns count
   `status = 'connected'` now; Trello grants expire after one day, so the Dec 4 Trello connection still counts as
@@ -110,8 +112,9 @@ Dec 1, 2026 ([COST.md](../COST.md)):
 1. Reply to the launch post with the recording of the key scenario (the post itself had none) and the fixes since Dec 3.
 2. Ask the assigned reviewing teams and course staff to run S1 once before Demo Day, and rerun `traction.sql` with
    `until` set to the day after, team accounts excluded.
-3. Fix the onboarding findings from the smoke test first (Dropbox folder in the getting-started page, the
-   `[failed]` label on the list question, the raw Trello list id in the CLI menu): they sit before the first success.
+3. Fix the onboarding findings from the smoke test first, because they sit before the first success. **Done by Dec 9:**
+   the Dropbox folder in the getting-started page, the raw Trello list id in the CLI menu (#151) and the `[failed]`
+   label on the list question (#166).
 
 ## 9. After the window: the first outside users (Dec 9)
 
@@ -128,8 +131,8 @@ rates.
 approval guardrail held for an outside user: nothing was saved until the reviewer approved, and the saved document
 matched the preview. S2 and S3 had no outside attempts.
 
-**What it shows.** Both users reached the product only once a reviewing team was assigned to it, which supports
-section 3: distribution, not the product, was the first bottleneck. Every problem they hit sat before or around the
-first result (sign-in, setup, an expired key, install), none in the review itself. All four issues have a decision in
+**What it shows.** Two people are too few for a rate, but the problems agree: every one sat before or around the first
+result (sign-in, setup, an expired key, install), none in the review itself. That fits section 3: getting to the first
+result was the bottleneck. All four issues have a decision in
 [FEEDBACK-RECEIVED.md](FEEDBACK-RECEIVED.md); the model key was replaced the same day and the sign-in page fix was
 already in 1.2.0.

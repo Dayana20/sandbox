@@ -13,6 +13,19 @@ approved before any write, all 3 were saved and verified by reading the file bac
 team runs, not users (no external user signed in; [TRACTION.md](TRACTION.md)), so the evidence is that the design held on
 the deployed system, not yet under outside use.
 
+**The brief's other assumptions** ([section 7](../PRODUCT-BRIEF.md#7-assumptions-and-risks-most-damaging-first)), after launch:
+
+| Assumption | Verdict | What we saw |
+| --- | --- | --- |
+| 1. Users want to approve the document, not have it saved for them | **Not settled** | The one outside user who got a proposal approved it and checked the file in Dropbox (#163). One approval does not show a preference, and nobody outside the team rejected or abandoned one |
+| 2. The model chooses the right tool and project from the prompt alone | **Wrong before launch, so we changed the design** | Ambiguity is checked in code (section 5). In team runs on production, 8 of 9 asked instead of guessing |
+| 4. One small VM can serve the launch cohort | **Not tested by launch** | The load test passed, but launch traffic was far too low to confirm it |
+| 5. The real model answers fast enough | **Missed our target** | p95 was about 20 s against a 5 s target before launch; no outside user mentioned speed, but only one got as far as asking the agent |
+| Section 3: other student teams prepare reviews the way we do | **Still unknown** | The outside users tested the product; nobody told us how they prepare their own reviews |
+
+Launch week was meant to answer the first and last rows, the two that decide whether the product is worth building. It
+did not, because too few people reached a first result.
+
 ## 2. An assumption that was wrong, and when we could have seen it
 
 **Planning assumption: the agent would work in production once each part passed its own tests.** It did not. In the
@@ -66,6 +79,13 @@ integration branch only after the release is out.
 causes and follow-ups with owners ([2026-12-02-release-blocked-at-deadline.md](../postmortems/2026-12-02-release-blocked-at-deadline.md),
 by Shini). The planned agent outage drill of Nov 30 has its own
 ([2026-11-30-agent-outage-drill.md](../postmortems/2026-11-30-agent-outage-drill.md)).
+
+**A second, smaller change: have one person outside the team complete the getting-started page before we post the
+launch.** Our launch post went out on Dec 3, but the first outsider we know to have followed the guide did so on Dec 9, and
+found what our own tests had missed: sign-in ended on raw JSON (#164) and the agent's model key had expired
+(#163). The key failure lasted from Dec 9, 05:15 UTC at the latest until 14:43 UTC ([STATUS.md](../STATUS.md)), and a user's report is
+how we have it on record. The same plan should list every credential that can expire (model key, Trello, Google), with
+an owner and a date.
 
 ## 5. The informed captain reflects on one major decision
 
