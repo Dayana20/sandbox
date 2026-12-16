@@ -27,11 +27,11 @@ One command, from the release: no clone and no source build. The same file works
 [uv](https://docs.astral.sh/uv/) fetches Python 3.14 if you don't have it:
 
 ```bash
-uv tool install https://github.com/Dayana20/sandbox/releases/download/hw3-m2-1.2.0/documentagent-1.2.0-py3-none-any.whl
+uv tool install https://github.com/Dayana20/sandbox/releases/download/hw3-m2-1.2.1/documentagent-1.2.1-py3-none-any.whl
 documentagent
 ```
 
-Checksums are in `SHA256SUMS` on the [release page](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.2.0);
+Checksums are in `SHA256SUMS` on the [release page](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.2.1);
 changes per release are in [CHANGELOG.md](../../CHANGELOG.md).
 
 The CLI connects to the deployed product (`https://syncflow.duckdns.org`) by default; choose
@@ -39,8 +39,8 @@ The CLI connects to the deployed product (`https://syncflow.duckdns.org`) by def
 Google Calendar and Trello: see [docs/GETTING-STARTED.md](../../docs/GETTING-STARTED.md).
 
 Update by installing a newer release's wheel the same way (`uv tool install --force <wheel URL>`); remove with
-`uv tool uninstall documentagent`. With pipx instead: `pipx install --python python3.14 https://github.com/Dayana20/sandbox/releases/download/hw3-m2-1.2.0/documentagent-1.2.0-py3-none-any.whl`. To build from source
-instead (an option, not required): `uv tool install "git+https://github.com/Dayana20/sandbox@hw3-m2-1.2.0#subdirectory=clients/cli"`.
+`uv tool uninstall documentagent`. With pipx instead: `pipx install --python python3.14 https://github.com/Dayana20/sandbox/releases/download/hw3-m2-1.2.1/documentagent-1.2.1-py3-none-any.whl`. To build from source
+instead (an option, not required): `uv tool install "git+https://github.com/Dayana20/sandbox@hw3-m2-1.2.1#subdirectory=clients/cli"`.
 
 The steps below run everything on your own computer with in-memory providers instead.
 

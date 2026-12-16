@@ -17,7 +17,7 @@ the deployed system, not yet under outside use.
 
 | Assumption | Verdict | What we saw |
 | --- | --- | --- |
-| 1. Users want to approve the document, not have it saved for them | **Not settled** | The one outside user who got a proposal approved it and checked the file in Dropbox (#163). One approval does not show a preference, and nobody outside the team rejected or abandoned one |
+| 1. Users want to approve the document, not have it saved for them | **Not settled** | The one outside user who got proposals approved both (2 of 2, both saved and verified; [final traction run](../evidence/launch/final-2026-12-15/TRACTION-SUMMARY.md)) and checked the file in Dropbox (#163). Two approvals by one person do not show a preference, and nobody outside the team rejected or abandoned one |
 | 2. The model chooses the right tool and project from the prompt alone | **Wrong before launch, so we changed the design** | Ambiguity is checked in code (section 5). In team runs on production, 8 of 9 asked instead of guessing |
 | 4. One small VM can serve the launch cohort | **Not tested by launch** | The load test passed, but launch traffic was far too low to confirm it |
 | 5. The real model answers fast enough | **Missed our target** | p95 was about 20 s against a 5 s target before launch; no outside user mentioned speed, but only one got as far as asking the agent |
@@ -60,8 +60,8 @@ The closest evidence of real use is the team's launch smoke test on production
   treats every line as a request.
 
 When outside users did arrive, on Dec 9 ([TRACTION.md, section 9](TRACTION.md#9-after-the-window-the-first-outside-users-dec-9)),
-one more thing surprised us: **when the agent failed, the reviewer finished the job through the numbered menu** and
-approved a review without the model. We built the menu as a fallback for us, not as a path we expected users to choose.
+one more thing surprised us: **when the agent failed, the reviewer finished the job through the numbered menu**: after
+5 failed plain-English requests, they ran 3 readiness checks and approved 2 reviews without the model. We built the menu as a fallback for us, not as a path we expected users to choose.
 It is why the expired model key (#163) cost a scenario but not a user.
 
 ## 4. One change to how we would plan the work
@@ -83,7 +83,7 @@ by Shini). The planned agent outage drill of Nov 30 has its own
 **A second, smaller change: have one person outside the team complete the getting-started page before we post the
 launch.** Our launch post went out on Dec 3, but the first outsider we know to have followed the guide did so on Dec 9, and
 found what our own tests had missed: sign-in ended on raw JSON (#164) and the agent's model key had expired
-(#163). The key failure lasted from Dec 9, 05:15 UTC at the latest until 14:43 UTC ([STATUS.md](../STATUS.md)), and a user's report is
+(#163). The key failure lasted from Dec 9, 04:39 UTC at the latest until 14:30 UTC ([STATUS.md](../STATUS.md)), and a user's report is
 how we have it on record. The same plan should list every credential that can expire (model key, Trello, Google), with
 an owner and a date.
 

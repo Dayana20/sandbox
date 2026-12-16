@@ -2,9 +2,9 @@
 
 Public status for launch week (Dec 2–8, 2026). Updated by the team; the measured values come from the files linked in each row, not from memory. Definitions: [OBSERVABILITY.md, section 8](OBSERVABILITY.md#8-slis-slos-and-error-budget).
 
-**Current status (Dec 8):** **live** at https://syncflow.duckdns.org, release [`hw3-m2-1.1.0`](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.1.0) (pre-release, deployed Dec 7, Slack bot on). Launch decision: **ready with restrictions** ([LAUNCH-READINESS.md, section 5](LAUNCH-READINESS.md#5-launch-decision-rubric-107)). Sign-in is limited to one Slack workspace. Next release: `hw3-m2-1.2.0`.
+**Current status (Dec 16):** **live** at https://syncflow.duckdns.org, release [`hw3-m2-1.2.1`](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.2.1) (deployed Dec 15 at 02:54 UTC, no rollback; Slack bot on). Rollback target: [`hw3-m2-1.2.0`](https://github.com/Dayana20/sandbox/releases/tag/hw3-m2-1.2.0) (deployed Dec 9). Launch decision: **ready with restrictions** ([LAUNCH-READINESS.md, section 5](LAUNCH-READINESS.md#5-launch-decision-rubric-107)). Sign-in is limited to one Slack workspace.
 
-**Read this first:** no one outside the team signed in during launch week ([TRACTION.md](launch/TRACTION.md), sections 2 and 3). The launch-week column therefore shows **the team's own runs on production**: they show that the deployed system works, not how it behaves under real users. A row with no production measurement says so.
+**Read this first:** no one outside the team signed in during launch week ([TRACTION.md](launch/TRACTION.md), sections 2 and 3); the first outside user signed in on Dec 9 (section 9). The launch-week column therefore shows **the team's own runs on production**: they show that the deployed system works, not how it behaves under real users. A row with no production measurement says so.
 
 ## Objectives and observed values
 
@@ -26,15 +26,17 @@ How launch-week values are collected: `python -m scripts.observability.status --
 | --- | --- | --- | --- | --- |
 | Nov 30 (planned drill) | Agent unavailable (simulated, local) | about 2 min | deliberate stop | [link](postmortems/2026-11-30-agent-outage-drill.md) |
 | Dec 2–3 (real) | Launch week opened on the Milestone 1 service: no Slack sign-in, provider connections or agent until the release was deployed. Nothing lost; the Milestone 1 API stayed up | about 5.5 h after the 6:30 PM ET deadline (live 12:08 AM ET Dec 3) | Six release blockers found one at a time on the first end-to-end run of the release path | [link](postmortems/2026-12-02-release-blocked-at-deadline.md) |
-| Dec 9 (real) | Requests in plain English to the agent failed with `401 expired_secret_key`. Sign-in, connections, the numbered menu and the Slack bot's fixed workflow kept working | Started between Dec 8, 21:23 UTC (last reading: 0 failed model calls) and Dec 9, 05:15 UTC (first report); fixed by 14:43 UTC | The model provider key on the server expired; replaced as a configuration change, no redeployment | none; [#163](https://github.com/Dayana20/sandbox/issues/163) |
+| Dec 9 (real) | Requests in plain English to the agent failed with `401 expired_secret_key`. Sign-in, connections, the numbered menu and the Slack bot's fixed workflow kept working | Started after Dec 8, 15:30 UTC (last successful agent run) and by Dec 9, 04:39 UTC (first failed run, an outside user's); last failure 14:13 UTC, first successful run again 14:30 UTC. 8 runs failed: 5 by the outside user, 3 by the team ([final traction run](evidence/launch/final-2026-12-15/traction-notes.md)) | The model provider key on the server expired; replaced as a configuration change, no redeployment | none; [#163](https://github.com/Dayana20/sandbox/issues/163) |
+| Dec 9 (real) | The Connect page answered `502 Bad Gateway` twice, then showed all three connections | about 1 min, during the 1.2.0 deployment | The API container restarting (it started again at 04:55:53 UTC); no data or connection lost | none; [#165](https://github.com/Dayana20/sandbox/issues/165): deployments are now announced beforehand |
 
 **Defects found in launch week** (not outages):
 
 | Found | What a user hit | Status |
 | --- | --- | --- |
-| Dec 8 | In the CLI menu, pressing Enter to "skip" the Trello list always failed on production with `Select a valid Trello list ID.` | Fixed in #151 ([#150](https://github.com/Dayana20/sandbox/issues/150)); live with the next release |
-| Dec 7 | The getting-started page said to put notes under **Apps** in Dropbox; the product reads the top level, so a user got "no notes" with no error | Fixed in #147; live with the next release |
-| Dec 8 | Fuzzing found inputs that returned a 500 instead of a refusal: two on the Slack bot's public endpoints, before the signature check, and one more after it. No data exposed; nothing accepted that should not be | Fixed in #152 ([fuzzing report](evidence/fuzzing/README.md)); live with the next release |
+| Dec 8 | In the CLI menu, pressing Enter to "skip" the Trello list always failed on production with `Select a valid Trello list ID.` | Fixed in #151 ([#150](https://github.com/Dayana20/sandbox/issues/150)); live since 1.2.0 (Dec 9) |
+| Dec 7 | The getting-started page said to put notes under **Apps** in Dropbox; the product reads the top level, so a user got "no notes" with no error | Fixed in #147; live since 1.2.0 (Dec 9) |
+| Dec 8 | Fuzzing found inputs that returned a 500 instead of a refusal: two on the Slack bot's public endpoints, before the signature check, and one more after it. No data exposed; nothing accepted that should not be | Fixed in #152 ([fuzzing report](evidence/fuzzing/README.md)); live since 1.2.0 (Dec 9) |
+| Dec 9 | Signed out, the terminal client said the agent was down and pointed to the dev sign-in; the home page showed raw JSON ([#169](https://github.com/Dayana20/sandbox/issues/169)) | Fixed in #170; live since 1.2.1 (Dec 15) |
 
 ## Did we meet the objectives, and what would we change
 
