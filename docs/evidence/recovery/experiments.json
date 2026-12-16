@@ -1,0 +1,225 @@
+{
+ "date": "2026-12-01",
+ "environment": "disposable VM dsa-m2-lab only",
+ "note": "Operator-directed experiments by the assistant: not independent teammate recovery evidence. Times are from the release state's own nanosecond transition records and two probers (gateway through verified TLS, and loopback on the VM), clocks within about 1 s. 'observed' downtime is first-to-last failed probe; 'upper_bound' adds one probe interval each side.",
+ "experiments": [
+  {
+   "id": "E1",
+   "scenario": "Successful release transition",
+   "purpose": "A second, distinct rehearsal release is deployed with the real tool and promoted only after verification",
+   "starting_release": "cb35988e4aac (image sha256:e291a0c82d65\u2026)",
+   "fault": "none (release B built from commit d932d82; its image differs from A in scripts/observability/load_test.py and its labels)",
+   "expected": "B runs on API and agent; known-good stays A until finalize; data intact; history consistent",
+   "observed": "preparing->replacement_started 20.2 s->host verified 70.1 s->finalize 117.9 s->released 118.8 s. Known-good was still A before finalize, B after. Both containers run image 175ed183, revision label d932d82.",
+   "detection_time_s": null,
+   "recovery_time_s": null,
+   "external_downtime": {
+    "observed_s": 30.65,
+    "upper_bound_s": 31.67,
+    "agent_ready_observed_s": 47.67
+   },
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
+   "operator_intervention": "yes: ran the external checks and called finalize (the normal procedure)",
+   "result": "pass",
+   "limitations": "A single-instance release is not zero-downtime. The finalize call recorded external_checks as passed_by_protected_workflow although the operator ran the checks by hand (defect D4, fixed after the run): read it as operator-run checks."
+  },
+  {
+   "id": "E2",
+   "scenario": "Automatic rollback after a failed release",
+   "purpose": "A release that fails its post-deployment readiness after replacement began is rolled back automatically",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "release variant 'port': B with only its start command changed so the API runs but listens on 9000, not 8000",
+   "expected": "never promoted; rolled back to the exact preceding image; data intact; history records failure and recovery",
+   "observed": "candidate outcome failed; rollback trigger 'replacement'; image_source local; host recovery 53.16 s; rollback_succeeded and external verification passed after finalize; known-good never left B.",
+   "detection_time_s": 154.0,
+   "rollback_duration_s": 53.16,
+   "recovery_time_s": 207.2,
+   "external_downtime": {
+    "observed_s": 188.57,
+    "upper_bound_s": 189.6,
+    "agent_ready_observed_s": 205.09
+   },
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
+   "operator_intervention": "yes: external checks and finalize",
+   "result": "pass",
+   "limitations": "Detection took 154 s, longer than the 90 s readiness timeout, because the failure was raised by the docker compose step (attempt phase 'replacement'), so the readiness loop never ran. Explanation inferred from the health-check configuration (agent depends on a healthy API; 20 s start period, 30 s interval, 3 retries), not observed; the extra 41 s against experiment 4b is unexplained (about one health interval). Not a safety defect: rollback was automatic and the wait is bounded by --command-timeout. See docs/HW3-M2-RECOVERY.md.",
+   "detection_note": "replacement_started to rollback_pending; not the readiness polling time"
+  },
+  {
+   "id": "E3",
+   "scenario": "Interrupted deployment",
+   "purpose": "A deployment killed mid-way cannot appear successful and can be recovered",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "SIGKILL of the deployment process 5 s after the durable state reached replacement_started (release A as candidate). At that moment the API was already down and the agent still served.",
+   "expected": "reservation stays unresolved; known-good unchanged; a second deployment is refused; documented recover restores a verified release",
+   "observed": "reservation.json stayed replacement_started; known-good stayed B; last outcome unchanged; second deploy refused ('unresolved deployment reservation exists'); the lock was released by the OS. recover: trigger explicit_recovery, image_source local, host recovery 30.08 s, then finalize: rollback_succeeded.",
+   "detection_time_s": null,
+   "recovery_time_s": 30.1,
+   "external_downtime": {
+    "observed_s": 58.38,
+    "upper_bound_s": 59.4
+   },
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
+   "operator_intervention": "yes: recover, external checks, finalize",
+   "result": "pass",
+   "limitations": "Recovery started 28 s after the kill, when the operator ran it; the outage lasts until the operator acts. One interruption point was exercised."
+  },
+  {
+   "id": "E4a",
+   "scenario": "Registry unavailable before a deployment",
+   "purpose": "Registry unavailability is reported accurately and nothing is replaced",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "rehearsal registry stopped, then deploy of release variant 'exit'",
+   "expected": "refused before replacement; service untouched",
+   "observed": "refused in 6 s at phase 'pull' with replacement_started=false; message: Get \"http://localhost:5000/v2/\" ... connection refused. Containers kept the same ids and start times.",
+   "detection_time_s": 6,
+   "recovery_time_s": 0,
+   "external_downtime": {
+    "observed_s": 0.0,
+    "upper_bound_s": 0.0
+   },
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
+   "operator_intervention": "no",
+   "result": "pass",
+   "limitations": "The candidate is pulled by digest during preparation, so no deployment can start while the registry is down."
+  },
+  {
+   "id": "E4b",
+   "scenario": "Registry becomes unavailable during a failing release",
+   "purpose": "Rollback uses the verified local known-good image and trusts no mutable tag",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "registry stopped 3 s after replacement_started of the 'port' variant",
+   "expected": "rollback from the local image with matching identity; no image built",
+   "observed": "rollback trigger 'replacement', image_source local, host recovery 54.8 s, rollback_succeeded after finalize. No new image on the host.",
+   "detection_time_s": 113.0,
+   "rollback_duration_s": 54.81,
+   "recovery_time_s": 167.8,
+   "external_downtime": {
+    "observed_s": 143.17,
+    "upper_bound_s": 144.19
+   },
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
+   "operator_intervention": "yes: external checks and finalize",
+   "result": "pass",
+   "limitations": "The negative case (rollback image missing locally while the registry is down) was verified by 9 existing offline tests, not live, to protect the recovery target.",
+   "detection_note": "replacement_started to rollback_pending; attempt phase 'replacement' (compose step), readiness loop not reached"
+  },
+  {
+   "id": "E5a",
+   "scenario": "API process crash",
+   "purpose": "Docker's restart policy recovers an unexpected process failure",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "SIGKILL of the API's main process from the host",
+   "expected": "automatic restart; readiness returns",
+   "observed": "restart count 0->1, same container, liveness and readiness back 26.2 s after the kill.",
+   "detection_time_s": 0,
+   "recovery_time_s": 26.2,
+   "external_downtime": {
+    "observed_s": 25.56,
+    "upper_bound_s": 26.59
+   },
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
+   "operator_intervention": "no",
+   "result": "pass",
+   "limitations": "Single instance: the gateway returns errors for the restart time."
+  },
+  {
+   "id": "E5b",
+   "scenario": "PostgreSQL unavailable (stopped)",
+   "purpose": "Services degrade honestly and recover by themselves",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "docker stop of the database for 45 s (volume untouched)",
+   "expected": "readiness reports the dependency; no restart cascade; recovery after start",
+   "observed": "API and agent stayed live (the gateway /health saw no failure). Readiness 503 database_unavailable / not_ready; unauthenticated requests still 401. Both ready 7.68 s after the database was started.",
+   "detection_time_s": null,
+   "recovery_time_s": 7.68,
+   "external_downtime": {
+    "observed_s": 0.0,
+    "upper_bound_s": 0.0
+   },
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
+   "operator_intervention": "yes: started the stopped database (a stopped container is not restarted by policy)",
+   "result": "pass",
+   "limitations": "Requests that need the database were not made on the release stack (no sign-in); see E5e."
+  },
+  {
+   "id": "E5c",
+   "scenario": "PostgreSQL hung (paused)",
+   "purpose": "A dependency that stalls instead of refusing",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "docker pause of the database for 35 s",
+   "expected": "bounded failures, recovery on unpause",
+   "observed": "readiness 503 within its timeouts; both ready 0.79 s after unpause; the database's own health check was briefly unhealthy, then healthy.",
+   "detection_time_s": null,
+   "recovery_time_s": 0.79,
+   "external_downtime": {
+    "observed_s": 0.0,
+    "upper_bound_s": 0.0
+   },
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "identical to the preserved baseline: every table's baseline rows and the canary records hash the same, migration 0006, 14 tables",
+   "operator_intervention": "yes: unpause",
+   "result": "pass",
+   "limitations": "-"
+  },
+  {
+   "id": "E5d",
+   "scenario": "Agent process crash with runs in flight",
+   "purpose": "What happens to interrupted agent runs (verification override, loopback only, scripted model, 12 s per turn)",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "SIGKILL of the agent process 17 s into two synthetic runs",
+   "expected": "service restarts; interrupted runs recovered, failed or reconcilable; no duplicated work",
+   "observed": "agent back in 15.5 s. The two interrupted runs stayed 'running' with 0 recorded tool calls, indefinitely (checked past the 60 s run limit). Their workflows had already been created (3 workflows, one referenced by a run row). A retry with the same client_request_id returned the stuck run and created nothing (workflows 3->3); cancel only reported 'Cancel requested'. The completed control run, retried, was returned unchanged. An operator UPDATE of stale 'running' runs to failed/interrupted gave clients a definite state.",
+   "detection_time_s": null,
+   "recovery_time_s": 15.5,
+   "external_downtime": null,
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "canaries and baseline rows intact; the synthetic runs of this experiment are additional rows",
+   "operator_intervention": "yes, to resolve the stuck runs",
+   "result": "service recovered; interrupted runs did not (D1: high-priority unresolved application risk, agent owner's decision needed before launch)",
+   "limitations": "Exactly-once execution is NOT claimed. Providers were in-memory fakes, so duplicated external writes could not be observed; only duplicate runs and workflows were checked."
+  },
+  {
+   "id": "E5e",
+   "scenario": "Database unavailable while requests and a run are in flight",
+   "purpose": "Request failure handling and in-flight runs during a database outage (override stack)",
+   "starting_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "fault": "docker stop of the database 5 s into a run",
+   "expected": "clean 503 errors; no stuck state",
+   "observed": "API workflow request: 503 database_unavailable (JSON). Agent: a new run and a read of a run returned a bare '500 Internal Server Error' (not the JSON error shape). The in-flight run was left 'running' (stuck). Both services ready 0.73 s after the database returned; new requests worked.",
+   "detection_time_s": null,
+   "recovery_time_s": 0.73,
+   "external_downtime": null,
+   "final_release": "d932d82f28fe (image sha256:175ed1834ec7\u2026)",
+   "database": "baseline rows and canaries intact",
+   "operator_intervention": "yes: started the database; stuck run needs reconciliation",
+   "result": "fail (D2: unresolved dependency error-handling issue; D1 again)",
+   "limitations": "-"
+  }
+ ],
+ "evidence_integrity": {
+  "external_checks": "Every external_checks value written by these experiments' finalize calls reads passed_by_protected_workflow although the operator ran the checks (D4, fixed afterwards: the tool now records the caller's stated source).",
+  "smoke_test_result": "Release B's manifest says passed and its smoke steps were run and passed. The two broken fixtures' manifests (exit, port) also say passed, which is NOT true: no smoke test was run on them (D5, fixed afterwards: the manifest tool needs a smoke receipt)."
+ },
+ "unresolved_risks": [
+  {
+   "id": "D1",
+   "priority": "high",
+   "status": "unresolved",
+   "summary": "Agent runs interrupted by a crash or database outage stay running for ever; the agent owner must decide before launch."
+  },
+  {
+   "id": "D2",
+   "priority": "medium",
+   "status": "unresolved",
+   "summary": "Agent returns a bare 500 during a database outage, while the API returns 503 database_unavailable."
+  }
+ ]
+}

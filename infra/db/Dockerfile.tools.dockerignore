@@ -1,0 +1,5 @@
+# Build context for the database tools image only. The repository .dockerignore
+# keeps the release image context small and would leave these scripts out.
+*
+!infra/db/tools/
+!infra/db/tools/**

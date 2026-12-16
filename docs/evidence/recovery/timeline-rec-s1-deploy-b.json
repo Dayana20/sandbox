@@ -1,0 +1,60 @@
+{
+ "deployment": "rec-s1-deploy-b",
+ "transitions": [
+  {
+   "at_ns": 1796167552528951455,
+   "component": "reservation",
+   "from": null,
+   "to": "preparing",
+   "recorded_at": "2026-12-01T23:25:52Z",
+   "seconds_since_first": 0.0
+  },
+  {
+   "at_ns": 1796167572754693950,
+   "component": "reservation",
+   "from": "preparing",
+   "to": "replacement_started",
+   "recorded_at": "2026-12-01T23:26:12Z",
+   "seconds_since_first": 20.226
+  },
+  {
+   "at_ns": 1796167622638831621,
+   "component": "reservation",
+   "from": "replacement_started",
+   "to": "external_verification",
+   "recorded_at": "2026-12-01T23:27:02Z",
+   "seconds_since_first": 70.11
+  },
+  {
+   "at_ns": 1796167670418926744,
+   "component": "reservation",
+   "from": "external_verification",
+   "to": "finalization_in_progress",
+   "recorded_at": "2026-12-01T23:27:50Z",
+   "seconds_since_first": 117.89
+  },
+  {
+   "at_ns": 1796167671313818016,
+   "component": "reservation",
+   "from": "finalization_in_progress",
+   "to": "released",
+   "recorded_at": "2026-12-01T23:27:51Z",
+   "seconds_since_first": 118.785
+  }
+ ],
+ "records": {
+  "attempt.json": {
+   "status": "succeeded",
+   "phase": "complete",
+   "started_at": "2026-12-01T23:25:52Z",
+   "updated_at": "2026-12-01T23:27:51Z"
+  }
+ },
+ "files": [
+  "attempt.json",
+  "compose.interpolation.env",
+  "observed-before.json",
+  "rollback-target.json",
+  "transitions"
+ ]
+}

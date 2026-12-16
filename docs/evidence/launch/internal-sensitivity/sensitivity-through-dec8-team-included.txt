@@ -1,0 +1,42 @@
+## Window
+since_utc|until_utc_exclusive|team_accounts_excluded
+2026-12-02|2026-12-09|0
+## People funnel (unit: people)
+active_people|signed_in|dropbox_connected|trello_connected|calendar_connected|all_three_connected|asked_the_agent|used_direct_workflows|received_a_proposal|approved_a_change
+2|2|2|2|2|2|2|1|2|2
+## Where people stopped (unit: people; the last step each person reached)
+stopped_after|people
+5 approved a change|2
+## S1 prepare a review, through the agent (unit: tasks = agent runs)
+runs_started|people_started|ended_in_proposal|stopped_to_ask_user|failed_or_stopped|cancelled_by_user
+2|1|2|0|0|0
+## S1 proposals and decisions (unit: proposals)
+proposals|approved|rejected|still_waiting|expired_unanswered|saved_and_verified|write_not_confirmed
+3|3|0|0|0|3|0
+## S2 readiness question, through the agent (unit: tasks = agent runs)
+runs_started|people_started|answered|stopped_to_ask_user|failed_or_stopped|cancelled_by_user
+6|2|6|0|0|0
+## S3 asking instead of guessing (unit: tasks = agent runs)
+runs_total|asked_the_user|code_refused_to_guess|cancelled_by_user
+9|8|7|0
+## Why agent runs ended without a result (unit: tasks; last error code in the run)
+reason|runs
+(none: awaiting_clarification)|1
+## Direct workflows from the CLI menu, without the agent (unit: workflows)
+scenario|status|workflows|people
+prepare_project_review|completed|1|1
+## Coming back (unit: people)
+people_with_2_or_more_sessions|people_active_on_2_or_more_days|active_people
+1|1|2
+## Per day (UTC)
+day|active_people|agent_runs|workflows|decisions
+2026-12-03|1|0|0|0
+2026-12-04|1|2|2|1
+2026-12-08|1|7|5|2
+## Model usage (unit: tasks and tokens; cost = tokens x price per million)
+agent_runs|input_tokens|output_tokens|models|prompt_versions
+9|61393|1518|gpt-6-luna|2026-12-02.1
+## Per person (pseudonyms only)
+who|first_day|sessions|agent_runs|direct_workflows|approved|providers_connected
+P1|2026-12-03|3|2|1|1|3
+P2|2026-12-08|1|7|0|2|3

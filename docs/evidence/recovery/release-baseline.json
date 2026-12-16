@@ -1,0 +1,18 @@
+{
+ "what": "Expected release of the disposable VM dsa-m2-lab after the Phase 3 recovery experiments: release B, the second rehearsal release, is the known-good release",
+ "date": "2026-12-01",
+ "why_it_differs_from_phase1": "Experiment 1 deployed and promoted a second, genuinely distinct rehearsal release (a different commit, whose image differs in scripts/observability/load_test.py and its labels). The identity checks are unchanged; only the expected values are new. The Phase 1 file describes release A and stays as the historical record.",
+ "release": {
+  "git_commit_sha": "d932d82f28fec9f56cea7accfb43f7b6112db453",
+  "branch": "yashwanth-hw3-m2-capacity",
+  "image_id_config_digest": "sha256:175ed1834ec7e87698d37f20468c12e18c5ce00ff9a4b99b55dee69ab3fb9321",
+  "registry_manifest_digest": "sha256:98a9dfdc2284af7b0f3cf9c2dd59bc69b5a458a2a46eb5ed6d6da794e23b6b00",
+  "build_timestamp": "2026-12-01T23:17:14Z",
+  "platform": "linux/amd64",
+  "provenance": "manual rehearsal: built on the operator's laptop from a clean git archive of the commit, smoke-checked on the host, loaded and pushed to the host's loopback registry. No GitHub Actions run is claimed; nothing was published to GHCR."
+ },
+ "previous_release": {
+  "git_commit_sha": "cb35988e4aac6bb6d59120b11bbe496a2496e424",
+  "image_id_config_digest": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d"
+ }
+}

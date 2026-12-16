@@ -1,0 +1,4 @@
+ABORT.1-api-r40.txt: 2026-12-01T21:01:04Z API or agent /health failed 6 probes in a row
+ABORT.2-file-creation.txt: 2026-12-01T21:18:10Z watchdog loop stalled 10 s: host unresponsive
+ABORT.3-concurrent3.txt: 2026-12-01T21:22:26Z watchdog loop stalled 16 s: host unresponsive
+ABORT.4-combo-25rps-96tpm.txt: 2026-12-01T21:44:06Z API or agent /health failed 6 probes in a row

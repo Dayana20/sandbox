@@ -1,0 +1,165 @@
+{
+  "meta": {
+    "scenario": "stop-switch",
+    "commit": "74bd2ba",
+    "date": "2026-11-30T19:40:15+00:00",
+    "environment": "local",
+    "provider_mode": "fake (fake_stack.py)",
+    "model_mode": "scripted (fake_stack.py)",
+    "elapsed_seconds": 1.2,
+    "seed": 7,
+    "timeout_seconds": 70,
+    "duration": 0,
+    "api_rps": 0.0,
+    "tasks_per_min": 0,
+    "users": 2
+  },
+  "counts": {
+    "api_attempted": 0,
+    "api_successful": 0,
+    "api_unexpected_errors": 0,
+    "api_no_answer": 0,
+    "api_4xx": 0,
+    "tasks_attempted": 1,
+    "tasks_accepted": 1,
+    "tasks_rejected_overloaded": 0,
+    "tasks_completed_correctly": 1,
+    "tasks_failed": 0,
+    "tasks_pending_at_cutoff": 0,
+    "isolation_checks": 1,
+    "isolation_failures": 0,
+    "duplicate_checks": 0,
+    "duplicate_failures": 0
+  },
+  "throughput": {
+    "api_offered_rps": 0.0,
+    "api_successful_rps": 0.0,
+    "tasks_started_per_min": 50.0,
+    "tasks_correct_per_min": 50.0
+  },
+  "latency": {
+    "ordinary_api_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "max": null
+    },
+    "provider_api_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "max": null
+    },
+    "agent_completion_ms": {
+      "n": 1,
+      "p50": 713.5,
+      "p95": 713.5,
+      "p99": 713.5,
+      "max": 713.5
+    },
+    "agent_rejection_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "max": null
+    },
+    "schedule_lag_ms": {
+      "n": 1,
+      "p50": 0.1,
+      "p95": 0.1,
+      "p99": 0.1,
+      "max": 0.1
+    }
+  },
+  "capacity": {
+    "peak_memory_mib": null,
+    "max_cpu_pct": null,
+    "samples": 0
+  },
+  "server_side": {
+    "agent_runs_started": 1.0,
+    "agent_rejected": 1.0,
+    "agent_duplicates": 0.0,
+    "api_requests": 11.0,
+    "api_5xx": 0
+  },
+  "slo_results": [
+    {
+      "indicator": "Ordinary API p95",
+      "target": "< 500 ms",
+      "measured": null,
+      "n": 0,
+      "result": "no data"
+    },
+    {
+      "indicator": "Ordinary API p99",
+      "target": "< 1000 ms",
+      "measured": null,
+      "n": 0,
+      "result": "no data"
+    },
+    {
+      "indicator": "Unexpected API failures (5xx + no answer)",
+      "target": "< 1 %",
+      "measured": null,
+      "n": 0,
+      "result": "no data"
+    },
+    {
+      "indicator": "First useful agent feedback p95 (backend: the run's answer)",
+      "target": "< 5000 ms",
+      "measured": 713.5,
+      "n": 1,
+      "result": "pass (only 1 samples; not reliable)"
+    },
+    {
+      "indicator": "Agent completion p95 (no approval wait in S2)",
+      "target": "< 60000 ms",
+      "measured": 713.5,
+      "n": 1,
+      "result": "pass (only 1 samples; not reliable)"
+    },
+    {
+      "indicator": "Correctly completed tasks",
+      "target": ">= 95 %",
+      "measured": 100.0,
+      "n": 1,
+      "result": "pass (only 1 samples; not reliable)"
+    },
+    {
+      "indicator": "Cross-user leaks and duplicate runs",
+      "target": "0 (hard gate)",
+      "measured": 0,
+      "n": 1,
+      "result": "pass"
+    }
+  ],
+  "task_failure_reasons": {},
+  "scenario_result": {
+    "while_paused": {
+      "status": 503,
+      "code": "agent_paused",
+      "workflows_started": 0.0
+    },
+    "reads_while_paused": 200,
+    "after_resume": {
+      "correct": true,
+      "status": 201
+    },
+    "passed": true
+  },
+  "calls": [
+    {
+      "kind": "agent",
+      "name": "POST /v1/agent/runs",
+      "scheduled": 875557.497565666,
+      "started": 875557.497704458,
+      "ms": 713.4563330328092,
+      "status": 201,
+      "error": null
+    }
+  ]
+}

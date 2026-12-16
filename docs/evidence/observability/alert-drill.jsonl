@@ -1,0 +1,2 @@
+{"time": "2026-11-30T21:23:22+00:00", "rule": "agent_unavailable", "severity": "critical", "state": "firing", "release": "dev", "delivered": true, "slack_status": 200, "dry_run": false}
+{"time": "2026-11-30T21:24:52+00:00", "rule": "agent_unavailable", "severity": "critical", "state": "resolved", "release": "dev", "delivered": true, "slack_status": 200, "dry_run": false}

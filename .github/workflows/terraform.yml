@@ -1,0 +1,104 @@
+name: Terraform validation
+
+# Validation only. This workflow holds no OCI credential and never plans
+# against, applies to, imports into or destroys real infrastructure.
+on:
+  pull_request:
+    branches:
+      - hw3-milestone2
+    paths:
+      - "infra/**"
+      - "tests/terraform_helpers.py"
+      - "tests/test_terraform_*.py"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches:
+      - hw3-milestone2
+    paths:
+      - "infra/**"
+      - "tests/terraform_helpers.py"
+      - "tests/test_terraform_*.py"
+      - ".github/workflows/terraform.yml"
+
+permissions:
+  contents: read
+
+env:
+  TERRAFORM_VERSION: "1.17.2"
+  # From the release's SHA256SUMS, whose HashiCorp signature was verified.
+  TERRAFORM_SHA256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
+  CHECKPOINT_DISABLE: "1"
+  TF_IN_AUTOMATION: "1"
+
+jobs:
+  validate:
+    name: Validate Terraform and bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Install the pinned Terraform binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl --fail --silent --show-error --location --proto '=https' \
+            --output "$RUNNER_TEMP/$archive" \
+            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/$archive"
+          echo "${TERRAFORM_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/$archive" terraform -d "$RUNNER_TEMP/terraform-bin"
+          mkdir -p "$RUNNER_TEMP/plugin-cache"
+          echo "$RUNNER_TEMP/terraform-bin" >> "$GITHUB_PATH"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/plugin-cache" >> "$GITHUB_ENV"
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive -diff infra/terraform
+
+      - name: Initialize without a backend, validate and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          for environment in production disposable; do
+            directory="infra/terraform/envs/$environment"
+            terraform -chdir="$directory" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="$directory" validate
+            # Mock providers only.
+            terraform -chdir="$directory" test
+          done
+
+      - name: Install test tools
+        run: python -m pip install pytest==9.1.1 PyYAML==6.0.3
+
+      - name: Plan checker and repository policy tests
+        run: >-
+          python -m pytest --noconftest -q
+          tests/test_terraform_check_plan.py tests/test_terraform_infra.py
+          tests/test_terraform_check_disposable_plan.py
+          tests/test_terraform_disposable_workflow.py
+
+      # The real provider against a fake API on localhost: the documented
+      # imports followed by a plan.
+      - name: Rehearse the production adoption offline
+        env:
+          TERRAFORM_OFFLINE_PLAN: "1"
+        run: python -m pytest --noconftest -q tests/test_terraform_offline_plan.py
+
+      - name: Validate cloud-init and bootstrap scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cloud-init shellcheck
+          sh infra/terraform/scripts/render_cloud_init.sh "$RUNNER_TEMP/user-data.yaml"
+          cloud-init schema -c "$RUNNER_TEMP/user-data.yaml"
+          shellcheck infra/terraform/bootstrap/*.sh infra/terraform/scripts/*.sh infra/terraform/scripts/adoption/*.sh infra/terraform/scripts/disposable/*.sh

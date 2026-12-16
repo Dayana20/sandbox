@@ -1,0 +1,45 @@
+# NOT LOADED BY TERRAFORM. Documentation for an approved adoption only.
+#
+# Import blocks let `terraform plan` preview an import without writing state.
+# To use them, copy this file to imports.tf (ignored by Git) and replace every
+# placeholder. Applying a plan that contains them writes state and needs the
+# separate approval described in README.md.
+#
+# Use exactly one of the two security list blocks.
+
+import {
+  to = oci_core_vcn.this
+  id = "REPLACE_VCN_OCID"
+}
+
+import {
+  to = oci_core_internet_gateway.this
+  id = "REPLACE_INTERNET_GATEWAY_OCID"
+}
+
+import {
+  to = oci_core_default_route_table.this
+  id = "REPLACE_DEFAULT_ROUTE_TABLE_OCID"
+}
+
+# If security_list_is_vcn_default = true:
+import {
+  to = oci_core_default_security_list.this[0]
+  id = "REPLACE_SECURITY_LIST_OCID"
+}
+
+# If security_list_is_vcn_default = false, use this instead:
+# import {
+#   to = oci_core_security_list.this[0]
+#   id = "REPLACE_SECURITY_LIST_OCID"
+# }
+
+import {
+  to = oci_core_subnet.public
+  id = "REPLACE_SUBNET_OCID"
+}
+
+import {
+  to = oci_core_instance.api
+  id = "REPLACE_INSTANCE_OCID"
+}

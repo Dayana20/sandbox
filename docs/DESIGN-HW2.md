@@ -3,11 +3,11 @@
 | | |
 | --- | --- |
 | **Title** | Team 1 (Dropbox) adopts the shared Document Storage API |
-| **Authors** | TODO |
+| **Authors** | Dayana Alejandro, Shini Agarwal, Annie Jain, Laya Mangalagiri, Yashwanth Kasanneni |
 | **Team / vertical** | Team 1, Document Storage |
 | **Internal reviewer** | Annie, Shini |
 | **External reviewer** (contract-facing parts: sections 3 and 6) | Darsh (Team 6) |
-| **Status** | Draft |
+| **Status** | Final (HW2). Superseded by [DESIGN.md](../DESIGN.md) for HW3 |
 | **Last updated** | Nov 11, 2026 |
 | **Decision memo** | https://docs.google.com/document/d/1K9U8uO-FVbeu0PGlWpr_frJ6YQmoHXdz/edit |
 | **Shared contract** | [`cloud_storage_api` tag `0.2.0`](https://github.com/Dayana20/ospsd26-cloud-storage/tree/0.2.0), pinned in `requirements.txt`. Tag `0.1.0` is the course template |
@@ -200,7 +200,7 @@ Normalization (`clean_up_path`) to allow users to find a path without using an a
 | List | Sort by path | 1 `files_list_folder`, plus 1 `files_list_folder_continue` per extra page |
 | Provider health | None | 1 (`users_get_current_account`, #40) |
 
-**Deployment (Milestone 3):** hosting is not decided yet (owner: **[name]**, decide by Nov 7). Assumptions so far: credentials come from environment variables, never from the image; Redis is optional; one Dropbox app folder per deployment.
+**Deployment (Milestone 3):** hosted on an Oracle Cloud VM (owner: Yashwanth Kasanneni); see [DEPLOYMENT.md](DEPLOYMENT.md). Assumptions so far: credentials come from environment variables, never from the image; Redis is optional; one Dropbox app folder per deployment.
 
 ---
 
@@ -229,7 +229,7 @@ Normalization (`clean_up_path`) to allow users to find a path without using an a
 | `GET /files` list | Yashwanth | Path rule, open questions 4 and 5 | Same three levels, including a folder with more than one Dropbox page |
 | `GET /health/provider` | Dayana | None | Test with the fake and with bad credentials |
 | Recursive folder delete | Annie | Open question 6 | Done: `test_delete.py`, `test_dropbox_delete.py`, integration test with a nested folder |
-| Move restrictions to 422 and `route_not_found` | TODO | Shared issue #5 | Updated `test_update.py`, `test_error_style.py` |
+| Move restrictions to 422 and `route_not_found` | Not done; not carried into HW3 | Shared issue #5 | Updated `test_update.py`, `test_error_style.py` |
 | Python 3.14 and package adoption | Annie | Package skeleton | CI green |
 
 ### If the contract changes after implementation starts
@@ -288,7 +288,7 @@ Upload a file, read its metadata, download it and compare bytes, list its folder
 | noobui-omen (Team 6), on #32 | Update template-tag references; describe package adoption | Header and section 6 now pin `0.2.0` and say which shared types the code uses | Changed |
 | noobui-omen (Team 6), on #32 | Align metadata fields and UTC `Z` with `FileInfo` | Already in code (#37); section 3 updated and a new response observed Nov 11 | Changed |
 | noobui-omen (Team 6), on #32 | Exact byte limit, MB/MiB, 413 | 157,286,400 bytes, `413 file_too_large` (#39) | Changed |
-| noobui-omen (Team 6), on #32 | Record Move restrictions and framework error codes | Route table and error table record today's 400 and `not_found` and the proposed 422 and `route_not_found` | Deferred (owner TODO, Milestone 3) |
+| noobui-omen (Team 6), on #32 | Record Move restrictions and framework error codes | Route table and error table record today's 400 and `not_found` and the proposed 422 and `route_not_found` | Deferred; not done in HW2 |
 | noobui-omen (Team 6), on #32 | "Replace never creates" vs a concurrent delete | `strict_conflict=True` refuses the write; evidence: `test_replace_after_delete_does_not_recreate_the_file` (live) | Explained |
 
 ---
@@ -297,7 +297,7 @@ Upload a file, read its metadata, download it and compare bytes, list its folder
 
 | Task | Owner | Output | Depends on | Target |
 | --- | --- | --- | --- | --- |
-| Internal review | TODO | PR comments | Draft complete | Mon Nov 2 evening |
+| Internal review | Annie, Shini (not recorded) | PR comments | Draft complete | Mon Nov 2 evening |
 | External review of sections 3 and 6 | noobui-omen (Team 6) | Comments on #32, answered in the review log | Draft complete | Done Nov 11 |
 
 ## Changes during implementation

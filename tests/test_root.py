@@ -120,3 +120,21 @@ def test_other_methods_on_root_use_the_shared_error_body():
 
     assert response.status_code == 405
     assert response.json()["error"]["code"] == "method_not_allowed"
+
+
+def test_a_browser_is_sent_to_the_connect_page_when_the_product_serves_it(monkeypatch):
+    monkeypatch.setattr(app.state, "connections_page", True, raising=False)
+
+    browser = client.get("/", headers={"Accept": "text/html,*/*"}, follow_redirects=False)
+    api_client = client.get("/", headers={"Accept": "application/json"})
+
+    assert browser.status_code == 303 and browser.headers["location"] == "/v1/connections"
+    assert api_client.json()["status"] == "ok"
+
+
+def test_a_browser_gets_the_json_where_there_is_no_connect_page(monkeypatch):
+    monkeypatch.setattr(app.state, "connections_page", False, raising=False)
+
+    response = client.get("/", headers={"Accept": "text/html"})
+
+    assert response.status_code == 200 and response.json()["status"] == "ok"

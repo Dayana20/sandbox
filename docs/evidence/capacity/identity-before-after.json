@@ -1,0 +1,156 @@
+{
+ "what": "Identity of the rehearsal release before and after the Phase 2 capacity run (disposable VM)",
+ "date": "2026-12-01",
+ "before": {
+  "containers": {
+   "api": {
+    "container_id": "db0aa664da3f",
+    "image_id": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d",
+    "started": "2026-12-01T15:05:01.832875156Z",
+    "restarts": 0,
+    "oom_killed": "false",
+    "compose_config_hash": "d3fc70d5c0f3"
+   },
+   "agent": {
+    "container_id": "f6577b3658dc",
+    "image_id": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d",
+    "started": "2026-12-01T15:05:28.020249793Z",
+    "restarts": 0,
+    "oom_killed": "false",
+    "compose_config_hash": "7c2fd298d471"
+   },
+   "db": {
+    "container_id": "eb64615fd63c",
+    "image_id": "sha256:fa7e2700e906190f900a3c9d47e87f9032cfa38b60d9ac25129a357f85c2da8c",
+    "started": "2026-12-01T15:05:45.436285221Z",
+    "restarts": 0,
+    "oom_killed": "false",
+    "compose_config_hash": "9133f28f85c4"
+   }
+  },
+  "git": "cb35988e4aac6bb6d59120b11bbe496a2496e424",
+  "known-good-sha256": "c1d48b2a33d5\u2026(of the file's sha256)",
+  "current-sha256": "c1d48b2a33d5\u2026(of the file's sha256)",
+  "compatibility_id": "sha256:6f77d1c29c967b243b714a15562952e21213f4c6616142b1d050e7e3356944c2",
+  "nginx": "active",
+  "daemon.json": "eca7cf7bad24\u2026(of the file's sha256)",
+  "compose.production": "6dff18dbf867\u2026(of the file's sha256)",
+  ".env": "bd8641e8d93e\u2026(of the file's sha256)",
+  "agent.env": "164e65fcdaa6\u2026(of the file's sha256)"
+ },
+ "after": {
+  "containers": {
+   "api": {
+    "container_id": "5b7ef5c35cff",
+    "image_id": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d",
+    "started": "2026-12-01T21:51:35.722945117Z",
+    "restarts": 0,
+    "oom_killed": "false",
+    "compose_config_hash": "d3fc70d5c0f3"
+   },
+   "agent": {
+    "container_id": "0327df4b71ec",
+    "image_id": "sha256:e291a0c82d65dd67eca564533c437dc2064e5a4c07cc4c0f2b8fe5a02f25790d",
+    "started": "2026-12-01T21:52:33.028280171Z",
+    "restarts": 0,
+    "oom_killed": "false",
+    "compose_config_hash": "7c2fd298d471"
+   },
+   "db": {
+    "container_id": "eb64615fd63c",
+    "image_id": "sha256:fa7e2700e906190f900a3c9d47e87f9032cfa38b60d9ac25129a357f85c2da8c",
+    "started": "2026-12-01T15:05:45.436285221Z",
+    "restarts": 0,
+    "oom_killed": "false",
+    "compose_config_hash": "9133f28f85c4"
+   }
+  },
+  "git": "cb35988e4aac6bb6d59120b11bbe496a2496e424",
+  "known-good-sha256": "2fcec8c2d529\u2026(of the file's sha256)",
+  "current-sha256": "2fcec8c2d529\u2026(of the file's sha256)",
+  "compatibility_id": "sha256:6f77d1c29c967b243b714a15562952e21213f4c6616142b1d050e7e3356944c2",
+  "nginx": "active",
+  "daemon.json": "eca7cf7bad24\u2026(of the file's sha256)",
+  "compose.production": "6dff18dbf867\u2026(of the file's sha256)",
+  ".env": "bd8641e8d93e\u2026(of the file's sha256)",
+  "agent.env": "164e65fcdaa6\u2026(of the file's sha256)"
+ },
+ "unchanged": {
+  "git_commit": true,
+  "compatibility_id": true,
+  "docker_daemon_settings": true,
+  "compose_file": true,
+  "runtime_env_file": true,
+  "agent_env_file": true,
+  "api_image_id": true,
+  "agent_image_id": true,
+  "api_compose_config_hash": true,
+  "agent_compose_config_hash": true,
+  "database_container": true
+ },
+ "changed_as_expected": {
+  "api_container_recreated": true,
+  "agent_container_recreated": true,
+  "known_good_record_updated_by_rebaseline": true
+ },
+ "database_rows": {
+  "agent_runs": {
+   "before": 3,
+   "after": 491
+  },
+  "alembic_version": {
+   "before": 1,
+   "after": 1
+  },
+  "approvals": {
+   "before": 3,
+   "after": 3
+  },
+  "audit_events": {
+   "before": 9,
+   "after": 672
+  },
+  "auth_sessions": {
+   "before": 0,
+   "after": 0
+  },
+  "proposals": {
+   "before": 3,
+   "after": 3
+  },
+  "provider_connections": {
+   "before": 0,
+   "after": 0
+  },
+  "provider_oauth_transactions": {
+   "before": 0,
+   "after": 0
+  },
+  "slack_identities": {
+   "before": 0,
+   "after": 0
+  },
+  "slack_oauth_transactions": {
+   "before": 0,
+   "after": 0
+  },
+  "tracked_events": {
+   "before": 0,
+   "after": 0
+  },
+  "users": {
+   "before": 1,
+   "after": 181
+  },
+  "workflow_steps": {
+   "before": 18,
+   "after": 2016
+  },
+  "workflows": {
+   "before": 6,
+   "after": 672
+  }
+ },
+ "alembic_revision_after": "0006",
+ "note": "A schema hash was not usable: pg_dump output differs between consecutive runs. The revision, the table set and the readiness probe's schema check were used instead. Row counts were captured before the load; that file was later overwritten by a repeated capture after the load, and the 'before' values here were restored from the original capture's output. The load added synthetic rows and removed none."
+}

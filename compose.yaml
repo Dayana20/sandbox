@@ -19,3 +19,79 @@ services:
       - ./secrets:/app/secrets:ro
     mem_limit: 650m
     pids_limit: 128
+    # The API reads and writes workflow state in PostgreSQL. It starts only
+    # once the database answers; migrations run separately, as a one-shot
+    # job (scripts/db/migrate.sh), never on API startup.
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # PostgreSQL for workflows, proposals and approvals (docs/HW3-M2-DATABASE.md).
+  # No published port: only containers on this Compose network reach it.
+  db:
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    # Overridable only so the recovery demo can run a separate copy.
+    container_name: ${DB_CONTAINER_NAME:-document-storage-db}
+    restart: unless-stopped
+    env_file:
+      - ${DB_ENV_FILE:-db.env}
+    # Sized for the 1 GB VM: a small cache, few connections, no JIT.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=32MB
+      - -c
+      - effective_cache_size=96MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - wal_buffers=1MB
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - max_connections=25
+      - -c
+      - jit=off
+      - -c
+      - log_min_duration_statement=1000
+    volumes:
+      - docstore-pgdata:/var/lib/postgresql/data
+      # Runs only when the volume is first created: makes the owner and app roles.
+      - ./infra/db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # A real login and query as the owner role (local socket), not just
+      # pg_isready: a server whose roles were never created is not healthy.
+      test: ["CMD-SHELL", "psql -XAtq -U docstore_owner -d \"$$DOCSTORE_DB\" -c 'SELECT 1' > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    shm_size: 64m
+    mem_limit: 192m
+    pids_limit: 64
+
+  # One-shot backup and restore jobs (scripts/db/backup.sh, restore.sh).
+  # Never runs as a service: started with `docker compose run --rm db-tools`.
+  db-tools:
+    build:
+      context: .
+      dockerfile: infra/db/Dockerfile.tools
+    image: document-storage-db-tools:17.12
+    profiles: ["tools"]
+    env_file:
+      - ${DB_ENV_FILE:-db.env}
+    environment:
+      PGHOST: db
+      DB_BACKUP_RETENTION_COUNT: ${DB_BACKUP_RETENTION_COUNT:-7}
+      DB_BACKUP_ENVIRONMENT: ${DB_BACKUP_ENVIRONMENT:-local}
+      APP_COMMIT: ${APP_COMMIT:-unknown}
+    volumes:
+      - ${DB_BACKUP_DIR:-./backups}:/backups
+      - ${DB_BACKUP_RECIPIENTS:-./infra/db/backup-recipients.txt}:/run/backup/recipients:ro
+    mem_limit: 128m
+
+volumes:
+  docstore-pgdata:
+    name: ${DB_VOLUME_NAME:-docstore-pgdata}

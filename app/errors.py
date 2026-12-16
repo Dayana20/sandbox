@@ -33,6 +33,10 @@ class ProviderError(StorageError):
     pass
 
 
+class WritesPausedError(StorageError):
+    """An operator switched off approvals that write (WRITES_PAUSED)."""
+
+
 class ProviderUnavailableError(ProviderError):
     """The storage provider is temporarily unreachable or unavailable."""
 

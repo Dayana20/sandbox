@@ -1,0 +1,121 @@
+{
+  "phase": "2D",
+  "environment": "dsa-m2-lab",
+  "provisioning": {
+    "run_by": "operator, with disposable.ps1",
+    "terraform_summary": "Apply complete! Resources: 6 added, 0 changed, 0 destroyed.",
+    "applied": "2026-12-01, about 06:48 UTC",
+    "plan": {
+      "sha256": "fa0241c38961b5a4f322f42bbef3c055149d346f2de21b5e4bd3c3e811262702",
+      "made": "2026-12-01T06:37:11Z"
+    },
+    "resources": [
+      "module.compute.oci_core_instance.this",
+      "module.network.oci_core_internet_gateway.this",
+      "module.network.oci_core_route_table.this",
+      "module.network.oci_core_security_list.this",
+      "module.network.oci_core_subnet.this",
+      "module.network.oci_core_vcn.this"
+    ]
+  },
+  "configuration": {
+    "region": "us-ashburn-1",
+    "shape": "VM.Standard.E2.1.Micro",
+    "boot_volume_gbs": 50,
+    "swap_size_gbs": 2,
+    "vcn_cidr": "10.50.0.0/16",
+    "subnet_cidr": "10.50.1.0/24",
+    "expires_on": "2026-12-08",
+    "purpose": "M2 deployment and recovery rehearsal",
+    "inbound": "TCP 22, 80, 443 from one operator address; ICMP type 3 code 4"
+  },
+  "capacity_before_creation": {
+    "checked_at": "2026-12-01T06:47:41Z",
+    "passed": true,
+    "failures": [],
+    "cost_last_30_days": 0.0,
+    "micro_instances_used_by_others": 1,
+    "block_storage_gb_used_by_others": 50,
+    "vcns_used_by_others": 1,
+    "volume_backups": 1,
+    "limits_available": {
+      "compute/vm-standard-e2-1-micro-count": 1,
+      "block-storage/backup-count": 99999,
+      "block-storage/free-backup-count": 4,
+      "block-storage/total-free-storage-gb": 150,
+      "block-storage/total-free-storage-gb-regional": 150,
+      "block-storage/total-replica-storage-gb": 256000,
+      "block-storage/total-storage-gb": 30670,
+      "vcn/vcn-count": 49
+    }
+  },
+  "first_verification": {
+    "host_checked_at": "2026-12-01T06:54:34Z",
+    "failures": [
+      "production /health still answers 200"
+    ],
+    "cause": "Script defect. Python's certificate verifier on this Windows machine trusts the intermediate store, which holds an ISRG Root X2 certificate expired on 2025-09-15, and so rejected production's valid chain. The same strict verification succeeds with only that certificate left out. The check now uses the system curl with certificate and host name verification, and requires status ok."
+  },
+  "verification": {
+    "state": {
+      "checked_at": "2026-12-01T07:00:16Z",
+      "passed": true,
+      "failures": []
+    },
+    "cloud": {
+      "checked_at": "2026-12-01T06:50:03Z",
+      "passed": true,
+      "failures": []
+    },
+    "host": {
+      "checked_at": "2026-12-01T07:00:44Z",
+      "passed": true,
+      "failures": [],
+      "observed": {
+        "cloud_init": "done",
+        "cloud_init_detail": "done",
+        "os": "ubuntu 24.04",
+        "arch": "x86_64",
+        "docker": "29.9.3",
+        "compose": "5.7.1",
+        "docker_run": "ok",
+        "containers_running": "0",
+        "docker_service": "active",
+        "nginx_service": "active",
+        "cron_service": "active",
+        "nginx_config": "valid",
+        "certbot": "5.10.0",
+        "gateway_script": "present",
+        "memory_total_mib": "952",
+        "memory_available_mib": "656",
+        "swap_mib": "2047",
+        "root_disk_gib": "48",
+        "root_free_gib": "43",
+        "firewall_80": "accept",
+        "firewall_443": "accept",
+        "firewall_8000_rules": "0",
+        "listening": "22 111 ",
+        "dir_sandbox": "ubuntu:750",
+        "dir_secrets": "root:711",
+        "dir_release_state": "ubuntu:700",
+        "dir_m2": "ubuntu:700",
+        "env_file": "absent",
+        "password_authentication": "no",
+        "permit_root_login": "without-password"
+      },
+      "production_health": "HTTP 200, status ok"
+    }
+  },
+  "production_unchanged": {
+    "cloud_check": "instance RUNNING; ingress and egress rules equal the saved inventory",
+    "state_file": "SHA-256 unchanged since the adoption",
+    "operator_reported": "curl over HTTPS returned 200 and status ok; health-check.ps1 passed 12 of 12"
+  },
+  "not_done": [
+    "application deployment",
+    "rollback exercise",
+    "database restore",
+    "live teardown",
+    "cost check a day later"
+  ]
+}

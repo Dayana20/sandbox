@@ -1,0 +1,89 @@
+{
+ "deployment": "rec-s4b-registry-drops",
+ "transitions": [
+  {
+   "at_ns": 1796168603921366192,
+   "component": "reservation",
+   "from": null,
+   "to": "preparing",
+   "recorded_at": "2026-12-01T23:43:23Z",
+   "seconds_since_first": 0.0
+  },
+  {
+   "at_ns": 1796168631224292457,
+   "component": "reservation",
+   "from": "preparing",
+   "to": "replacement_started",
+   "recorded_at": "2026-12-01T23:43:51Z",
+   "seconds_since_first": 27.303
+  },
+  {
+   "at_ns": 1796168744229854098,
+   "component": "reservation",
+   "from": "replacement_started",
+   "to": "rollback_pending",
+   "recorded_at": "2026-12-01T23:45:44Z",
+   "seconds_since_first": 140.308
+  },
+  {
+   "at_ns": 1796168744240959105,
+   "component": "reservation",
+   "from": "rollback_pending",
+   "to": "rollback_in_progress",
+   "recorded_at": "2026-12-01T23:45:44Z",
+   "seconds_since_first": 140.32
+  },
+  {
+   "at_ns": 1796168799034882745,
+   "component": "reservation",
+   "from": "rollback_in_progress",
+   "to": "rollback_external_verification",
+   "recorded_at": "2026-12-01T23:46:39Z",
+   "seconds_since_first": 195.114
+  },
+  {
+   "at_ns": 1796168851330700495,
+   "component": "reservation",
+   "from": "rollback_external_verification",
+   "to": "rollback_finalization_in_progress",
+   "recorded_at": "2026-12-01T23:47:31Z",
+   "seconds_since_first": 247.409
+  },
+  {
+   "at_ns": 1796168852229941257,
+   "component": "reservation",
+   "from": "rollback_finalization_in_progress",
+   "to": "released",
+   "recorded_at": "2026-12-01T23:47:32Z",
+   "seconds_since_first": 248.309
+  }
+ ],
+ "records": {
+  "rollback.json": {
+   "status": "rollback_succeeded",
+   "host_recovery": "succeeded",
+   "external_recovery_verification": "passed",
+   "started_at": "2026-12-01T23:45:44Z",
+   "updated_at": "2026-12-01T23:47:32Z"
+  },
+  "candidate-outcome.json": {
+   "result": "failed"
+  },
+  "attempt.json": {
+   "status": "deployment_failed",
+   "phase": "replacement",
+   "started_at": "2026-12-01T23:43:23Z",
+   "updated_at": "2026-12-01T23:47:32Z"
+  }
+ },
+ "files": [
+  "attempt.json",
+  "candidate-outcome.json",
+  "compose.interpolation.env",
+  "observed-before.json",
+  "rollback-target.json",
+  "rollback.interpolation.env",
+  "rollback.json",
+  "transitions"
+ ]
+}

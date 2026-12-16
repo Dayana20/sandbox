@@ -1,0 +1,10 @@
+{
+  "store_dir": "~/.docstore",
+  "ssh_key": "~/.ssh/REPLACE_WITH_THE_VM_KEY",
+  "ssh_user": "ubuntu",
+  "remote_app_dir": "/home/ubuntu/sandbox",
+  "remote_release_dir": "/home/ubuntu/.document-storage-m2",
+  "renewal_cron_file": "/etc/cron.d/docstore-certbot",
+  "container_name": "document-storage-api",
+  "certificate_name": "docstore-ip"
+}

@@ -1,0 +1,96 @@
+engine: Docker version 29.9.3, build 70efc0e | containerd v2.4.2 | runc 1.5.2 | compose 5.7.1 | buildx v0.39.1
+
+== 1. The production starting point: no daemon.json, the containerd image store
+driver=overlayfs status=[[driver-type io.containerd.snapshotter.v1]] root=$RH/data
+PASS  no daemon.json
+PASS  containerd image store active
+
+== 2. The stand-in M1 application (the M1 Dockerfile and compose.yaml, built with BuildKit like production)
+PASS  application healthy
+
+== 3. Every identifier of the image under the containerd store
+  Id (what docker and the release verifier read) : sha256:cd1d417e2967cbdcaa78954e278b3fd0b741de155ca8c232b9f846b3a9d253d6
+  RepoTags / RepoDigests                          : ['sandbox-api:latest'] ['sandbox-api@sha256:cd1d417e2967cbdcaa78954e278b3fd0b741de155ca8c232b9f846b3a9d253d6']
+  top-level object (containerd store only)        : application/vnd.oci.image.index.v1+json sha256:cd1d417e2967cbdcaa78954e278b3fd0b741de155ca8c232b9f846b3a9d253d6
+  platform / rootfs layers                        : linux/amd64 11
+    image               sha256:e99ca1975a054e30d2b2177838178017c4f3c1e0605652ce0f93a861ef94fc64 linux/amd64  -> config sha256:6288a3844226ee413378e395e53da0bb9825a04f4ca5b55af61963cf87e8da7a
+    attestation-manifestsha256:0aad320a37960b196de2263bfa5ff43de53988124db51ac9c11e2a3844104177 unknown/unknown
+  configuration digest read from containerd's content store: sha256:6288a3844226ee413378e395e53da0bb9825a04f4ca5b55af61963cf87e8da7a
+PASS  Docker's image ID is NOT the configuration digest (the incompatibility)
+
+== 4. Inventory and runtime record (scripts/docker_store_check.sh)
+docker: 29.9.3   compose: 5.7.1
+image store: containerd   driver=overlayfs root=$RH/data
+daemon.json: absent   service overrides: 0
+containers: document-storage-api (Up 4 seconds) 
+images: sandbox-api:latest sha256:cd1d417e2967cbdcaa78954e278b3fd0b741de155ca8c232b9f846b3a9d253d6;
+application image: sha256:cd1d417e2967cbdcaa78954e278b3fd0b741de155ca8c232b9f846b3a9d253d6
+top-level object: application/vnd.oci.image.index.v1+json sha256:cd1d417e2967cbdcaa78954e278b3fd0b741de155ca8c232b9f846b3a9d253d6   platform: linux/amd64
+writable-layer changes of document-storage-api: C /app A /app/secrets 
+free on /: 938G
+runtime record written to $RH/ev/record.json (mode 600, no secret values, keep it out of Git)
+
+== 5. Export and independent verification of the archive
+{
+ ],
+ ],
+ ]
+}
+bb008373495afabb481c731e2e9b32c80f75ccf8ace9743e3009b9a4bb942468  sandbox-api_latest.tar
+archive verified: every blob hashes to its own name
+PASS  the archive's configuration digest equals the one read from containerd
+
+== 6. The release tool's own checks, containerd store
+  Docker's image ID sha256:cd1d417e2967...  verified configuration digest sha256:6288a3844226...
+  verify_image (registry releases) refuses: pulled image configuration ID does not match the manifest
+  legacy M1 rollback target: preserved as document-storage-rollback:legacy-rehearsal and verified from the local store
+
+== 7. The maintenance operation, timed (laptop-class engine, NOT the production host)
+PASS  application stopped by hand (exit 0)
+after the setting containerd-snapshotter=false: driver=overlay2 status=[[Backing Filesystem extfs] [Supports d_type true] [Using metacopy false] [Native Overlay Diff true] [userxattr false]] root=$RH/data
+PASS  classic overlay2 active
+PASS  the classic engine sees no containers and no images (the old ones are invisible, not deleted)
+PASS  loaded image ID equals the verified configuration digest
+  stage timings (s): stop app 1.4 | switch store (stop dockerd, write setting, start dockerd) 2.2 | load archive 15.7 | recreate 1.5 | until /health ok 1.6 | TOTAL 22.3
+
+== 8. Verification after the migration (scripts/docker_store_check.sh verify)
+PASS  classic image store is active
+PASS  image ID equals the verified configuration digest
+PASS  platform linux/amd64
+PASS  the application container is running that image
+PASS  exactly one container is running
+PASS  runtime configuration is unchanged
+PASS  health answers ok
+
+ALL CHECKS PASSED
+PASS  verify mode passed
+
+== 9. The release tool's own checks, classic store
+  Docker's image ID sha256:6288a3844226...  verified configuration digest sha256:6288a3844226...
+  verify_image (registry releases) refuses: pulled image does not record the authorized registry digest
+  legacy M1 rollback target: preserved as document-storage-rollback:legacy-rehearsal and verified from the local store
+
+== 10. Rollback: stop the new application by hand, set containerd-snapshotter=true, start the ORIGINAL container
+after the setting containerd-snapshotter=true: driver=overlayfs status=[[driver-type io.containerd.snapshotter.v1]] root=$RH/data
+PASS  containerd store active again
+PASS  the original image is back with its original ID
+PASS  the original container is back, stopped
+PASS  the original application is healthy
+PASS  runtime configuration identical to the original record
+
+== 11. The release tool's own checks, containerd store again (production's state today)
+  Docker's image ID sha256:cd1d417e2967...  verified configuration digest sha256:6288a3844226...
+  verify_image (registry releases) refuses: pulled image configuration ID does not match the manifest
+  legacy M1 rollback target: preserved as document-storage-rollback:legacy-rehearsal and verified from the local store
+
+== 12. Removing daemon.json is NOT a rollback once overlay2 content exists
+after the setting containerd-snapshotter=false: driver=overlay2 status=[[Backing Filesystem extfs] [Supports d_type true] [Using metacopy false] [Native Overlay Diff true] [userxattr false]] root=$RH/data
+after removing daemon.json: driver=overlay2 status=[[Backing Filesystem extfs] [Supports d_type true] [Using metacopy false] [Native Overlay Diff true] [userxattr false]] root=$RH/data
+PASS  without the setting the engine stays on overlay2
+
+== 13. Forward again after a rollback: nothing was lost, nothing auto-started
+after the setting containerd-snapshotter=false: driver=overlay2 status=[[Backing Filesystem extfs] [Supports d_type true] [Using metacopy false] [Native Overlay Diff true] [userxattr false]] root=$RH/data
+PASS  the migrated container is back, stopped, not auto-started
+PASS  migrated application healthy again
+
+RESULT: all checks passed

@@ -1,0 +1,9 @@
+1048576 f1
+10485760 f10
+104857600 f100
+157286400 f150
+157286401 f150p1
+52428800 f50
+== one 150 MiB upload while the launch workload runs (21:28:31)
+mixed upload 50 MiB result[http time_s bytes]=201 3.277863 52429119
+done 21:30:33 abort=none

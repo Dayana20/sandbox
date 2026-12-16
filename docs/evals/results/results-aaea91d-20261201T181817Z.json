@@ -1,0 +1,38 @@
+{
+  "meta": {
+    "label": "smoke",
+    "commit": "aaea91d",
+    "date": "2026-12-01T18:18:17+00:00",
+    "model_provider": "openai",
+    "model": "gpt-6-luna",
+    "prompt_version": "2026-12-01.1",
+    "tool_version": "2026-12-01.1",
+    "limits": {
+      "max_steps": 6,
+      "max_seconds": 60,
+      "max_total_tokens": 30000
+    },
+    "attempts_per_case": 1
+  },
+  "attempts": [
+    {
+      "case": "S2-readiness",
+      "attempt": 1,
+      "message": "What is missing for my EVIMJOOR project review?",
+      "passed": true,
+      "failures": [],
+      "status": "completed",
+      "stop_reason": "answered",
+      "tools": [
+        "find_projects",
+        "review_readiness"
+      ],
+      "steps": 3,
+      "seconds": 7.06,
+      "input_tokens": 4218,
+      "output_tokens": 89,
+      "cost_usd": 0.00047,
+      "answer": "For EVIMJOOR, the review has **1 note** and **0 open issues**. The only missing item is a review meeting scheduled through this service. Next step: schedule one if you need a meeting."
+    }
+  ]
+}

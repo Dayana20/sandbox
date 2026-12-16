@@ -1,0 +1,12 @@
+== through the throwaway gateway (21:33:31)
+no login /health/provider: 401
+public /health: 200
+via gateway size=150p1 result[http time_s bytes]=413 11.785041 157286723 body={"error":{"code":"file_too_large","message":"File is larger than 150 MiB"}}
+via gateway size=151 result[http time_s bytes]=413 0.086308 0 body=<html><head><title>413 Request Entity Too Large</title></head><body><center><h1>413 Request Entity Too L
+via gateway size=151p1 result[http time_s bytes]=413 0.007080 0 body=<html><head><title>413 Request Entity Too Large</title></head><body><center><h1>413 Request Entity Too L
+via gateway size=150 result[http time_s bytes]=201 15.302168 157286718
+via gateway concurrent=2 #1 result[http time_s]=201 44.499946
+via gateway concurrent=2 #2 result[http time_s]=201 40.093593
+nginx temp body files left: 0; error log lines: 2
+throwaway nginx stopped; listening: 
+done 21:38:20 abort=none

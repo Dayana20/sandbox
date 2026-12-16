@@ -1,0 +1,62 @@
+{
+  "date_utc": "2026-12-02",
+  "purpose": "Sanitized record of the production Docker image-store migration (containerd store to classic overlay2). No address, key, passphrase, login, token or raw log is recorded.",
+  "source": "operator-reported after the window (forward clock log, external prober, verification output); the repository author had no host access and has not seen the raw logs",
+  "observer": null,
+  "observer_note": "No observer was present. No independent observation of any step is claimed.",
+  "authorization": "operator-reported; no written approval is held in the repository",
+  "outcome": "completed on the forward path",
+  "rollback_performed": false,
+  "rollback_required": false,
+  "timeline_utc": [
+    {"time": "15:43:01", "event": "forward clock started", "offset_s": 0},
+    {"time": "15:43:13", "event": "original container stopped", "offset_s": 12},
+    {"time": "15:44:16", "event": "Docker configuration written and validated", "offset_s": 75},
+    {"time": "15:44:47", "event": "classic overlay2 store confirmed", "offset_s": 106},
+    {"time": "15:46:44", "event": "first archive load completed", "offset_s": 223, "load_seconds": 63},
+    {"time": "15:47:00", "event": "second archive load completed", "offset_s": 239, "load_seconds": 6},
+    {"time": "15:47:33", "event": "container recreated", "offset_s": 272},
+    {"time": "15:47:39", "event": "application healthy", "offset_s": 278},
+    {"time": "15:48:46", "event": "full forward verification completed", "offset_s": 345}
+  ],
+  "offsets_note": "offset_s is derived from the reported times; load_seconds and the times are reported",
+  "forward_clock": {"budget_seconds": 900, "verification_duration_seconds": 345, "remaining_at_verification_seconds": 555},
+  "external_outage": {
+    "observed_seconds": 277.79,
+    "upper_bound_seconds": 279.02,
+    "failed_probes": 219,
+    "stop_completed_to_healthy_seconds_derived": 266,
+    "plan_inferred_range_seconds": [90, 240],
+    "exceeded_inferred_upper_bound_by_seconds_derived": 37.79,
+    "laptop_rehearsal_seconds": [22, 28],
+    "note": "the rehearsal was on different hardware and is not a result for production; the 11.8 s between the prober's outage and the stop-to-healthy interval is not explained by measurement"
+  },
+  "external_gateway_checks": {"total": 20, "passed_before": 20, "passed_after": 20},
+  "verification": {
+    "forward_verification": "completed (reported passed)",
+    "authenticated_provider_connectivity_and_runtime": "passed (reported)",
+    "production_configuration_inputs": "unchanged",
+    "backup_archive_checksum": "verified"
+  },
+  "final_state": {
+    "storage_driver": "overlay2",
+    "image_configuration_digest": "sha256:40a35438de929cbd932603fdaa797fa8bff7ecd0387742fda3bbafa5434fdb77",
+    "application": "original Milestone 1 application, commit 483e58c",
+    "container_id_prefix": "52e2867ea79d",
+    "previous_container_id_prefix": "3d4a09a807ac",
+    "api_binding": "127.0.0.1:8000",
+    "rollback_image_tag": "document-storage-rollback:m1-483e58c",
+    "original_containerd_store": "retained; never pruned or edited by the procedure; its size after the migration was not reported (2483288 KiB before)"
+  },
+  "deviations": [
+    "no observer",
+    "authorization operator-reported",
+    "archive loaded twice; both loads succeeded; the reason is not recorded",
+    "external outage exceeded the plan's inferred 1.5 to 4 minutes"
+  ],
+  "not_done": [
+    "production reboot",
+    "production rollback",
+    "first official release on the migrated host"
+  ]
+}
